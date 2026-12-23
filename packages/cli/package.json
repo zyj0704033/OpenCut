@@ -1,0 +1,18 @@
+{
+  "name": "@opencut/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "OpenCut 草稿命令行与 MCP 服务：让外部智能体用与界面相同的命令编辑草稿",
+  "bin": {
+    "opencut": "./src/main.ts"
+  },
+  "exports": "./src/index.ts",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@opencut/core": "^0.1.0"
+  }
+}
