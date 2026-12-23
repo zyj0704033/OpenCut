@@ -1,7 +1,74 @@
-import type { TransitionResource } from '../../types.ts';
+import type { ParamDef, TransitionResource } from '../../types.ts';
+
+const direction = (value = 'left'): ParamDef => ({ key: 'direction', label: '方向', type: 'select', default: value, options: [{ value: 'left', label: '向左' }, { value: 'right', label: '向右' }, { value: 'up', label: '向上' }, { value: 'down', label: '向下' }] });
+
+type Entry = [id: string, name: string, durationMs: number, description: string, tags: string[], ...params: ParamDef[]];
+const group = (category: string, entries: Entry[]): TransitionResource[] =>
+  entries.map(([id, name, defaultDurationMs, description, tags, ...params]) => ({ id: `transition_${id}`, kind: 'transition', name, category, description, tags, defaultDurationMs, ...(params.length ? { params } : {}) }));
 
 export const transitionResources: TransitionResource[] = [
-  { id: 'transition_dissolve', kind: 'transition', name: '叠化', category: '基础转场', description: '前后画面交叉淡化', tags: ['淡入淡出', '柔和', '过渡'], defaultDurationMs: 600 },
-  { id: 'transition_push', kind: 'transition', name: '推近滑动', category: '运镜转场', description: '后一画面从一侧推入，把前一画面推走', tags: ['滑动', '推入', '方向'], defaultDurationMs: 600,
-    params: [{ key: 'direction', label: '方向', type: 'select', default: 'left', options: [{ value: 'left', label: '向左' }, { value: 'right', label: '向右' }, { value: 'up', label: '向上' }, { value: 'down', label: '向下' }] }] },
+  ...group('基础转场', [
+    ['dissolve', '叠化', 600, '前后画面交叉淡化', ['淡入淡出', '柔和', '过渡']],
+    ['fade_black', '闪黑', 800, '先暗到全黑再亮起，表示时间流逝或段落结束', ['黑场', '段落', '时间']],
+    ['fade_white', '闪白', 700, '先变全白再显出后一画面，适合回忆与梦境', ['白场', '回忆', '明亮']],
+    ['blur', '模糊', 700, '前一画面变虚，后一画面由虚变实', ['虚化', '柔和', '对焦']],
+    ['burn_in', '曝光叠化', 700, '叠化时暖色过曝，胶片接片的感觉', ['过曝', '胶片', '暖色']],
+    ['luma_fade', '明暗溶解', 800, '从暗部开始逐渐换成后一画面', ['亮度', '溶解', '细腻']],
+  ]),
+  ...group('运镜转场', [
+    ['push', '滑动', 600, '后一画面从一侧推入，把前一画面推走', ['滑动', '推入', '方向'], direction()],
+    ['cover', '覆盖', 600, '后一画面滑入盖住前一画面', ['滑入', '层叠', '方向'], direction()],
+    ['reveal', '揭开', 600, '前一画面滑走，露出下面的后一画面', ['滑出', '层叠', '方向'], direction()],
+    ['whip', '甩镜', 500, '快速甩动镜头并带运动模糊', ['甩动', '快速', '卡点', '运动模糊'], direction()],
+    ['zoom_in', '推近', 600, '镜头急速推近穿入后一画面', ['放大', '冲刺', '卡点']],
+    ['zoom_out', '拉远', 600, '镜头急速拉远露出后一画面', ['缩小', '后退', '卡点']],
+    ['spin_zoom', '旋转', 700, '画面旋转一周并切换，动感强', ['旋转', '眩晕', '动感']],
+    ['shake', '抖动', 500, '剧烈晃动中切换', ['震动', '冲击', '卡点']],
+    ['infinite', '无限穿越', 900, '不断推近，后一画面从中心长大', ['穿越', '推进', '嵌套']],
+    ['elastic', '回弹滑动', 700, '滑入后略微过头再弹回', ['弹性', '活泼', '方向'], direction()],
+  ]),
+  ...group('遮罩转场', [
+    ['wipe', '擦除', 600, '一条边界扫过画面完成切换', ['划像', '方向', '经典'], direction()],
+    ['diagonal', '斜向擦除', 600, '从左上到右下柔边擦除', ['斜线', '划像']],
+    ['iris', '圆形展开', 700, '后一画面从中心圆形扩大', ['圆形', '扩散', '卡通']],
+    ['iris_close', '圆形收缩', 700, '前一画面收缩成圆并消失', ['圆形', '收缩', '结尾']],
+    ['heart', '爱心', 800, '后一画面以心形展开', ['心形', '爱情', '甜蜜']],
+    ['star', '星形', 800, '后一画面以旋转的五角星展开', ['五角星', '童趣', '综艺']],
+    ['diamond', '菱形', 800, '一片菱形依次放大铺满画面', ['几何', '拼贴']],
+    ['clock', '时钟', 800, '像指针扫过一圈完成切换', ['扇形', '倒计时', '时间']],
+    ['blinds', '百叶窗', 700, '画面像百叶窗一样翻开', ['条状', '方向', '经典'], direction()],
+    ['checker', '棋盘格', 700, '方格交错放大完成切换', ['方块', '拼图', '几何']],
+    ['split', '左右对开', 700, '前一画面从中间分开，露出后一画面', ['开门', '对开', '方向'], { ...direction(), options: [{ value: 'left', label: '左右' }, { value: 'up', label: '上下' }] } as ParamDef],
+    ['strips', '交错条带', 800, '横条或竖条朝相反方向滑动', ['条状', '交错', '动感'], { ...direction(), options: [{ value: 'left', label: '横条' }, { value: 'up', label: '竖条' }] } as ParamDef],
+    ['hexagon', '六边形', 800, '蜂窝状六边形由中心向外点亮', ['蜂窝', '科技', '几何']],
+    ['stripes', '斜条纹', 700, '斜条纹逐渐变宽铺满', ['条纹', '斜线', '图形']],
+    ['dots', '波点', 800, '圆点依次变大铺满', ['圆点', '可爱', '波普']],
+  ]),
+  ...group('三维转场', [
+    ['cube', '立方体', 900, '像转动立方体一样切换到另一面', ['3D', '旋转', '方向'], direction()],
+    ['flip', '翻转', 800, '画面像卡片一样翻到背面', ['3D', '卡片', '方向'], direction()],
+    ['door', '开门', 900, '前一画面像两扇门一样打开', ['3D', '推门', '进入']],
+    ['page_curl', '翻页', 900, '像翻书一样卷起前一画面', ['3D', '书本', '相册']],
+    ['grid_flip', '网格翻转', 900, '画面切成小格依次翻面', ['3D', '方格', '拼图']],
+  ]),
+  ...group('特效转场', [
+    ['glitch', '故障', 600, '横条错位与色差中切换', ['信号', '赛博', '科技']],
+    ['pixelate', '像素化', 700, '变成大方块再还原为后一画面', ['马赛克', '游戏', '方块']],
+    ['ripple', '水波纹', 900, '涟漪从中心扩散并带出后一画面', ['水波', '柔和', '扩散']],
+    ['swirl', '漩涡', 800, '画面扭成漩涡再展开', ['扭曲', '旋转', '梦境']],
+    ['burn', '燃烧', 1000, '前一画面被火焰烧穿', ['火焰', '纸张', '热血']],
+    ['ink', '水墨', 1000, '墨迹晕开显出后一画面', ['国风', '墨水', '晕染']],
+    ['liquid', '液化', 900, '画面像液体一样流动融合', ['流体', '扭曲', '梦幻']],
+    ['rgb_zoom', '色散推近', 600, '推近时红绿蓝分离', ['色差', '冲击', '卡点']],
+    ['static', '电视雪花', 600, '雪花噪点中换台', ['换台', '噪点', '复古']],
+    ['shatter', '破碎', 1000, '前一画面像玻璃一样碎裂掉落', ['玻璃', '碎片', '冲击']],
+    ['wind', '风吹', 800, '画面被吹成细丝飘走', ['线条', '飘散', '方向'], direction('right')],
+    ['light_leak', '漏光', 800, '一道橙色光扫过画面', ['胶片', '光线', '温暖']],
+    ['flash', '闪光', 500, '相机闪光般的强光中切换', ['拍照', '闪白', '卡点']],
+    ['prism', '棱镜', 800, '变成旋转的棱镜花纹再还原', ['万花筒', '色散', '迷幻']],
+  ]),
+  ...group('图形转场', [
+    ['color_slide', '色块滑动', 900, '几层色块依次扫过画面', ['MG', '图形', '方向', '综艺'], direction('right'), { key: 'color', label: '颜色', type: 'color', default: '#ff4d5e' }],
+    ['speed_lines', '速度线', 600, '漫画速度线划过并带动切换', ['漫画', '快速', '方向'], direction()],
+  ]),
 ];

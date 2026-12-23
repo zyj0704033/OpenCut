@@ -1,9 +1,112 @@
 import type { EffectResource, ParamDef } from '../../types.ts';
 
-const intensity = (value = 0.5): ParamDef => ({ key: 'intensity', label: '强度', type: 'number', min: 0, max: 1, step: 0.01, default: value, display: 'percent' });
-const speed = (value = 0.5): ParamDef => ({ key: 'speed', label: '速度', type: 'number', min: 0, max: 1, step: 0.01, default: value, display: 'percent' });
+const percent = (key: string, label: string, value: number): ParamDef => ({ key, label, type: 'number', min: 0, max: 1, step: 0.01, default: value, display: 'percent' });
+const intensity = (value: number) => percent('intensity', '强度', value);
+const speed = (value = 0.5) => percent('speed', '速度', value);
+
+type Entry = [id: string, name: string, description: string, tags: string[], ...params: ParamDef[]];
+const group = (category: string, entries: Entry[]): EffectResource[] =>
+  entries.map(([id, name, description, tags, ...params]) => ({ id: `effect_${id}`, kind: 'effect', name, category, description, tags, params }));
 
 export const effectResources: EffectResource[] = [
-  { id: 'effect_blur', kind: 'effect', name: '模糊', category: '基础', description: '整体高斯模糊', tags: ['虚化', '柔焦'], params: [intensity(0.4)] },
-  { id: 'effect_rgb_split', kind: 'effect', name: '色差故障', category: '动感', description: '红蓝通道抖动错位，产生故障感', tags: ['故障', 'glitch', '抖动'], params: [intensity(), speed()] },
+  ...group('基础', [
+    ['blur', '模糊', '整体高斯模糊', ['虚化', '柔焦', '遮挡'], intensity(0.4)],
+    ['motion_blur', '动感模糊', '沿一个方向拖出运动模糊', ['运动', '方向', '拖影'], intensity(0.5), { key: 'angle', label: '方向', type: 'number', min: 0, max: 360, step: 1, default: 0, display: 'degree' }],
+    ['zoom_blur', '径向模糊', '从中心向外放射的模糊，突出主体', ['放射', '冲击', '速度'], intensity(0.5)],
+    ['spin_blur', '旋转模糊', '绕中心旋转的模糊', ['旋转', '眩晕'], intensity(0.5)],
+    ['focus', '聚焦虚化', '中间清楚、四周虚化，引导视线', ['景深', '主体', '虚化'], intensity(0.6), percent('size', '清晰范围', 0.4)],
+    ['tilt_shift', '移轴', '上下虚化并提高饱和，把实景拍成微缩模型', ['微缩', '景深', '航拍'], intensity(0.6), percent('size', '清晰范围', 0.4)],
+    ['soft_focus', '柔焦', '给画面蒙上一层柔光', ['柔光', '梦幻', '人像'], intensity(0.7)],
+    ['sharpen', '高清锐化', '增强边缘细节，更清楚', ['清晰', '细节'], intensity(0.5)],
+    ['mosaic', '马赛克', '方块马赛克，用于遮挡或转折', ['像素', '打码', '遮挡'], intensity(0.5)],
+    ['hex_mosaic', '蜂窝马赛克', '六边形马赛克', ['蜂巢', '六边形', '遮挡'], intensity(0.5)],
+    ['fisheye', '鱼眼', '中心鼓起的广角镜头变形', ['镜头', '变形', '搞怪'], intensity(0.6)],
+    ['vignette', '暗角', '压暗四角，聚焦中央', ['四角', '氛围', '电影'], intensity(0.7)],
+    ['letterbox', '电影黑边', '上下黑边滑入，宽银幕电影感', ['宽银幕', '遮幅', '电影'], intensity(0.4)],
+  ]),
+  ...group('动感', [
+    ['rgb_split', '色差故障', '红蓝通道抖动错位，产生故障感', ['故障', 'glitch', '抖动'], intensity(0.5), speed()],
+    ['shake', '抖动', '手持镜头般的剧烈晃动，适合重音', ['震动', '卡点', '冲击'], intensity(0.5), speed()],
+    ['heartbeat', '心跳', '画面像心跳一样一次次放大', ['跳动', '紧张', '卡点'], intensity(0.6), speed()],
+    ['zoom_punch', '冲击缩放', '猛然推近并带放射模糊，强调节拍', ['卡点', '推近', '节奏'], intensity(0.6), speed()],
+    ['flash', '闪白', '周期性白光闪烁', ['闪光', '拍照', '卡点'], intensity(0.8), speed()],
+    ['blackout', '闪黑', '快速黑场闪断', ['黑场', '断电', '节奏'], intensity(1), speed()],
+    ['strobe', '黑白频闪', '高反差黑白与反色交替闪动', ['频闪', '黑白', '反色'], intensity(1), speed(0.35)],
+    ['soul', '灵魂出窍', '画面放大的虚影不断向外飘出', ['虚影', '放大', '抖音'], intensity(0.6), speed()],
+    ['ghost', '幻影', '多重彩色重影左右飘动', ['重影', '迷幻', '醉酒'], intensity(0.5), speed()],
+    ['wave', '波浪', '画面像水波一样扭动', ['扭曲', '水波', '眩晕'], intensity(0.5), speed()],
+    ['ripple', '涟漪', '从中心扩散的水波纹', ['水波', '扩散'], intensity(0.6), speed()],
+    ['swirl', '漩涡', '绕中心扭转变形', ['扭曲', '旋转', '眩晕'], intensity(0.5), speed()],
+    ['swing', '摇摆', '画面像钟摆一样来回摆动', ['晃动', '醉酒', '运镜'], intensity(0.5), speed()],
+    ['tear', '横向撕裂', '画面按横条错位撕裂', ['故障', '错位', '信号'], intensity(0.6), speed()],
+    ['data_glitch', '数据损坏', '方块错位并变色，像损坏的视频文件', ['故障', '方块', '赛博'], intensity(0.6), speed()],
+    ['psychedelic', '迷幻', '彩虹色随明暗流动，迷幻波普', ['彩虹', '变色', '波普'], intensity(0.7), speed()],
+  ]),
+  ...group('复古', [
+    ['vhs', '录像带', '横纹、串色与噪点，老式录像带质感', ['VHS', '九十年代', '怀旧'], intensity(0.7), speed()],
+    ['old_film', '老电影', '发黄、划痕、灰尘与闪烁，默片时代', ['划痕', '黄色', '年代'], intensity(0.8), speed()],
+    ['crt', '老电视', '弧面屏幕、扫描线与荧光点', ['显像管', '扫描线', '屏幕'], intensity(0.7)],
+    ['tv_static', '雪花屏', '电视没有信号的雪花噪点', ['噪点', '信号', '干扰'], intensity(0.6), speed()],
+    ['film_grain', '胶片颗粒', '细腻流动的胶片颗粒', ['颗粒', '质感', '胶片'], intensity(0.5), speed()],
+    ['film_strip', '胶片边框', '左右带齿孔的电影胶片边框', ['边框', '齿孔', '电影'], intensity(0.5)],
+    ['viewfinder', '取景框', '摄像机取景框，带闪烁的录制红点和电量', ['录制', 'DV', '边框'], intensity(1), speed()],
+  ]),
+  ...group('光影', [
+    ['bloom', '辉光', '亮处发出柔和光晕，梦幻明亮', ['发光', '梦幻', '光晕'], intensity(0.5)],
+    ['star_glint', '星芒', '高光处绽放星形光芒', ['星光', '闪耀', '珠宝'], intensity(0.5), speed()],
+    ['lens_flare', '镜头光晕', '阳光入镜的光斑与光晕', ['阳光', '逆光', '电影'], intensity(0.6), speed()],
+    ['god_rays', '丁达尔光', '光束从上方斜射下来', ['光束', '神圣', '森林'], intensity(0.6), speed()],
+    ['light_leak', '胶片漏光', '橙红色漏光在边缘流动', ['漏光', '橙色', '回忆'], intensity(0.6), speed()],
+    ['prism', '棱镜彩虹', '边缘色散并有一道彩虹光', ['彩虹', '色散', '梦幻'], intensity(0.6), speed()],
+    ['bokeh', '梦幻光斑', '柔软的彩色光斑缓慢漂浮', ['光斑', '浪漫', '虚化'], intensity(0.5), speed()],
+    ['window_shadow', '窗影', '阳光透过百叶窗投下的光影', ['百叶窗', '阳光', '氛围'], intensity(0.8), speed()],
+    ['stage_light', '舞台灯光', '彩色追光来回扫动', ['演唱会', '灯光', '派对'], intensity(0.6), speed()],
+    ['flicker_neon', '霓虹灯影', '左右两侧红蓝霓虹光交替变化', ['霓虹', '夜店', '赛博'], intensity(0.7), speed()],
+    ['neon_edge', '霓虹描边', '轮廓发出流动的彩色荧光', ['描边', '荧光', '赛博'], intensity(1), speed()],
+  ]),
+  ...group('氛围', [
+    ['snow', '飘雪', '大小不一的雪花缓缓飘落', ['冬天', '圣诞', '雪花'], intensity(0.6), speed()],
+    ['rain', '下雨', '细密雨丝并让画面变得阴冷', ['雨天', '忧伤', '天气'], intensity(0.6), speed()],
+    ['fog', '薄雾', '流动的雾气漫过画面下方', ['雾气', '神秘', '清晨'], intensity(0.5), speed()],
+    ['sparkle', '闪粉', '金银色星光闪烁', ['闪烁', '星光', '华丽'], intensity(0.6), speed()],
+    ['fireflies', '萤火虫', '夜色中飞舞的黄绿色光点', ['夜晚', '童话', '光点'], intensity(0.6), speed()],
+    ['petals', '花瓣', '粉色花瓣随风飘落', ['樱花', '春天', '浪漫'], intensity(0.6), speed()],
+    ['embers', '火星', '橙红色火星向上飞散', ['火焰', '燃烧', '热血'], intensity(0.6), speed()],
+    ['bubbles', '泡泡', '透明的彩色泡泡缓缓上升', ['可爱', '童趣', '梦幻'], intensity(0.6), speed()],
+    ['hearts', '爱心', '粉红爱心向上飘', ['爱情', '甜蜜', '告白'], intensity(0.6), speed()],
+    ['confetti', '彩带', '彩色纸屑纷纷落下', ['庆祝', '生日', '派对'], intensity(0.6), speed()],
+    ['starfield', '星际穿越', '星点从中心飞向四周', ['星空', '科幻', '穿越'], intensity(0.6), speed()],
+    ['underwater', '水下', '蓝绿色调与晃动的水面光纹', ['海底', '波光', '清凉'], intensity(0.7), speed()],
+  ]),
+  ...group('分屏', [
+    ['split_two', '两屏', '同一画面并排显示两份', ['分屏', '重复']],
+    ['split_three', '三屏', '三等分重复画面，两侧可变黑白', ['分屏', '重复', '黑白'], { key: 'mono', label: '两侧黑白', type: 'boolean', default: true }],
+    ['split_four', '四屏', '四宫格重复画面', ['分屏', '宫格', '重复']],
+    ['split_nine', '九屏', '九宫格重复画面', ['分屏', '宫格', '重复']],
+    ['mirror', '镜像', '沿中线对称', ['对称', '反射'], { key: 'axis', label: '对称方式', type: 'select', default: 'horizontal', options: [{ value: 'horizontal', label: '左右' }, { value: 'vertical', label: '上下' }] }],
+    ['kaleidoscope', '万花筒', '旋转的对称花纹', ['对称', '迷幻', '花纹'], { key: 'count', label: '瓣数', type: 'number', min: 3, max: 16, step: 1, default: 6 }, speed(0.3)],
+    ['picture_frame', '画中框', '画面缩小加白边，后方是放大模糊的自己', ['边框', '相框', '模糊背景'], intensity(0.6)],
+  ]),
+  ...group('艺术', [
+    ['sketch', '素描', '铅笔线条与排线阴影', ['铅笔', '手绘', '线条'], intensity(1)],
+    ['comic', '漫画', '色块、网点与黑色描边', ['卡通', '描边', '美漫'], intensity(1)],
+    ['halftone', '半调网点', '印刷品般的彩色网点', ['印刷', '波普', '网点'], intensity(1), percent('size', '网点大小', 0.4)],
+    ['oil', '油画', '厚重笔触的油画', ['绘画', '笔触', '艺术'], intensity(0.6)],
+    ['pixel_art', '像素画', '低分辨率、少颜色的复古游戏画面', ['像素', '游戏', '8bit'], intensity(0.5)],
+    ['posterize', '四色海报', '只用四种颜色概括画面', ['海报', '波普', '撞色'], intensity(1)],
+    ['thermal', '热成像', '按明暗映射为红外热像颜色', ['红外', '科技', '伪彩'], intensity(1)],
+    ['night_vision', '夜视仪', '绿色夜视镜画面，带噪点与圆形视野', ['军事', '绿色', '侦察'], intensity(1), speed()],
+    ['negative', '负片', '颜色全部反相，像胶片底片', ['反色', '底片', '惊悚'], intensity(1)],
+    ['speed_lines', '速度线', '四周向中心的漫画集中线', ['漫画', '冲击', '集中'], intensity(0.6), speed(), { key: 'color', label: '颜色', type: 'color', default: '#ffffff' }],
+    ['frosted_glass', '磨砂玻璃', '隔着磨砂玻璃看到的画面', ['玻璃', '朦胧', '遮挡'], intensity(0.5)],
+    ['ribbed_glass', '长虹玻璃', '竖条纹玻璃的折射效果', ['玻璃', '条纹', '复古'], intensity(0.6)],
+  ]),
+  ...group('开幕闭幕', [
+    ['curtain_open', '红幕拉开', '红色幕布向两侧拉开', ['开场', '舞台', '幕布']],
+    ['iris_open', '圆形开场', '从黑场中圆形展开', ['开场', '圆形', '卡通']],
+    ['bars_open', '电影开幕', '黑场从中间向上下打开', ['开场', '睁眼', '电影']],
+    ['focus_open', '对焦开场', '由虚变实并轻微推近', ['开场', '对焦', '苏醒']],
+    ['fade_edges', '淡入淡出', '开头由黑变亮，结尾由亮变黑', ['开场', '结尾', '黑场']],
+    ['curtain_close', '电影闭幕', '结尾时上下黑幕合拢', ['结尾', '闭眼', '电影']],
+  ]),
 ];
