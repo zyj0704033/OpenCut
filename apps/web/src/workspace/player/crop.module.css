@@ -1,0 +1,14 @@
+.view { position: relative; overflow: hidden; background: #0a0a0b; border-radius: var(--radius-m); display: grid; place-items: center; }
+.view > canvas { position: absolute; display: block; }
+.frame { position: absolute; box-shadow: 0 0 0 1.5px #fff, 0 0 0 2000px rgb(0 0 0 / 0.6); cursor: move; touch-action: none; }
+.thirds { position: absolute; inset: 0; pointer-events: none; opacity: 0.35; background: linear-gradient(to right, transparent calc(33.33% - 0.5px), #fff 0 calc(33.33% + 0.5px), transparent 0 calc(66.66% - 0.5px), #fff 0 calc(66.66% + 0.5px), transparent 0), linear-gradient(transparent calc(33.33% - 0.5px), #fff 0 calc(33.33% + 0.5px), transparent 0 calc(66.66% - 0.5px), #fff 0 calc(66.66% + 0.5px), transparent 0); }
+.handle { position: absolute; width: 22px; height: 22px; translate: -50% -50%; display: grid; place-items: center; touch-action: none; }
+.handle::before { content: ''; width: 9px; height: 9px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.4); }
+.handle[data-corner]::before { border-radius: 50%; width: 11px; height: 11px; }
+.size { position: absolute; left: 10px; bottom: 8px; padding: 2px 7px; border-radius: var(--radius-s); background: rgb(0 0 0 / 0.7); font-size: var(--font-xs); font-variant-numeric: tabular-nums; color: var(--text-2); pointer-events: none; }
+.ratios { display: flex; gap: 6px; margin: 14px 0 12px; }
+.ratios > button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; height: 28px; border-radius: var(--radius-m); background: var(--bg-control); color: var(--text-2); white-space: nowrap; }
+.ratios > button:hover { color: var(--text-1); background: var(--bg-control-hover); }
+.ratios > button[aria-checked='true'] { background: var(--accent-soft); color: var(--accent); }
+.sliders { display: grid; grid-template-columns: 56px 1fr 64px; gap: 10px; align-items: center; color: var(--text-2); }
+.time { text-align: center; font-variant-numeric: tabular-nums; }
