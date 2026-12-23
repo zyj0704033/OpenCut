@@ -1,0 +1,53 @@
+import { call, type RawCall } from '@opencut/core';
+import { create } from 'zustand';
+import { MediaError } from '@/contracts';
+import { dispatchAll, editor } from '@/store';
+import { toast } from '@/ui/toast.tsx';
+import { services } from './services.ts';
+
+export interface ImportTask { id: number; name: string; ratio: number }
+/** 进行中的导入，素材面板据此显示进度 */
+export const importStore = create<{ tasks: ImportTask[] }>(() => ({ tasks: [] }));
+let nextTask = 1;
+
+/** 导入本地文件到素材库并登记到草稿。返回素材 ID（顺序与文件一致，失败的跳过）。所有入口（选择文件、拖入、粘贴）共用。 */
+export async function importFiles(files: readonly File[], options: { folder?: string } = {}): Promise<string[]> {
+  const projectId = editor.draft.id;
+  const { media, files: store } = services();
+  const calls: (RawCall | null)[] = [];
+  const failures: string[] = [];
+  // 逐个处理：大文件并行写盘反而更慢，也便于显示进度
+  for (const file of files) {
+    const id = nextTask++;
+    const update = (ratio: number) => importStore.setState((s) => ({ tasks: s.tasks.map((t) => (t.id === id ? { ...t, ratio } : t)) }));
+    importStore.setState((s) => ({ tasks: [...s.tasks, { id, name: file.name, ratio: 0 }] }));
+    try {
+      const info = await media.probe(file, file.name);
+      const key = await store.put(file, update);
+      calls.push(call('add_asset', { ...info, name: file.name, source: { kind: 'file', key }, folder: options.folder ?? '', addedAtMs: Date.now() }));
+    } catch (error) {
+      failures.push(`${file.name}：${error instanceof MediaError ? error.message : error instanceof DOMException && error.name === 'QuotaExceededError' ? '磁盘空间不足' : '导入失败'}`);
+      if (!(error instanceof MediaError)) console.error(error);
+    } finally {
+      importStore.setState((s) => ({ tasks: s.tasks.filter((t) => t.id !== id) }));
+    }
+  }
+  if (failures.length) toast.error(failures.length === 1 ? failures[0]! : `${failures.length} 个文件导入失败\n${failures.join('\n')}`);
+  const valid = calls.filter((c) => c !== null);
+  if (!valid.length || editor.draft.id !== projectId) return [];
+  const r = dispatchAll(valid, { label: valid.length > 1 ? `导入 ${valid.length} 个素材` : '导入素材' });
+  return r.ok ? r.results.map((x) => (x as { assetId: string }).assetId) : [];
+}
+
+/** 打开系统文件选择框 */
+export function pickFiles(options: { accept?: string; multiple?: boolean } = {}): Promise<File[]> {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.multiple = options.multiple ?? true;
+    input.accept = options.accept ?? 'video/*,image/*,audio/*,.cube,.ttf,.otf,.woff,.woff2,.mkv,.mov';
+    input.addEventListener('change', () => resolve([...(input.files ?? [])]));
+    input.addEventListener('cancel', () => resolve([]));
+    input.click();
+  });
+}

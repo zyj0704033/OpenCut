@@ -1,0 +1,15 @@
+.shell { display: grid; height: 100vh; grid-template-rows: 44px minmax(0, 1fr); background: var(--bg-app); }
+.shell-row { display: flex; min-width: 0; min-height: 0; gap: 4px; padding: 0 4px 4px; }
+.shell-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.shell-upper { flex: 1; min-height: 0; display: flex; }
+.shell-panel { background: var(--bg-panel); border-radius: var(--radius-l); overflow: hidden; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
+.shell-tabs { display: flex; flex: none; padding: 6px 6px 4px; gap: 2px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.shell-tabs > button { flex: 1 0 44px; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 2px 5px; border-radius: var(--radius-m); color: var(--text-2); font-size: var(--font-xs); white-space: nowrap; }
+.shell-tabs > button:hover { color: var(--text-1); background: var(--bg-raised); }
+.shell-tabs > button[aria-selected='true'] { color: var(--accent); }
+.shell-panel-body { flex: 1; min-height: 0; overflow: hidden; position: relative; }
+.shell-split { flex: none; position: relative; z-index: 5; touch-action: none; }
+.shell-split[data-axis='x'] { width: 4px; cursor: col-resize; }
+.shell-split[data-axis='y'] { height: 4px; cursor: row-resize; }
+.shell-split::after { content: ''; position: absolute; inset: 0; border-radius: 2px; transition: background 0.12s; }
+.shell-split:hover::after, .shell-split[data-dragging]::after { background: var(--accent); }

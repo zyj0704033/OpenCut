@@ -1,0 +1,16 @@
+.root { display: flex; flex-direction: column; height: 100%; }
+.toolbar { display: flex; align-items: center; gap: 2px; height: 36px; padding: 0 8px; border-bottom: 1px solid var(--line); flex: none; }
+.gap { width: 1px; height: 14px; background: var(--line-strong); margin: 0 6px; }
+.time { margin-left: auto; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.scroll { flex: 1; min-height: 0; overflow: auto; position: relative; }
+.canvas { position: relative; min-height: 100%; }
+.ruler { position: sticky; top: 0; z-index: 3; height: 24px; background: var(--bg-panel); color: var(--text-3); font-size: 10px; cursor: pointer; }
+.ruler span { position: absolute; top: 5px; padding-left: 4px; border-left: 1px solid var(--line-strong); height: 19px; }
+.track { position: relative; margin: 4px 0; background: rgb(255 255 255 / 0.02); }
+.clip { position: absolute; top: 0; bottom: 0; border-radius: 5px; overflow: hidden; color: #fff; font-size: 11px; padding: 3px 6px; white-space: nowrap; cursor: grab; }
+.clip[data-selected] { box-shadow: inset 0 0 0 2px #fff; }
+.clip canvas { position: absolute; left: 0; right: 0; bottom: 0; height: 60%; width: 100%; opacity: 0.6; pointer-events: none; }
+.handle { position: absolute; top: 0; bottom: 0; width: 7px; cursor: ew-resize; background: #fff; }
+.playhead { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--playhead); z-index: 4; pointer-events: none; }
+.playhead::before { content: ''; position: absolute; top: 3px; left: -5px; border: 5px solid transparent; border-top: 8px solid #fff; }
+.drop { outline: 1px solid var(--accent); outline-offset: -2px; }

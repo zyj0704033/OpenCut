@@ -1,0 +1,80 @@
+/* 设计令牌：各区域只使用这些变量，不写死颜色 */
+:root {
+  color-scheme: dark;
+  /* 背景由深到浅 */
+  --bg-app: #0c0d0f;
+  --bg-panel: #17181b;
+  --bg-raised: #1f2125;
+  --bg-control: #2a2c31;
+  --bg-control-hover: #35383e;
+  --bg-control-active: #41444c;
+  --bg-overlay: #222429;
+  --bg-canvas: #0a0a0b;
+  /* 文字 */
+  --text-1: #eceef1;
+  --text-2: #a9adb6;
+  --text-3: #737781;
+  --text-4: #4d5059;
+  --text-on-accent: #04211d;
+  /* 线 */
+  --line: #26282d;
+  --line-strong: #383b42;
+  /* 强调色 */
+  --accent: #2fd6c3;
+  --accent-hover: #55e2d2;
+  --accent-active: #1fb8a7;
+  --accent-soft: rgb(47 214 195 / 0.16);
+  --ai: #8f8bff;
+  --ai-soft: rgb(143 139 255 / 0.16);
+  --danger: #ff5d64;
+  --danger-soft: rgb(255 93 100 / 0.16);
+  --warning: #ffb547;
+  --success: #4cd98a;
+  /* 时间线片段底色 */
+  --clip-video: #1d5c63;
+  --clip-image: #1d5c63;
+  --clip-compound: #4a3f86;
+  --clip-audio: #1e4f7a;
+  --clip-text: #8a4a2a;
+  --clip-sticker: #8a6a1e;
+  --clip-effect: #6b3b86;
+  --clip-filter: #42508f;
+  --clip-adjustment: #2f6f4c;
+  --playhead: #ffffff;
+  --snap: #ffd84d;
+  --keyframe: #ffd84d;
+  /* 尺寸 */
+  --radius-s: 4px;
+  --radius-m: 6px;
+  --radius-l: 10px;
+  --control-h: 28px;
+  --font-xs: 11px;
+  --font-s: 12px;
+  --font-m: 13px;
+  --font-l: 15px;
+  --gap-1: 4px;
+  --gap-2: 8px;
+  --gap-3: 12px;
+  --gap-4: 16px;
+  --shadow-pop: 0 8px 28px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(255 255 255 / 0.06);
+  --ease: cubic-bezier(0.2, 0.7, 0.3, 1);
+  --z-popover: 100;
+  --z-dialog: 200;
+  --z-toast: 300;
+  --z-tooltip: 400;
+  font-family: -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans SC', system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body { background: var(--bg-app); color: var(--text-1); font-size: var(--font-s); line-height: 1.4; overflow: hidden; -webkit-font-smoothing: antialiased; user-select: none; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { border: 0; background: none; padding: 0; cursor: pointer; }
+input, textarea, [contenteditable='true'] { user-select: text; }
+:focus { outline: none; }
+:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 1px; }
+::selection { background: rgb(47 214 195 / 0.35); }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #3a3d44; border: 3px solid transparent; background-clip: padding-box; border-radius: 6px; }
+::-webkit-scrollbar-thumb:hover { background-color: #50545d; }
+::-webkit-scrollbar-corner { background: transparent; }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }

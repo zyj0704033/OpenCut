@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.log
+.env*
+test-results/
+playwright-report/
+tests/fixtures/media/
+*.tsbuildinfo
