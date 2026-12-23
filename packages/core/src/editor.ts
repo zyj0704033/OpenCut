@@ -24,6 +24,8 @@ export interface RunOptions {
   label?: string;
   /** 只计算结果，不提交 */
   dryRun?: boolean;
+  /** 与 dryRun 合用：跳过逐片段的完整校验，供拖动时每帧预览；提交时仍会校验 */
+  quick?: boolean;
   /** 连续两次提交的 mergeKey 相同且间隔小于 mergeWindowMs 时，合并为一次撤销（滑杆、方向键微调） */
   mergeKey?: string;
 }
@@ -75,7 +77,7 @@ export class DraftEditor {
   /** 原子执行一批命令，对应一次撤销。参数可引用同批更早命令的返回值："$0.clipId"。 */
   run(calls: readonly (CommandCall | RawCall)[], options: RunOptions = {}): RunResult {
     const before = this.current;
-    const outcome = executeCommands(before, calls as readonly RawCall[], this.catalog);
+    const outcome = executeCommands(before, calls as readonly RawCall[], this.catalog, { quick: options.dryRun === true && options.quick === true });
     if (!outcome.ok) return outcome;
     const { draft, results } = outcome;
     if (options.dryRun || draft === before) {

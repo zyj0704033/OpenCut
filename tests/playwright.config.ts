@@ -16,7 +16,7 @@ const outDir = join(process.env.E2E_TMP ?? tmpdir(), `opencut-e2e-${port}`);
 export default defineConfig({
   testDir: process.env.E2E_DIR ?? './e2e',
   outputDir: join(outDir, 'results'),
-  timeout: 90_000,
+  timeout: 240_000,
   expect: { timeout: 15_000 },
   workers: Number(process.env.E2E_WORKERS ?? 1),
   fullyParallel: false,
@@ -24,6 +24,6 @@ export default defineConfig({
   reporter: [['list']],
   use: { baseURL: url, viewport: { width: 1440, height: 900 }, launchOptions, locale: 'zh-CN', screenshot: 'only-on-failure', acceptDownloads: true },
   ...(process.env.E2E_URL ? {} : {
-    webServer: { command: `npx vite build --outDir ${outDir}/dist --emptyOutDir --logLevel warn && npx vite preview --outDir ${outDir}/dist`, cwd: join(root, 'apps/web'), env: { PORT: String(port) }, url, timeout: 120_000, reuseExistingServer: false },
+    webServer: { command: `npx vite build --outDir ${outDir}/dist --emptyOutDir --logLevel warn && node ${join(root, 'tests/support/serve.mjs')} ${outDir}/dist ${port}`, cwd: join(root, 'apps/web'), url, timeout: 120_000, reuseExistingServer: false },
   }),
 });

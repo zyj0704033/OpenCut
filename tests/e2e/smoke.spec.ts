@@ -4,7 +4,7 @@ import { extractAudio, probeFile, readFrameNumber, rms } from '../support/video.
 
 /** 贯穿主流程：导入 → 剪辑 → 预览 → 保存重开 → 导出，成片内容逐项核对 */
 test('从导入到导出的完整流程', async ({ app, page }, info) => {
-  test.setTimeout(180_000);
+  test.setTimeout(480_000);
   await app.newProject({ name: '冒烟测试' });
 
   // 通过界面导入

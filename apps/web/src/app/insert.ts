@@ -52,14 +52,14 @@ export function insertCalls(items: readonly InsertItem[], target: InsertTarget =
     }
     const resource = catalog.get(item.resourceId);
     if (!resource) return '资源不存在';
-    const made = resourceCalls(resource, place, target, calls.length);
+    const made = resourceCalls(resource, place, target);
     if (typeof made === 'string') return made;
     calls.push(...made);
   }
   return calls;
 }
 
-function resourceCalls(r: Resource, place: { sequenceId: string; atMs: number; trackId?: string }, target: InsertTarget, offset: number): RawCall[] | string {
+function resourceCalls(r: Resource, place: { sequenceId: string; atMs: number; trackId?: string }, target: InsertTarget): RawCall[] | string {
   const chosen = () => (target.clipId ? currentClips().filter((c) => c.id === target.clipId) : selectedClips());
   switch (r.kind) {
     case 'filter':
@@ -91,10 +91,7 @@ function resourceCalls(r: Resource, place: { sequenceId: string; atMs: number; t
       return [texts.length ? call('set_text_style', { clipIds: texts, style: { fontId: r.id } }) : call('add_text', { ...place, content: '默认文本', style: { fontId: r.id } })];
     }
     case 'music': case 'sfx':
-      return [
-        call('add_asset', { type: 'audio', name: r.name, source: { kind: 'resource', resourceId: r.id }, durationMs: r.durationMs, hasAudio: true, mimeType: 'audio/wav', addedAtMs: Date.now() }),
-        { name: 'add_clip', params: { ...place, assetId: `$${offset}.assetId` } },
-      ];
+      return [call('add_clip', { ...place, assetId: r.id })];
     case 'voiceEffect': {
       const ids = chosen().filter((c) => 'audio' in c).map((c) => c.id);
       return ids.length ? [call('set_voice_effect', { clipIds: ids, resourceId: r.id })] : '请先选择有声音的片段';

@@ -1,4 +1,5 @@
 import { ROOT, catalog, layerForClip, sequenceDuration, type Draft } from '@opencut/core';
+import type { FrameSource, Renderer } from '@/contracts';
 import { services } from './services.ts';
 
 export interface CaptureOptions { sequenceId?: string; timeMs: number; /** 输出高度，宽按画布比例 */ height: number; type?: 'image/jpeg' | 'image/png' | 'image/webp'; quality?: number }
@@ -7,23 +8,35 @@ export interface CaptureOptions { sequenceId?: string; timeMs: number; /** 输�
 export async function captureFrame(draft: Draft, options: CaptureOptions): Promise<Blob> {
   return (await captureFrames(draft, [options.timeMs], options))[0]!;
 }
-/** 一次取多帧，复用同一个渲染器 */
-export async function captureFrames(draft: Draft, timesMs: readonly number[], options: Omit<CaptureOptions, 'timeMs'>): Promise<Blob[]> {
-  const { render, media, content, mattes, files } = services();
-  const height = Math.max(2, Math.round(options.height)), width = Math.max(2, Math.round((height * draft.canvas.width) / draft.canvas.height));
-  const canvas = new OffscreenCanvas(width, height);
-  const frames = media.createFrameSource();
-  const renderer = render.createRenderer(canvas, { frames, content, mattes, files, catalog });
-  const type = options.type ?? 'image/jpeg', quality = options.quality ?? 0.85;
-  const out: Blob[] = [];
-  try {
-    renderer.resize(width, height);
-    for (const timeMs of timesMs) {
-      await renderer.render(draft, options.sequenceId ?? ROOT, timeMs);
-      out.push(await canvas.convertToBlob({ type, quality }));
-    }
-  } finally { renderer.dispose(); frames.dispose(); }
-  return out;
+/** 编译着色器有成本：截图共用一个渲染器，依次使用，闲置一会儿再释放 */
+interface Stage { canvas: OffscreenCanvas; frames: FrameSource; renderer: Renderer }
+let stage: Stage | null = null, idle: ReturnType<typeof setTimeout> | undefined, queue: Promise<unknown> = Promise.resolve();
+function acquire(): Stage {
+  if (stage) return stage;
+  const { render, media, content, mattes, files } = services(), canvas = new OffscreenCanvas(2, 2), frames = media.createFrameSource();
+  stage = { canvas, frames, renderer: render.createRenderer(canvas, { frames, content, mattes, files, catalog }) };
+  return stage;
+}
+function release(): void { stage?.renderer.dispose(); stage?.frames.dispose(); stage = null; }
+
+/** 一次取多帧 */
+export function captureFrames(draft: Draft, timesMs: readonly number[], options: Omit<CaptureOptions, 'timeMs'>): Promise<Blob[]> {
+  const job = queue.then(async () => {
+    clearTimeout(idle);
+    const height = Math.max(2, Math.round(options.height)), width = Math.max(2, Math.round((height * draft.canvas.width) / draft.canvas.height));
+    const { canvas, frames, renderer } = acquire(), out: Blob[] = [];
+    try {
+      renderer.resize(width, height);
+      for (const timeMs of timesMs) {
+        await renderer.render(draft, options.sequenceId ?? ROOT, timeMs);
+        out.push(await canvas.convertToBlob({ type: options.type ?? 'image/jpeg', quality: options.quality ?? 0.85 }));
+      }
+      frames.retain(new Set());
+      return out;
+    } catch (error) { release(); throw error; } finally { idle = setTimeout(release, 20_000); }
+  });
+  queue = job.catch(() => undefined);
+  return job;
 }
 
 /** 草稿封面：优先使用设置的封面，否则取开头附近画面 */

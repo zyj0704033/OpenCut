@@ -1,0 +1,7 @@
+{
+  "name": "empty-package",
+  "version": "1.0.0",
+  "description": "占位：替换 transformers.js 仅供 Node 使用的 sharp 与 onnxruntime-node，浏览器产物不需要它们",
+  "license": "MIT",
+  "main": "index.js"
+}

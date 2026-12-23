@@ -1,5 +1,5 @@
 import type { ResourceCatalog } from '../catalog/catalog.ts';
-import type { ResourceKind, ResourceOf, ParamDef } from '../catalog/types.ts';
+import { audioAssetOf, type ResourceKind, type ResourceOf, type ParamDef } from '../catalog/types.ts';
 import { CommandError, type ErrorCode } from '../errors.ts';
 import { ROOT, type Asset, type Clip, type Compound, type Draft, type Params, type Sequence, type Track } from '../schema/index.ts';
 import { findClip, findTrack, getSequence, type ClipLocation } from '../scene.ts';
@@ -25,6 +25,15 @@ export class CommandContext {
   }
   asset(id: string, path = 'assetId'): Asset {
     return this.draft.assets[id] ?? this.fail('NOT_FOUND', `素材 ${id} 不存在`, path, `现有素材：${sample(Object.keys(this.draft.assets))}`);
+  }
+  /** 内置音乐、音效对应的素材，草稿里没有就登记一份 */
+  audioResource(id: string, path = 'assetId'): Asset {
+    const found = Object.values(this.draft.assets).find((a) => a.source.kind === 'resource' && a.source.resourceId === id);
+    if (found) return found;
+    const r = this.catalog.getOf('music', id) ?? this.catalog.getOf('sfx', id) ?? this.fail('NOT_FOUND', `没有音乐或音效 ${id}`, path, '用 search_resources 查找，kind 为 music 或 sfx');
+    const assetId = this.newId('asset');
+    this.draft.assets[assetId] = { ...audioAssetOf(r), id: assetId, folder: '', addedAtMs: 0 };
+    return this.draft.assets[assetId]!;
   }
   compound(id: string): Compound { return this.draft.compounds[id] ?? this.fail('NOT_FOUND', `复合片段内容 ${id} 不存在`); }
   /** 只读地找片段 */

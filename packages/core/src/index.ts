@@ -1,3 +1,9 @@
+import { config } from 'zod';
+import { zhCN } from 'zod/locales';
+
+// 校验提示会出现在界面和 AI 的错误信息里，统一用中文
+config(zhCN());
+
 export * from './schema/index.ts';
 export * from './easing.ts';
 export * from './time.ts';

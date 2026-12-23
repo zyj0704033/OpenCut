@@ -103,7 +103,7 @@ let pending: readonly (CommandCall | RawCall)[] | null = null;
  * 失败（如位置冲突）时保留上一次有效预览并返回 false。
  */
 export function preview(calls: readonly (CommandCall | RawCall)[]): RunResult {
-  const r = editor.run(calls, { dryRun: true });
+  const r = editor.run(calls, { dryRun: true, quick: true });
   if (r.ok) { pending = calls; set({ draft: r.draft, previewing: true }); }
   return r;
 }

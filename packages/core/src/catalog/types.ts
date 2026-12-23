@@ -1,4 +1,4 @@
-import type { Params, TextStylePatch } from '../schema/index.ts';
+import type { Asset, Params, TextStylePatch } from '../schema/index.ts';
 
 export const RESOURCE_KINDS = [
   'filter', 'effect', 'transition', 'animation', 'mask', 'sticker', 'textStyle', 'textTemplate',
@@ -54,6 +54,16 @@ export type Resource =
   | FilterResource | EffectResource | TransitionResource | AnimationResource | MaskResource | StickerResource
   | TextStyleResource | TextTemplateResource | FontResource | AudioResource | VoiceEffectResource | SpeedCurveResource;
 export type ResourceOf<K extends ResourceKind> = Extract<Resource, { kind: K }>;
+
+/** 内置音频登记为素材时的信息。配乐全曲匀速且从第一拍开始，节拍可直接算出 */
+export function audioAssetOf(r: AudioResource): Omit<Asset, 'id' | 'addedAtMs' | 'folder'> {
+  const beatsMs: number[] = [];
+  if (r.bpm) for (let i = 0; (i * 60_000) / r.bpm < r.durationMs - 1500; i++) beatsMs.push(Math.round((i * 60_000) / r.bpm));
+  return {
+    type: 'audio', name: r.name, source: { kind: 'resource', resourceId: r.id }, mimeType: 'audio/ogg', codec: 'opus', sizeBytes: 0, durationMs: r.durationMs, width: 0, height: 0, fps: 0, hasAudio: true,
+    analysis: { description: r.description, tags: r.tags, ...(r.bpm ? { bpm: r.bpm, beatsMs } : {}) },
+  };
+}
 
 export function defaultParams(resource: Pick<Resource, 'params'>): Params {
   return Object.fromEntries((resource.params ?? []).map((p) => [p.key, p.default]));

@@ -56,7 +56,7 @@ function hintFor(issue: Issue): string | undefined {
 }
 
 /** 在草稿上原子地执行一批命令，返回新草稿；任一条失败则整批不生效。纯函数，不影响传入的草稿。 */
-export function executeCommands(draft: Draft, calls: readonly RawCall[], catalog: ResourceCatalog): ExecuteOutcome {
+export function executeCommands(draft: Draft, calls: readonly RawCall[], catalog: ResourceCatalog, options: { quick?: boolean } = {}): ExecuteOutcome {
   const produce = (base: Draft, mutate: (ctx: CommandContext) => void): Draft =>
     immer.produce(base, (d: Draft) => { mutate(new CommandContext(d, catalog)); }) as Draft;
   let committed = draft;
@@ -94,18 +94,19 @@ export function executeCommands(draft: Draft, calls: readonly RawCall[], catalog
     return { ok: false, error: error.toJSON() };
   }
   const next = cleanup(committed, draft, produce);
-  const problem = validateChanged(draft, next);
+  const problem = validateChanged(draft, next, options.quick);
   if (problem) return { ok: false, error: { code: 'INVALID_RESULT', message: problem, path: 'commands', hint: '命令执行结果不合法，已放弃；请换一种操作方式' } };
   return { ok: true, draft: next, results };
 }
 
 /** 只对变化过的片段做完整 schema 校验，保证草稿始终可保存、可重新打开 */
-function validateChanged(before: Draft, after: Draft): string | null {
+function validateChanged(before: Draft, after: Draft, quick = false): string | null {
   if (before === after) return null;
   if (before.tracks !== after.tracks || before.compounds !== after.compounds || before.assets !== after.assets || before.canvas !== after.canvas) {
     const problem = checkInvariants(after);
     if (problem) return problem;
   }
+  if (quick) return null;
   const clips = (d: Draft): Clip[] => [...d.tracks, ...Object.values(d.compounds).flatMap((c) => c.tracks)].flatMap((t) => t.clips);
   const known = new Set(clips(before));
   for (const clip of clips(after)) {

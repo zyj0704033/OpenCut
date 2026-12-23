@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   CaptionHighlightSchema, Id, Ms, ROOT, TextStylePatchSchema, TextStyleSchema, WordSchema,
-  type Clip, type TextClip, type TextRun,
+  type Clip, type TextClip, type TextRun, type Word,
 } from '../schema/index.ts';
 import { makeClip } from '../factory.ts';
 import { alignToFrame, clipEnd } from '../time.ts';
@@ -69,8 +69,7 @@ export const textCommands = [
         clip.text.runs = shiftRuns(plain(clip.text.runs), clip.text.content, p.content);
         clip.text.content = p.content;
         if (clip.text.template?.slots.length) clip.text.template.slots[0] = p.content;
-        // 逐词时间依赖原文，改字后按新词数重新均分
-        if (clip.caption?.words.length) clip.caption.words = evenWords(p.content, 0, clip.durationMs);
+        if (clip.caption?.words.length) clip.caption.words = retimeWords(plain(clip.caption.words), p.content, clip.durationMs);
       }
     },
   }),
@@ -175,6 +174,25 @@ export const textCommands = [
     },
   }),
 ];
+
+/** 改字后保留首尾未变的词的时间，中间改动的部分在空出的时段里按字数均分 */
+export function retimeWords(old: readonly Word[], text: string, durationMs: number): Word[] {
+  const fresh = evenWords(text, 0, durationMs), clean = (s: string) => s.replace(/[\s\p{P}]/gu, '').toLowerCase();
+  // 识别结果的切分可能比逐字粗：按去标点后的文字对齐，只认两边都落在词边界的部分
+  const take = (from: readonly Word[], to: readonly Word[], key: (w: Word) => string): [number, number] => {
+    let i = 0, j = 0, a = '', b = '', matched: [number, number] = [0, 0];
+    while (i < from.length || j < to.length) {
+      if (i < from.length && (a.length <= b.length || j >= to.length)) a += key(from[i++]!); else b += key(to[j++]!);
+      if (a === b) matched = [i, j]; else if (!a.startsWith(b) && !b.startsWith(a)) break;
+    }
+    return matched;
+  };
+  const [head, freshHead] = take(old, fresh, (w) => clean(w.text));
+  const [tail, freshTail] = take(old.slice(head).reverse(), fresh.slice(freshHead).reverse(), (w) => [...clean(w.text)].reverse().join(''));
+  const from = old[head - 1]?.endMs ?? 0, to = old[old.length - tail]?.startMs ?? durationMs;
+  const middle = fresh.slice(freshHead, fresh.length - freshTail).map((w) => w.text).join(' ');
+  return [...old.slice(0, head), ...evenWords(middle, Math.min(from, to), Math.max(from, to)), ...old.slice(old.length - tail)];
+}
 
 /** 把文字切成词并按字数均分时间：中日韩逐字，其他按空格 */
 export function evenWords(text: string, startMs: number, endMs: number): { text: string; startMs: number; endMs: number }[] {

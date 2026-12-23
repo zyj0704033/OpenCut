@@ -373,7 +373,33 @@ describe('文字与字幕', () => {
   });
 });
 
+describe('改字与逐词时间', () => {
+  const words = [{ text: '今天', startMs: 0, endMs: 400 }, { text: '天气', startMs: 500, endMs: 900 }, { text: '很好', startMs: 1200, endMs: 1800 }];
+  const edit = (content: string) => {
+    const t = newEditor(), r = t.run('add_captions', { captions: [{ startMs: 0, endMs: 2000, text: '今天天气很好', words }] });
+    t.run('set_text', { clipId: r.clipIds[0]!, content });
+    return t.clip<'text'>(r.clipIds[0]!).caption!.words;
+  };
+  it('只改中间：首尾的词保留原时间', () => {
+    const w = edit('今天空气很好');
+    expect([w[0], w.at(-1)]).toEqual([words[0], words[2]]);
+    expect(w.slice(1, -1).map((x) => x.text).join('')).toBe('空气');
+    expect(w[1]!.startMs).toBe(400); expect(w.at(-2)!.endMs).toBe(1200);
+  });
+  it('只加标点：逐词时间不变', () => { expect(edit('今天，天气很好。')).toEqual(words); });
+  it('全部改掉：按字数均分', () => { const w = edit('你好'); expect(w).toHaveLength(2); expect(w.at(-1)!.endMs).toBe(2000); });
+});
+
 describe('素材、画布、标记', () => {
+  it('内置配乐直接用资源 ID 添加，自带时长与节拍，重复使用不重复登记', () => {
+    const t = newEditor();
+    const a = t.run('add_clip', { assetId: 'music_edm_drop' }), b = t.run('add_clip', { assetId: 'music_edm_drop', atMs: 70_000 });
+    const [x, y] = [t.clip<'audio'>(a.clipId), t.clip<'audio'>(b.clipId)];
+    expect(x.assetId).toBe(y.assetId);
+    expect(t.draft().assets[x.assetId]).toMatchObject({ type: 'audio', durationMs: 64375, hasAudio: true, analysis: { bpm: 128 } });
+    expect(t.fail('add_clip', { assetId: 'music_nope' }).code).toBe('NOT_FOUND');
+  });
+  it('参数错误用中文说明', () => { expect(newEditor().fail('add_clip', { assetId: 5 as never }).message).toMatch(/[\u4e00-\u9fff]{4}/); });
   it('删除使用中的素材需要 force', () => {
     const t = three();
     expect(t.fail('remove_asset', { assetIds: [t.assets[0]] }).code).toBe('IN_USE');

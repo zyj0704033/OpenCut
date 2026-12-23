@@ -1,5 +1,5 @@
 import type { PropertyDisplay } from '@opencut/core';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 
 /** 数值的显示换算：存储值 ↔ 界面值 */
 interface Format { toText(v: number): string; parse(text: string): number | null; /** 界面单位下的步长对应的存储值步长 */ unit: string }
@@ -103,15 +103,3 @@ export function Slider({ value, min, max, step = (max - min) / 100, label, disab
 }
 /** 音量滑杆刻度：-60dB..+20dB 均匀分布 */
 export const volumeScale = { toPosition: (v: number) => (toDb(v) + 60) / 80, toValue: (p: number) => fromDb(p * 80 - 60) };
-
-/** 以 rAF 频率节流预览回调 */
-export function useFrameThrottle<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void {
-  const latest = useRef<{ fn: (...args: A) => void; args: A | null; frame: number }>({ fn, args: null, frame: 0 });
-  latest.current.fn = fn;
-  useEffect(() => () => cancelAnimationFrame(latest.current.frame), []);
-  return (...args) => {
-    const s = latest.current;
-    s.args = args;
-    if (!s.frame) s.frame = requestAnimationFrame(() => { s.frame = 0; if (s.args) s.fn(...s.args); });
-  };
-}

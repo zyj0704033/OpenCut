@@ -4,7 +4,7 @@ import { allActions } from './registry.ts';
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const SYMBOLS: Record<string, string> = isMac
   ? { Mod: '⌘', Ctrl: '⌃', Alt: '⌥', Shift: '⇧' } : { Mod: 'Ctrl', Ctrl: 'Ctrl', Alt: 'Alt', Shift: 'Shift' };
-const KEY_NAMES: Record<string, string> = { ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Space: '空格', Delete: isMac ? '⌦' : 'Del', Backspace: isMac ? '⌫' : '退格', Enter: '回车', Escape: 'Esc', Equal: '+', Minus: '-' };
+const KEY_NAMES: Record<string, string> = { ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Space: '空格', Delete: isMac ? '⌦' : 'Del', Backspace: isMac ? '⌫' : '退格', Enter: '回车', Escape: 'Esc', Equal: '+', Minus: '-', Slash: '/', Backslash: '\\', Backquote: '`', Comma: ',', Period: '.', BracketLeft: '[', BracketRight: ']' };
 
 /** 'Mod+Shift+Z' → '⌘⇧Z' 或 'Ctrl+Shift+Z' */
 export function formatKeys(combo: string): string {

@@ -22,7 +22,8 @@ export async function importFiles(files: readonly File[], options: { folder?: st
     const update = (ratio: number) => importStore.setState((s) => ({ tasks: s.tasks.map((t) => (t.id === id ? { ...t, ratio } : t)) }));
     importStore.setState((s) => ({ tasks: [...s.tasks, { id, name: file.name, ratio: 0 }] }));
     try {
-      const info = await media.probe(file, file.name);
+      const { warning, ...info } = await media.probe(file, file.name);
+      if (warning) toast.info(`${file.name}：${warning}`, { durationMs: 6000 });
       const key = await store.put(file, update);
       calls.push(call('add_asset', { ...info, name: file.name, source: { kind: 'file', key }, folder: options.folder ?? '', addedAtMs: Date.now() }));
     } catch (error) {

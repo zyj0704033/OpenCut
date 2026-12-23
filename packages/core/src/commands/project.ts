@@ -114,6 +114,7 @@ export const projectCommands = [
     execute(ctx, p) {
       const same = Object.values(ctx.draft.assets).find((a) => JSON.stringify(a.source) === JSON.stringify(p.source) && a.type === p.type);
       if (same) return { assetId: same.id, existed: true };
+      if (p.source.kind === 'resource') return { assetId: ctx.audioResource(p.source.resourceId, 'source.resourceId').id, existed: false };
       const id = ctx.newId('asset');
       ctx.draft.assets[id] = { ...p, id };
       return { assetId: id, existed: false };

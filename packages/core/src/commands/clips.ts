@@ -150,15 +150,15 @@ export const clipCommands = [
   // ---------- 添加 ----------
   defineCommand({
     name: 'add_clip', title: '添加素材到时间线',
-    description: '把视频、图片或音频素材放到时间线。视频和图片默认进主轨：给 atMs 则插入到该处最近的片段边界，不给则追加到末尾；trackId 传其他视频轨、"overlay"（自动选画中画轨）或 "new" 则作为画中画。音频放到音频轨。',
+    description: '把视频、图片或音频素材放到时间线。视频和图片默认进主轨：给 atMs 则插入到该处最近的片段边界，不给则追加到末尾；trackId 传其他视频轨、"overlay"（自动选画中画轨）或 "new" 则作为画中画。音频放到音频轨。内置音乐、音效直接把资源 ID 写在 assetId。',
     params: z.object({
-      assetId: Id, ...placement, trackId: z.string().optional().describe('轨道 ID、"main"、"overlay" 或 "new"'),
+      assetId: Id.describe('素材 ID，或 music_ / sfx_ 开头的资源 ID'), ...placement, trackId: z.string().optional().describe('轨道 ID、"main"、"overlay" 或 "new"'),
       index: z.number().int().min(0).optional().describe('主轨磁吸时插入为第几段（从 0 起），优先于 atMs'),
       sourceStartMs: Ms.optional().describe('素材入点'), sourceEndMs: Ms.optional().describe('素材出点'),
       durationMs: Ms.min(1).optional().describe('图片时长，或限制视频/音频取用的时长'),
     }),
     execute(ctx, p) {
-      const asset = ctx.asset(p.assetId);
+      const asset = ctx.draft.assets[p.assetId] ?? (/^(music|sfx)_/.test(p.assetId) ? ctx.audioResource(p.assetId) : ctx.asset(p.assetId));
       const id = ctx.newId('clip');
       let clip: Clip;
       if (asset.type === 'image') clip = makeClip({ id, type: 'image', assetId: asset.id, startMs: 0, durationMs: duration(p.durationMs, asset.durationMs || DEFAULT_DURATION_MS.image) });
