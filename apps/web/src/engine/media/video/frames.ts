@@ -1,0 +1,103 @@
+import type { FrameRequest, FrameSource, MediaFrame } from '@/contracts';
+import { sourceKey } from '../audio/protocol.ts';
+import { frameAt, type ImageSet } from './images.ts';
+import type { MediaLibrary } from './library.ts';
+import { VideoStream, type VideoIndex } from './stream.ts';
+
+/** 同时保持的解码器数量；超出时关闭最久未用的 */
+const MAX_STREAMS = 12;
+interface Entry { key: string; index: VideoIndex | null; stream: VideoStream | null; opening: Promise<void>; opened: boolean; used: number; closed: boolean; queue: Promise<unknown> }
+export interface FrameSourceOptions {
+  /** 正放时提前解码的帧数 */
+  ahead?: number;
+  /** 有低分辨率代理时优先使用 */
+  proxy?: boolean;
+}
+
+export class MediaFrameSource implements FrameSource {
+  private readonly library: MediaLibrary;
+  private readonly ahead: number;
+  /** 可随时切换：播放和拖动时用代理，停下后换原片 */
+  useProxy: boolean;
+  private readonly streams = new Map<string, Entry>();
+  private readonly images = new Map<string, ImageSet | null>();
+  private tick = 0;
+  private disposed = false;
+  constructor(library: MediaLibrary, options: FrameSourceOptions = {}) { this.library = library; this.ahead = options.ahead ?? 6; this.useProxy = options.proxy ?? false; }
+
+  private entry(request: FrameRequest): Entry {
+    const { asset } = request, proxy = this.useProxy ? this.library.proxy(asset) : null, key = sourceKey(asset) + (proxy ? '#proxy' : ''), id = request.stream + (proxy ? '#proxy' : '');
+    let e = this.streams.get(id);
+    if (e && e.key !== key) { this.close(id); e = undefined; }
+    if (!e) {
+      const created: Entry = { key, index: null, stream: null, opened: false, used: 0, closed: false, queue: Promise.resolve(), opening: Promise.resolve() };
+      const open = (index: VideoIndex | null) => { created.opened = true; if (index && !created.closed) { created.index = index; created.stream = new VideoStream(index, { ahead: this.ahead }); } };
+      if (proxy) open(proxy); else created.opening = this.library.video(asset).then((index) => {
+        open(index);
+        // 文件丢失：稍后重试，重新导入后可恢复
+        if (!index) setTimeout(() => { if (this.streams.get(id) === created) this.streams.delete(id); }, 1600);
+      });
+      this.streams.set(id, (e = created));
+      this.limit();
+    }
+    e.used = ++this.tick;
+    return e;
+  }
+  private limit(): void {
+    if (this.streams.size <= MAX_STREAMS) return;
+    const oldest = [...this.streams].filter(([, e]) => this.tick - e.used > 4).sort((a, b) => a[1].used - b[1].used);
+    for (const [id] of oldest.slice(0, this.streams.size - MAX_STREAMS)) this.close(id);
+  }
+  private wrap(e: Entry, request: FrameRequest, got: { frame: VideoFrame; rank: number } | null): MediaFrame | null {
+    if (!got || !e.index) return null;
+    const { track } = e.index, { asset } = request;
+    // 代理只是像素更少，显示尺寸仍按原片
+    return { source: got.frame, width: asset.width || track.width, height: asset.height || track.height, rotation: track.rotation, key: `${e.index.id}@${got.rank}` };
+  }
+  private still(request: FrameRequest, set: ImageSet | null): MediaFrame | null {
+    if (!set) return null;
+    const i = frameAt(set, request.sourceMs);
+    return { source: set.frames[i]!.bitmap, width: set.width, height: set.height, rotation: 0, key: `${sourceKey(request.asset)}#${i}` };
+  }
+  async getFrame(request: FrameRequest): Promise<MediaFrame | null> {
+    if (this.disposed) return null;
+    try {
+      if (request.asset.type === 'image') return this.still(request, await this.image(request));
+      if (request.asset.type !== 'video') return null;
+      const e = this.entry(request);
+      await e.opening;
+      if (!e.stream) return null;
+      // 同一路上的请求依次完成，前一次的帧在下一次开始前有效
+      const job = e.queue.then(() => e.stream!.get(request.sourceMs));
+      e.queue = job.catch(() => null);
+      return this.wrap(e, request, await job);
+    } catch (error) { console.warn('取帧失败', request.asset.name, error); return null; }
+  }
+  peekFrame(request: FrameRequest): MediaFrame | null {
+    if (this.disposed) return null;
+    if (request.asset.type === 'image') { void this.image(request); return this.still(request, this.images.get(sourceKey(request.asset)) ?? null); }
+    if (request.asset.type !== 'video') return null;
+    const e = this.entry(request);
+    return e.stream ? this.wrap(e, request, e.stream.peek(request.sourceMs)) : null;
+  }
+  private image(request: FrameRequest): Promise<ImageSet | null> {
+    const key = sourceKey(request.asset), p = this.library.image(request.asset);
+    if (!this.images.get(key)) void p.then((s) => { if (!this.disposed) this.images.set(key, s); });
+    return p;
+  }
+  /** 该素材此刻还在加载（而不是丢失或损坏），值得等一等 */
+  isLoading(request: FrameRequest): boolean {
+    if (request.asset.type === 'image') return !this.images.has(sourceKey(request.asset));
+    const e = this.streams.get(request.stream) ?? this.streams.get(`${request.stream}#proxy`);
+    return !e || !e.opened || (e.stream !== null && !e.stream.broken);
+  }
+  private close(id: string): void {
+    const e = this.streams.get(id);
+    if (!e) return;
+    e.closed = true; e.stream?.close();
+    this.streams.delete(id);
+  }
+  /** 流名 # 之前是片段 ID，之后区分代理和同一片段的第几处使用 */
+  retain(streams: ReadonlySet<string>): void { for (const id of [...this.streams.keys()]) if (!streams.has(id.split('#')[0]!)) this.close(id); }
+  dispose(): void { this.disposed = true; for (const id of [...this.streams.keys()]) this.close(id); this.images.clear(); }
+}
