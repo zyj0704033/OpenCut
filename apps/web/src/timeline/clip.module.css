@@ -1,0 +1,58 @@
+/* 片段数量可达上千：不用伪元素画边框，也不用 contain: style，两者都会让样式计算随数量急剧变慢 */
+.clip { position: absolute; top: 0; border-radius: 5px; overflow: clip; color: #fff; font-size: 11px; line-height: 1; cursor: default; background: var(--clip-video); outline: 1px solid rgb(255 255 255 / 0.1); outline-offset: -1px; contain: layout; }
+.clip:hover { outline-color: rgb(255 255 255 / 0.32); }
+.clip[data-type='image'] { background: var(--clip-image); }
+.clip[data-type='compound'] { background: var(--clip-compound); }
+.clip[data-type='audio'] { background: var(--clip-audio); }
+.clip[data-type='text'] { background: var(--clip-text); }
+.clip[data-type='sticker'] { background: var(--clip-sticker); }
+.clip[data-type='effect'] { background: var(--clip-effect); }
+.clip[data-type='filter'] { background: var(--clip-filter); }
+.clip[data-type='adjustment'] { background: var(--clip-adjustment); }
+.clip[data-tiny] { border-radius: 1px; outline: 0; }
+.clip[data-tiny][data-selected] { background: #fff; }
+.clip[data-selected] { z-index: 2; outline: 1.5px solid #fff; outline-offset: -1.5px; }
+.clip[data-disabled] { filter: grayscale(0.85) brightness(0.62); }
+.clip[data-state='slot'] { opacity: 0.38; outline: 1.5px dashed var(--accent); }
+.clip[data-state='new'] { opacity: 0.75; outline: 1.5px dashed var(--accent); }
+.clip[data-state='target'] { outline: 2px solid var(--accent); outline-offset: -2px; filter: brightness(1.25); }
+.clip[data-floating] { box-shadow: 0 8px 24px rgb(0 0 0 / 0.55); opacity: 0.88; }
+
+.media { position: absolute; top: 0; pointer-events: none; display: block; }
+.label { position: relative; height: 100%; pointer-events: none; display: flex; align-items: center; }
+.label[data-block] { height: 17px; background: linear-gradient(rgb(0 0 0 / 0.16), rgb(0 0 0 / 0.16)); }
+.clip[data-selected] .labelText { padding-left: 10px; }
+.labelText { position: sticky; left: 128px; display: flex; align-items: center; gap: 4px; min-width: 0; max-width: min(100%, 420px); padding: 0 6px; }
+.labelText > svg { flex: none; opacity: 0.85; }
+.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 15px; }
+.duration { flex: none; opacity: 0.6; font-variant-numeric: tabular-nums; }
+.badge { flex: none; display: inline-flex; align-items: center; justify-content: center; height: 13px; min-width: 13px; border-radius: 3px; background: rgb(0 0 0 / 0.38); font-size: 10px; }
+.badge[data-text] { padding: 0 4px; color: var(--warning); font-variant-numeric: tabular-nums; }
+
+.edge { position: absolute; top: 0; bottom: 0; cursor: ew-resize; z-index: 3; }
+.edge[data-part='start'] { left: 0; }
+.edge[data-part='end'] { right: 0; }
+.edge::before { content: ''; position: absolute; top: 0; bottom: 0; width: 6px; background: #fff; opacity: 0; transition: opacity 0.1s; }
+.edge::after { content: ''; position: absolute; top: 50%; width: 1.5px; height: 12px; translate: 0 -50%; border-radius: 1px; background: #30343b; opacity: 0; }
+.edge[data-part='start']::before { left: 0; } .edge[data-part='end']::before { right: 0; }
+.edge[data-part='start']::after { left: 2.25px; } .edge[data-part='end']::after { right: 2.25px; }
+.edge:hover::before { opacity: 0.55; }
+.clip[data-selected] > .edge::before, .clip[data-selected] > .edge::after { opacity: 1; }
+
+.fade { position: absolute; top: 12px; width: 11px; height: 11px; translate: -50% 0; border-radius: 50%; background: #fff; border: 2px solid var(--clip-audio); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.7); cursor: ew-resize; opacity: 0; transition: opacity 0.12s; z-index: 4; }
+.fade[data-part='fadeIn'] { margin-left: 9px; } .fade[data-part='fadeOut'] { margin-left: -9px; }
+.clip:hover > .fade, .clip[data-selected] > .fade { opacity: 1; }
+.fade:hover { scale: 1.2; }
+
+.anim { position: absolute; height: 3px; pointer-events: none; background: #34e0ff; border-radius: 2px; }
+.anim[data-slot='out'] { background: #ffb547; }
+.anim[data-slot='loop'] { background: repeating-linear-gradient(90deg, #8f8bff 0 6px, transparent 6px 9px); }
+.beats { position: absolute; bottom: 0; height: 8px; pointer-events: none; overflow: visible; }
+.beats > path { stroke: var(--keyframe); stroke-width: 4.5; stroke-linecap: round; fill: none; }
+
+.key { position: absolute; width: 9px; height: 9px; translate: -50% -50%; z-index: 4; cursor: pointer; }
+.key::before { content: ''; position: absolute; inset: 1px; rotate: 45deg; border-radius: 1.5px; background: #dfe3ea; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55); transition: scale 0.1s; }
+.key[data-active] { width: 13px; height: 13px; }
+.key[data-active]::before { inset: 2.5px; }
+.key:hover::before { scale: 1.25; }
+.key[data-picked]::before { background: var(--keyframe); }

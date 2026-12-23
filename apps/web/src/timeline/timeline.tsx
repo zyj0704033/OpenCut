@@ -1,105 +1,261 @@
-import { CLIP_LABELS, call, catalog, clipEnd, collectSnapPoints, formatTimecode, nearestSnap, snapRange, type Clip } from '@opencut/core';
-import { useEffect, useRef, useState } from 'react';
+import { sequenceDuration } from '@opencut/core';
+import { ChevronRight, CornerUpLeft, Flag, FoldHorizontal } from 'lucide-react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type DragEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { dragStore, insertItems } from '@/app/insert.ts';
 import { importFiles } from '@/app/import.ts';
 import { actionsFor } from '@/app/registry.ts';
-import { services } from '@/app/services.ts';
-import { formatKeys } from '@/app/shortcuts.ts';
-import { cancelPreview, clearSelection, commitPreview, currentSequence, editorStore, playbackStore, preview, selectClips, uiStore, useEditor, usePlayback, useUi } from '@/store';
-import { IconButton, actionItems, openContextMenu } from '@/ui';
+import { currentSequence, dispatch, editorStore, leaveCompound, playbackStore, selectClips, selectTransition, uiStore, useEditor, usePlayback, useUi } from '@/store';
+import { actionItems, openContextMenu, type MenuItem } from '@/ui';
+import { bladeTime, dragFiles, dragItems, dropItems, interacting, keysAt, leaveItems, onTracksDoubleClick, onTracksPointerDown, onVolumeLine } from './controller.ts';
+import { scrollAtEdge } from './drag.ts';
+import { closeGap, gapAt, isMagneticTrack } from './edits.ts';
+import { ClipView } from './clip-view.tsx';
+import { HEAD_W, PAD, fitZoom, layoutRows, rowAt } from './geometry.ts';
+import { keyframeMenu, transitionMenu } from './menus.ts';
+import { markZooming } from './media.ts';
+import { PlayheadHandle, Ruler, usePlayheadPosition } from './ruler.tsx';
+import { ScrubBubble } from './scrub.tsx';
+import { Toolbar } from './toolbar.tsx';
+import { TrackRow } from './track-row.tsx';
+import { displayTracks, dom, ghost, isVisible, pending, prefs, reveal, setBubble, setView, syncWindow, timeAt, timeToX, useViewWindow, view, yAt, zoomFit, zoomTo } from './view.ts';
 import css from './timeline.module.css';
 
-const PAD = 60, HEIGHT: Record<string, number> = { video: 62, audio: 46 };
-
-function clipTitle(clip: Clip): string {
-  if (clip.name) return clip.name;
-  if (clip.type === 'text') return clip.text.content;
-  if ('assetId' in clip) return editorStore.getState().draft.assets[clip.assetId]?.name ?? '素材丢失';
-  if ('resourceId' in clip) return catalog.get(clip.resourceId)?.name ?? clip.resourceId;
-  return CLIP_LABELS[clip.type];
-}
-function Waveform({ clip }: { clip: Extract<Clip, { type: 'audio' }> }) {
-  const ref = useRef<HTMLCanvasElement>(null), asset = useEditor((s) => s.draft.assets[clip.assetId]);
-  useEffect(() => {
-    const draw = () => {
-      const canvas = ref.current, wave = asset && services().media.peekWaveform(asset);
-      if (!canvas || !wave) return;
-      const w = (canvas.width = Math.min(4000, canvas.clientWidth)), h = (canvas.height = canvas.clientHeight), g = canvas.getContext('2d')!;
-      g.fillStyle = '#9fd0ff';
-      for (let x = 0; x < w; x++) { const v = wave.peaks[Math.floor(((clip.source.startMs + (x / w) * clip.source.durationMs) / 1000) * wave.rate)] ?? 0; g.fillRect(x, h - v * h, 1, v * h); }
-    };
-    draw();
-    return services().media.onUpdate(draw);
-  });
-  return <canvas ref={ref} />;
-}
-
 export function Timeline() {
-  const draft = useEditor((s) => s.draft), sequenceId = useEditor((s) => s.sequenceId), selected = useEditor((s) => s.selectedClipIds);
-  const px = useUi((s) => s.pxPerSecond) / 1000, snapping = useUi((s) => s.snapping);
-  useEditor((s) => s.history);
-  usePlayback((s) => s.playing);
-  const durationMs = usePlayback((s) => s.durationMs);
-  const canvas = useRef<HTMLDivElement>(null), head = useRef<HTMLDivElement>(null), time = useRef<HTMLSpanElement>(null);
-  const [over, setOver] = useState(false);
-  useEffect(() => {
-    const paint = () => { const { timeMs } = playbackStore.getState(); if (head.current) head.current.style.left = `${PAD + timeMs * px}px`; if (time.current) time.current.textContent = `${formatTimecode(timeMs, draft.canvas.fps)} / ${formatTimecode(durationMs, draft.canvas.fps)}`; };
-    paint();
-    return playbackStore.subscribe(paint);
-  }, [px, durationMs, draft.canvas.fps]);
-  const timeAt = (e: { clientX: number }) => Math.max(0, (e.clientX - canvas.current!.getBoundingClientRect().left - PAD) / px);
-  const drag = (e: React.PointerEvent, move: (deltaMs: number, e: PointerEvent) => void) => {
-    const x = e.clientX; let moved = false;
-    const onMove = (ev: PointerEvent) => { if (!moved && Math.abs(ev.clientX - x) < 3) return; moved = true; move((ev.clientX - x) / px, ev); };
-    const end = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end); if (moved) commitPreview(); else cancelPreview(); };
-    window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
-  };
-  const points = (ids: string[]) => (snapping ? collectSnapPoints(editorStore.getState().committed, { sequenceId, excludeClipIds: ids, playheadMs: playbackStore.getState().timeMs }) : []);
-  const startMove = (e: React.PointerEvent, clip: Clip) => {
-    if (e.button !== 0) return;
-    e.stopPropagation();
-    if (!selected.includes(clip.id)) selectClips([clip.id], e.shiftKey || e.metaKey || e.ctrlKey ? 'toggle' : 'replace');
-    const ids = editorStore.getState().selectedClipIds, origin = new Map(currentSequence().tracks.flatMap((t) => t.clips).filter((c) => ids.includes(c.id)).map((c) => [c.id, c.startMs])), snaps = points(ids);
-    drag(e, (delta, ev) => {
-      const snapped = snapRange(Math.max(0, clip.startMs + delta), clip.durationMs, snaps, 8 / px).startMs - clip.startMs;
-      const row = document.elementsFromPoint(ev.clientX, ev.clientY).find((el) => el instanceof HTMLElement && el.dataset.track) as HTMLElement | undefined;
-      const target = ids.length === 1 && row?.dataset.type === currentSequence().tracks.find((t) => t.clips.some((c) => c.id === clip.id))?.type ? { trackId: row!.dataset.track! } : {};
-      preview([call('move_clips', { moves: [...origin].map(([clipId, start]) => ({ clipId, startMs: Math.max(0, Math.round(start + snapped)), ...target })) })]);
-    });
-  };
-  const startTrim = (e: React.PointerEvent, clip: Clip, edge: 'startMs' | 'endMs') => {
-    e.stopPropagation();
-    const from = edge === 'startMs' ? clip.startMs : clipEnd(clip), snaps = points([clip.id]);
-    drag(e, (delta) => { const at = from + delta; preview([call('trim_clip', { clipId: clip.id, [edge]: Math.round(nearestSnap(at, snaps, 8 / px)?.ms ?? at) })]); });
-  };
-  const step = [100, 200, 500, 1000, 2000, 5000, 10000, 30000, 60000, 300000, 600000].find((s) => s * px >= 70) ?? 1800000;
-  const width = PAD * 2 + (durationMs + 5000) * px;
   return (
     <div className={css.root}>
-      <div className={css.toolbar}>
-        {actionsFor('timelineToolbar').map((a, i, all) => <span key={a.id} style={{ display: 'contents' }}>{i > 0 && all[i - 1]!.group !== a.group && <span className={css.gap} />}<IconButton icon={a.icon!} label={a.title} keys={a.keys?.[0] && formatKeys(a.keys[0])} active={a.checked?.()} onClick={() => { if (a.enabled?.() !== false) void a.run(); }} /></span>)}
-        <span ref={time} className={css.time} />
-      </div>
-      <div className={css.scroll} data-testid="timeline" onContextMenu={(e) => openContextMenu(e, actionItems(actionsFor('timelineMenu')))}
-        onWheel={(e) => { if (e.ctrlKey || e.metaKey) uiStore.getState().set({ pxPerSecond: Math.min(2000, Math.max(0.5, px * 1000 * Math.exp(-e.deltaY / 300))) }); }}
-        onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
-        onDrop={(e) => { e.preventDefault(); setOver(false); const { items } = dragStore.getState(), atMs = Math.round(timeAt(e)); if (items) insertItems(items, { atMs }); else if (e.dataTransfer.files.length) void importFiles([...e.dataTransfer.files]).then((ids) => insertItems(ids.map((assetId) => ({ kind: 'asset', assetId })), { atMs })); }}>
-        <div ref={canvas} className={`${css.canvas} ${over ? css.drop : ''}`} style={{ width }} onPointerDown={(e) => { if (e.button === 0) { clearSelection(); void services().media.player.seek(timeAt(e)); } }}>
-          <div className={css.ruler}>{Array.from({ length: Math.min(400, Math.ceil((width - PAD) / (step * px))) }, (_, i) => <span key={i} style={{ left: PAD + i * step * px }}>{formatTimecode(i * step, draft.canvas.fps).slice(3, step < 1000 ? 11 : 8)}</span>)}</div>
-          <div ref={head} className={css.playhead} />
-          {[...currentSequence().tracks].reverse().map((track) => (
-            <div key={track.id} className={css.track} data-track={track.id} data-type={track.type} style={{ height: HEIGHT[track.type] ?? 28 }}>
-              {track.clips.map((clip) => (
-                <div key={clip.id} className={css.clip} data-clip={clip.id} data-selected={selected.includes(clip.id) || undefined} style={{ left: PAD + clip.startMs * px, width: Math.max(2, clip.durationMs * px - 1), background: `var(--clip-${clip.type})` }}
-                  onPointerDown={(e) => startMove(e, clip)} onContextMenu={(e) => { e.stopPropagation(); if (!selected.includes(clip.id)) selectClips([clip.id]); openContextMenu(e, actionItems(actionsFor('clipMenu'))); }}>
-                  {clipTitle(clip)}{clip.type === 'audio' && <Waveform clip={clip} />}
-                  {selected.includes(clip.id) && <><i className={css.handle} style={{ left: 0 }} onPointerDown={(e) => startTrim(e, clip, 'startMs')} /><i className={css.handle} style={{ right: 0 }} onPointerDown={(e) => startTrim(e, clip, 'endMs')} /></>}
-                </div>
-              ))}
+      <Toolbar />
+      <Breadcrumb />
+      <Tracks />
+      <ScrubBubble />
+    </div>
+  );
+}
+
+function Breadcrumb() {
+  const path = useEditor((s) => s.sequencePath), compounds = useEditor((s) => s.draft.compounds);
+  if (path.length < 2) return null;
+  return (
+    <nav className={css.crumbs} aria-label="复合片段层级">
+      <button type="button" aria-label="返回上一层" onClick={() => leaveCompound()}><CornerUpLeft size={13} />返回</button>
+      {path.map((id, i) => <span key={id}>{i > 0 && <ChevronRight size={12} />}<button type="button" disabled={i === path.length - 1} onClick={() => leaveCompound(i + 1)}>{i ? compounds[id]?.name ?? '复合片段' : '主时间线'}</button></span>)}
+    </nav>
+  );
+}
+
+function Tracks() {
+  const live = useEditor((s) => currentSequence(s).tracks), sequenceId = useEditor((s) => s.sequenceId), selectedIds = useEditor((s) => s.selectedClipIds), transition = useEditor((s) => s.selectedTransition);
+  const projectId = useEditor((s) => s.projectId);
+  const px = useUi((s) => s.pxPerSecond) / 1000, durationMs = usePlayback((s) => s.durationMs), playing = usePlayback((s) => s.playing);
+  const { from, to } = useViewWindow(), viewWidth = view((s) => s.viewWidth), drag = view((s) => s.drag), animate = view((s) => s.animate), tool = view((s) => s.tool);
+  const scroll = useRef<HTMLDivElement>(null), tracksRef = useRef<HTMLDivElement>(null);
+  const tracks = useMemo(() => displayTracks(live, drag), [live, drag]), selected = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const total = Math.max(durationMs, useMemo(() => sequenceDuration({ tracks: tracks as typeof live }), [tracks]));
+  const laneWidth = Math.ceil(Math.max(viewWidth - HEAD_W, PAD + total * px + Math.max(240, viewWidth * 0.5)));
+
+  // ---------- 尺寸、滚动、缩放 ----------
+  useLayoutEffect(() => {
+    dom.scroll = scroll.current; dom.tracks = tracksRef.current;
+    const el = scroll.current!, measure = () => { setView({ viewWidth: el.clientWidth }); dom.area = el.getBoundingClientRect(); syncWindow(); };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    window.addEventListener('resize', measure);
+    return () => { observer.disconnect(); window.removeEventListener('resize', measure); dom.scroll = dom.tracks = null; };
+  }, []);
+  const previousPx = useRef(px);
+  useLayoutEffect(() => {
+    if (previousPx.current === px) return;
+    const el = scroll.current!, old = previousPx.current, { timeMs } = playbackStore.getState();
+    previousPx.current = px;
+    markZooming();
+    if (pending.scrollLeft !== null) el.scrollLeft = pending.scrollLeft;
+    // 其他地方直接改了缩放值：以播放头为锚
+    else el.scrollLeft += timeMs * (px - old);
+    pending.scrollLeft = null;
+    syncWindow();
+  }, [px, laneWidth]);
+  useEffect(() => {
+    const el = scroll.current!;
+    let frame = 0, factor = 1, at = 0;
+    // 需要阻止浏览器默认的页面缩放，因此用非被动监听
+    const wheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        factor *= Math.exp(-Math.max(-60, Math.min(60, e.deltaMode ? e.deltaY * 30 : e.deltaY)) / (e.ctrlKey && Math.abs(e.deltaY) < 30 ? 90 : 240)); at = e.clientX;
+        frame ||= requestAnimationFrame(() => { frame = 0; const f = factor; factor = 1; zoomTo(uiStore.getState().pxPerSecond * f, { timeMs: timeAt(at), clientX: at }); });
+        return;
+      }
+      // 鼠标滚轮：轨道放得下时改为左右滚动；按住 Alt 也横向滚动
+      if (e.deltaX || e.shiftKey) return;
+      if (e.altKey || el.scrollHeight <= el.clientHeight + 1) { e.preventDefault(); el.scrollLeft += e.deltaMode ? e.deltaY * 30 : e.deltaY; }
+    };
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => { el.removeEventListener('wheel', wheel); cancelAnimationFrame(frame); };
+  }, []);
+
+  // 每条时间线各自记住滚动位置
+  const positions = useRef(new Map<string, { left: number; px: number }>()), shown = useRef('');
+  useLayoutEffect(() => {
+    const key = `${projectId}/${sequenceId}`, el = scroll.current!;
+    if (shown.current && shown.current !== key) {
+      const saved = positions.current.get(key);
+      if (saved) { pending.scrollLeft = saved.left; syncWindow(saved.left); if (saved.px === uiStore.getState().pxPerSecond) { el.scrollLeft = saved.left; pending.scrollLeft = null; } else uiStore.getState().set({ pxPerSecond: saved.px }); }
+      else { const ms = playbackStore.getState().durationMs; if (ms && ms * uiStore.getState().pxPerSecond / 1000 > el.clientWidth * 1.5) zoomFit(); else el.scrollLeft = 0; }
+    }
+    shown.current = key;
+    return () => { positions.current.set(key, { left: el.scrollLeft, px: uiStore.getState().pxPerSecond }); };
+  }, [projectId, sequenceId]);
+  // 首次放入内容：过长时自动缩到能看全
+  const had = useRef(total > 0);
+  useEffect(() => {
+    if (!had.current && total > 0 && !interacting() && !editorStore.getState().previewing && total * px > (viewWidth - HEAD_W) * 1.6) uiStore.getState().set({ pxPerSecond: fitZoom(total, viewWidth - HEAD_W) });
+    if (!editorStore.getState().previewing) had.current = total > 0;
+  }, [total, px, viewWidth]);
+
+  // 播放时翻页跟随：播放头刚从可见区走出去才翻页，用户主动滚走后不再抢夺。暂停状态下定位到屏幕外则滚过去
+  useEffect(() => playbackStore.subscribe((s, p) => {
+    if (s.timeMs === p.timeMs || interacting() || isVisible(s.timeMs)) return;
+    if (!s.playing) reveal(s.timeMs); else if (isVisible(p.timeMs)) reveal(s.timeMs, 'start');
+  }), []);
+  useLayoutEffect(() => { const el = scroll.current!; const main = el.querySelector<HTMLElement>('[data-main]'); if (main && el.scrollHeight > el.clientHeight) main.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [tracks.length, sequenceId]);
+
+  // ---------- 悬停：预览轴、分割线、音量线光标 ----------
+  const hover = useRef<HTMLDivElement>(null), blade = useRef<HTMLDivElement>(null);
+  const hideHover = useCallback(() => { if (hover.current) hover.current.style.display = 'none'; if (blade.current) blade.current.style.display = 'none'; if (!interacting()) setBubble(null); }, []);
+  // 缩放或滚动可能移除指针下的片段，此时浏览器不发离开事件，因此在窗口层面判断指针是否已移出
+  useEffect(() => {
+    const away = (e: Event) => { if (hover.current?.style.display !== 'none' && !(e.target instanceof Node && scroll.current?.contains(e.target))) hideHover(); };
+    window.addEventListener('pointermove', away); document.documentElement.addEventListener('pointerleave', hideHover); window.addEventListener('blur', hideHover);
+    return () => { window.removeEventListener('pointermove', away); document.documentElement.removeEventListener('pointerleave', hideHover); window.removeEventListener('blur', hideHover); };
+  }, [hideHover]);
+  useLayoutEffect(hideHover, [px, playing, hideHover]);
+  const onMove = (e: ReactPointerEvent) => {
+    if (e.buttons || interacting() || e.pointerType === 'touch') { hideHover(); return; }
+    const box = scroll.current!.getBoundingClientRect();
+    if (e.clientX < box.left + HEAD_W || e.clientX > box.left + scroll.current!.clientWidth) { hideHover(); return; }
+    const el = e.target as HTMLElement, id = el.closest<HTMLElement>('[data-clip]')?.dataset.clip, y = yAt(e.clientY), ms = timeAt(e.clientX);
+    const row = rowAt(layoutRows(tracks), y), clip = id ? row?.track.clips.find((c) => c.id === id) : undefined;
+    const cutting = tool === 'blade' && clip && !row!.track.locked;
+    blade.current!.style.display = cutting ? 'block' : 'none';
+    if (cutting) Object.assign(blade.current!.style, { transform: `translateX(${timeToX(bladeTime(e.clientX, e.ctrlKey || e.metaKey))}px)`, top: `${row!.top}px`, height: `${row!.height}px` });
+    const node = el.closest<HTMLElement>('[data-clip]');
+    if (node && node.dataset.type === 'audio') node.style.cursor = tool === 'select' && clip && !el.dataset.part && onVolumeLine(clip, e) ? 'ns-resize' : '';
+    if (prefs.getState().previewAxis && ms >= 0 && ms <= playbackStore.getState().durationMs && !playbackStore.getState().playing) {
+      Object.assign(hover.current!.style, { display: 'block', transform: `translateX(${timeToX(ms)}px)` });
+      setBubble({ kind: 'scrub', clientX: e.clientX, timeMs: ms });
+    } else { hover.current!.style.display = 'none'; setBubble(null); }
+  };
+
+  // ---------- 右键菜单 ----------
+  const onContextMenu = (e: MouseEvent) => {
+    hideHover();
+    const el = e.target as HTMLElement, transitionId = el.closest<HTMLElement>('[data-transition]')?.dataset.transition, id = el.closest<HTMLElement>('[data-clip]')?.dataset.clip;
+    if (transitionId) { selectTransition(transitionId); openContextMenu(e, transitionMenu(transitionId)); return; }
+    const row = rowAt(layoutRows(live), yAt(e.clientY)), ms = Math.max(0, timeAt(e.clientX));
+    if (id) {
+      const clip = row?.track.clips.find((c) => c.id === id), key = el.closest<HTMLElement>('[data-part="key"]');
+      if (clip && key && !row!.track.locked) { const keys = keysAt(clip, Number(key.dataset.ms)); openContextMenu(e, keyframeMenu(clip, keys)); return; }
+      if (!editorStore.getState().selectedClipIds.includes(id)) selectClips([id]);
+      openContextMenu(e, actionItems(actionsFor('clipMenu')));
+      return;
+    }
+    const gap = row && !row.track.locked && !isMagneticTrack(row.track) ? gapAt(row.track, ms) : null;
+    const items: MenuItem[] = [
+      ...(gap ? [{ label: '删除此处间隙', icon: FoldHorizontal, onSelect: () => closeGap(row!.track, gap) }] : []),
+      { label: '在此处添加标记', icon: Flag, onSelect: () => { dispatch('add_marker', { timeMs: Math.round(ms), sequenceId }); } },
+      { type: 'separator' },
+      ...actionItems(actionsFor('timelineMenu')),
+    ];
+    openContextMenu(e, items);
+  };
+
+  // ---------- 拖入 ----------
+  const over = useRef<{ x: number; y: number; ctrlKey: boolean; metaKey: boolean } | null>(null), ticking = useRef(0);
+  const stop = () => { cancelAnimationFrame(ticking.current); ticking.current = 0; over.current = null; };
+  useEffect(() => dragStore.subscribe((s) => { if (!s.items && over.current) { stop(); leaveItems(); } }), []);
+  const onDragOver = (e: DragEvent) => {
+    const { items } = dragStore.getState();
+    if (!items?.length && !e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault(); e.stopPropagation();
+    e.dataTransfer.dropEffect = 'copy';
+    const before = over.current;
+    over.current = { x: e.clientX, y: e.clientY, ctrlKey: e.ctrlKey, metaKey: e.metaKey };
+    if (before && before.x === e.clientX && before.y === e.clientY && ticking.current) return;
+    if (ticking.current) return;
+    let last = '';
+    const tick = () => {
+      const o = over.current;
+      if (!o) { ticking.current = 0; return; }
+      ticking.current = requestAnimationFrame(tick);
+      const moved = scrollAtEdge(o.x, o.y, true), key = `${o.x},${o.y},${o.ctrlKey}`;
+      if (!moved && key === last) return;
+      last = key;
+      const point = { clientX: o.x, clientY: o.y, ctrlKey: o.ctrlKey, metaKey: o.metaKey }, now = dragStore.getState().items;
+      if (now?.length) dragItems(now, point); else dragFiles(point);
+    };
+    tick();
+  };
+  const onDrop = (e: DragEvent) => {
+    const { items } = dragStore.getState(), files = [...e.dataTransfer.files];
+    if (!items?.length && !files.length) return;
+    e.preventDefault(); e.stopPropagation(); stop();
+    if (items?.length) { dropItems(items, e); return; }
+    leaveItems();
+    const atMs = Math.max(0, Math.round(timeAt(e.clientX)));
+    void importFiles(files).then((ids) => { if (ids.length) insertItems(ids.map((assetId) => ({ kind: 'asset', assetId })), { atMs }); });
+  };
+
+  const empty = tracks.every((t) => !t.clips.length);
+  return (
+    <div ref={scroll} className={css.scroll} data-testid="timeline" data-tool={tool} data-animate={animate || undefined}
+      onScroll={() => { syncWindow(); hideHover(); }} onPointerMove={onMove} onPointerLeave={hideHover} onContextMenu={onContextMenu}
+      onDragEnter={onDragOver} onDragOver={onDragOver} onDragLeave={(e) => { if (over.current && !e.currentTarget.contains(e.relatedTarget as Node | null)) { stop(); leaveItems(); } }} onDrop={onDrop}>
+      <div className={css.canvas} style={{ width: HEAD_W + laneWidth }}>
+        <div className={css.top}><div className={css.corner} /><Ruler width={laneWidth} /><div className={css.headLayer}><PlayheadHandle /></div></div>
+        <div className={css.body} onPointerDown={(e) => { hideHover(); if (!(e.target as HTMLElement).closest('[data-head]')) onTracksPointerDown(e); }} onDoubleClick={onTracksDoubleClick}>
+          <div ref={tracksRef} className={css.tracks}>
+            {[...tracks].reverse().map((t) => <TrackRow key={t.id} track={t} px={px} from={from} to={to} laneWidth={laneWidth} selected={selected} transition={transition} drag={drag} empty={empty} />)}
+            <div className={css.layer}>
+              {drag?.insertY != null && <div className={css.insert} data-testid="insert-line" style={{ top: drag.insertY }} />}
+              <div ref={blade} className={css.blade} />
+              <Marquee />
+              <Ghost px={px} />
             </div>
-          ))}
+          </div>
+          <div className={css.layer}>
+            <SnapLine px={px} />
+            <div ref={hover} className={css.hoverLine} />
+            <PlayheadLine />
+          </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+const PlayheadLine = memo(function PlayheadLine() {
+  const ref = useRef<HTMLDivElement>(null);
+  usePlayheadPosition(ref);
+  return <div ref={ref} className={css.playhead} />;
+});
+function SnapLine({ px }: { px: number }) {
+  const ms = view((s) => s.snapMs);
+  return ms === null ? null : <div className={css.snap} data-testid="snap-line" style={{ left: PAD + ms * px }} />;
+}
+function Marquee() {
+  const box = view((s) => s.marquee);
+  return box && <div className={css.marquee} data-testid="marquee" style={box} />;
+}
+/** 跟手的浮动片段 */
+function Ghost({ px }: { px: number }) {
+  const { items, x, y } = ghost(), { from, to } = useViewWindow();
+  if (!items.length) return null;
+  return (
+    <div className={css.ghost} data-testid="drag-ghost" style={{ transform: `translate(${x}px, ${y}px)` }}>
+      {items.map(({ clip, height, dx, dy }) => {
+        const width = Math.max(2, clip.durationMs * px), left = x + dx;
+        return <div key={clip.id} style={{ position: 'absolute', left: dx, top: dy }}><ClipView clip={clip} px={px} height={height} selected floating from={0} to={Math.min(width, Math.max(1, to - from), 4000 + Math.max(0, -left))} /></div>;
+      })}
     </div>
   );
 }
