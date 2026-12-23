@@ -1,0 +1,85 @@
+.thumb { width: 100%; height: 100%; display: block; }
+.head { display: flex; gap: 8px; padding: 0 12px 10px; flex: none; }
+.head > * { flex: 1; min-width: 0; }
+.panel { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.panel > :last-child { flex: 1; min-height: 0; }
+.tabs { padding: 10px 12px 0; flex: none; }
+
+/* 音频列表 */
+.audioList { flex: 1; min-width: 0; overflow-y: auto; padding: 0 8px 16px 4px; }
+.audioList h3 { margin: 10px 6px 4px; font-size: var(--font-s); font-weight: 500; color: var(--text-2); }
+.audio { position: relative; display: flex; align-items: center; gap: 10px; padding: 6px; border-radius: var(--radius-m); content-visibility: auto; contain-intrinsic-size: auto 52px; }
+.audio:hover, .audio[data-playing] { background: var(--bg-raised); }
+.cover { position: relative; width: 40px; height: 40px; flex: none; border-radius: var(--radius-m); display: grid; place-items: center; color: #fff; overflow: hidden; }
+.cover::after { content: ''; position: absolute; inset: 0; background: rgb(0 0 0 / 0.42); opacity: 0; transition: opacity 0.12s; }
+.audio:hover .cover::after, .audio[data-playing] .cover::after { opacity: 1; }
+.cover > svg { position: relative; z-index: 1; }
+.audioInfo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.audioName { display: flex; align-items: baseline; gap: 6px; }
+.audioName > b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.audioName > span { color: var(--text-3); font-size: var(--font-xs); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wave { display: flex; align-items: center; gap: 1px; height: 18px; cursor: pointer; }
+.wave > i { flex: 1; min-width: 1px; border-radius: 1px; background: var(--text-4); }
+.wave > i[data-on] { background: var(--accent); }
+.audioActions { display: flex; align-items: center; gap: 2px; opacity: 0; }
+.audio:hover .audioActions, .audio:focus-within .audioActions, .audioActions[data-pinned] { opacity: 1; }
+.audioActions button[data-on] { color: var(--warning); }
+.add { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--text-on-accent); }
+.add:hover { background: var(--accent-hover); }
+
+/* 文字属性 */
+.toggles { display: flex; gap: 4px; }
+.toggle { width: 28px; height: 26px; border-radius: var(--radius-s); display: grid; place-items: center; color: var(--text-2); background: var(--bg-control); }
+.toggle:hover { color: var(--text-1); background: var(--bg-control-hover); }
+.toggle[aria-pressed='true'] { color: var(--accent); background: var(--accent-soft); }
+.fontButton { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; height: var(--control-h); padding: 0 8px 0 10px; border-radius: var(--radius-m); background: var(--bg-control); text-align: left; }
+.fontButton:hover { background: var(--bg-control-hover); }
+.fontButton > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fontPicker { width: 292px; height: 420px; display: flex; flex-direction: column; }
+.fontSearch { padding: 10px 10px 6px; }
+.fontList { flex: 1; overflow-y: auto; padding: 0 6px 8px; }
+.fontList h3 { margin: 10px 8px 4px; font-size: var(--font-xs); font-weight: 500; color: var(--text-3); }
+.fontItem { display: flex; align-items: center; gap: 8px; width: 100%; height: 40px; padding: 0 8px; border-radius: var(--radius-s); text-align: left; }
+.fontItem:hover { background: var(--bg-control-hover); }
+.fontItem[aria-selected='true'] { background: var(--accent-soft); }
+.fontItem > canvas { width: 178px; height: 34px; flex: none; }
+.fontItem > small { flex: 1; min-width: 0; text-align: right; color: var(--text-3); font-size: var(--font-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.presets { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.presets > button { position: relative; aspect-ratio: 1; border-radius: var(--radius-s); background: var(--bg-control); overflow: hidden; display: grid; place-items: center; color: var(--text-3); }
+.presets > button:hover { box-shadow: 0 0 0 1px var(--line-strong); }
+.presets > button[aria-pressed='true'] { box-shadow: 0 0 0 1.5px var(--accent); }
+.layer { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: var(--radius-m); background: var(--bg-raised); }
+.layerHead { display: flex; align-items: center; justify-content: space-between; color: var(--text-2); }
+.stops { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.hint { margin: 0; color: var(--text-3); font-size: var(--font-xs); line-height: 1.5; }
+.slotInputs { display: flex; flex-direction: column; gap: 8px; }
+.sync { display: flex; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.scroll { height: 100%; overflow-y: auto; }
+
+/* 模板 */
+.templates { overflow-y: auto; padding: 10px 12px 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 10px; align-content: start; }
+.template { text-align: left; min-width: 0; border-radius: var(--radius-m); }
+.templateCover { position: relative; height: 168px; border-radius: var(--radius-m); overflow: hidden; background: var(--bg-control); display: grid; place-items: center; }
+.templateCover > canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.template:hover .templateCover { box-shadow: 0 0 0 1.5px var(--accent); }
+.badge { position: absolute; right: 6px; bottom: 6px; padding: 1px 5px; border-radius: 3px; background: rgb(0 0 0 / 0.6); color: #fff; font-size: 10px; font-variant-numeric: tabular-nums; }
+.template > b { display: block; margin-top: 6px; font-weight: 500; }
+.template > small { display: block; margin-top: 1px; color: var(--text-3); font-size: var(--font-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.apply { width: 760px; max-width: 100%; display: grid; grid-template-columns: 250px 1fr; gap: 20px; }
+.applySide { display: flex; flex-direction: column; gap: 10px; }
+.applySide .templateCover { height: 250px; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px; }
+.meta > span { padding: 2px 8px; border-radius: 10px; background: var(--bg-control); color: var(--text-2); font-size: var(--font-xs); }
+.slotsHead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; color: var(--text-2); }
+.slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px 8px; max-height: 250px; overflow-y: auto; padding: 2px; }
+.slot { position: relative; min-width: 0; text-align: center; }
+.slotThumb { position: relative; display: block; width: 100%; aspect-ratio: 1; border-radius: var(--radius-m); overflow: hidden; background: var(--bg-control); }
+.slotThumb > canvas, .slotThumb > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.slot[data-active] .slotThumb { box-shadow: 0 0 0 2px var(--accent); }
+.slot > small { display: block; margin-top: 4px; color: var(--text-2); font-size: var(--font-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; max-height: 150px; overflow-y: auto; margin-top: 10px; padding: 2px; }
+.library > button { aspect-ratio: 1; border-radius: var(--radius-s); overflow: hidden; background: var(--bg-control); }
+.library > button:hover { box-shadow: 0 0 0 1.5px var(--accent); }
+.library canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
+.slotRemove { position: absolute; top: 4px; right: 4px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: rgb(0 0 0 / 0.65); color: #fff; }
+.slotRemove:hover { background: var(--danger); }
