@@ -1,5 +1,6 @@
 import { readdir } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { readlinkSync, realpathSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult, type Tool } from '@modelcontextprotocol/sdk/types.js';
@@ -34,13 +35,23 @@ export function listTools(): Tool[] {
   ];
 }
 
+const outside = (path: string): boolean => path.startsWith('..') || isAbsolute(path);
+/** 解开符号链接后的位置；文件还不存在时解开它所在的目录 */
+function realPath(path: string): string {
+  try { return realpathSync(path); } catch { /* 还不存在，或是断掉的链接 */ }
+  try { return resolve(dirname(path), readlinkSync(path)); } catch { /* 不是链接 */ }
+  const parent = dirname(path);
+  return parent === path ? path : join(realPath(parent), basename(path));
+}
+
 export function createServer(root: string): Server {
   const base = resolve(root);
   /** 只允许访问工作目录内的草稿 */
   const locate = (file: unknown): string => {
     if (typeof file !== 'string' || !file) throw new FileError('缺少 file 参数');
     const path = resolve(base, file), inside = relative(base, path);
-    if (inside.startsWith('..') || isAbsolute(inside)) throw new FileError(`只能访问工作目录内的文件：${base}`);
+    // 目录里的符号链接可能指向外面，按真实位置判断
+    if (outside(inside) || outside(relative(realPath(base), realPath(path)))) throw new FileError(`只能访问工作目录内的文件：${base}`);
     if (!/\.(json|opencut)$/.test(path)) throw new FileError('草稿文件应以 .json 或 .opencut 结尾');
     return path;
   };

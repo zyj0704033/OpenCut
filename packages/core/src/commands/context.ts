@@ -1,8 +1,12 @@
 import type { ResourceCatalog } from '../catalog/catalog.ts';
 import { audioAssetOf, type ResourceKind, type ResourceOf, type ParamDef } from '../catalog/types.ts';
 import { CommandError, type ErrorCode } from '../errors.ts';
+import { current, isDraft } from 'immer';
 import { ROOT, type Asset, type Clip, type Compound, type Draft, type Params, type Sequence, type Track } from '../schema/index.ts';
 import { findClip, findTrack, getSequence, type ClipLocation } from '../scene.ts';
+
+/** right 为切出的右段，可直接修改 */
+export interface Cut { atMs: number; right: Clip }
 
 /** 命令执行环境。draft 是可直接修改的草稿代理，任一命令抛错则整批丢弃。 */
 export class CommandContext {
@@ -10,6 +14,9 @@ export class CommandContext {
   readonly catalog: ResourceCatalog;
   /** 命令已自行处理联动位移（如整体波纹删除），跳过自动联动 */
   linkageHandled = false;
+  /** 本命令切开过的片段：左段 ID → 切点（切开时的时间线时刻）与右段。联动与声画归属据此跟到右段 */
+  readonly cuts = new Map<string, Cut[]>();
+  private index: Map<string, [sequenceId: string, trackId: string, index: number]> | null = null;
 
   constructor(draft: Draft, catalog: ResourceCatalog) { this.draft = draft; this.catalog = catalog; }
 
@@ -44,7 +51,19 @@ export class CommandContext {
   compound(id: string): Compound { return this.draft.compounds[id] ?? this.fail('NOT_FOUND', `复合片段内容 ${id} 不存在`); }
   /** 只读地找片段 */
   find(id: string, path = 'clipId'): ClipLocation {
-    return findClip(this.draft, id) ?? this.fail('NOT_FOUND', `片段 ${id} 不存在`, path, `现有片段：${sample(this.draft.tracks.flatMap((t) => t.clips.map((c) => c.id)))}`);
+    return this.locate(id) ?? findClip(this.draft, id) ?? this.fail('NOT_FOUND', `片段 ${id} 不存在`, path, `现有片段：${sample(this.draft.tracks.flatMap((t) => t.clips.map((c) => c.id)))}`);
+  }
+  /** 按命令开始时的位置直接取，位置变了再查找。批量操作上千个片段时避免逐个遍历 */
+  private locate(id: string): ClipLocation | undefined {
+    if (!this.index) {
+      const plain = isDraft(this.draft) ? current(this.draft) : this.draft;
+      this.index = new Map();
+      for (const [sequenceId, { tracks }] of [[ROOT, plain] as const, ...Object.entries(plain.compounds)]) for (const t of tracks) t.clips.forEach((c, i) => this.index!.set(c.id, [sequenceId, t.id, i]));
+    }
+    const at = this.index.get(id), tracks = at && getSequence(this.draft, at[0])?.tracks;
+    if (!tracks) return undefined;
+    const trackIndex = tracks.findIndex((t) => t.id === at[1]), track = tracks[trackIndex], clip = track?.clips[at[2]];
+    return track && clip?.id === id ? { sequenceId: at[0], track, trackIndex, clip, index: at[2] } : undefined;
   }
   /** 找到要修改的片段，所在轨道锁定则报错 */
   edit(id: string, path = 'clipId'): ClipLocation {

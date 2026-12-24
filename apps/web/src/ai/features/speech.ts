@@ -5,7 +5,7 @@ import { analyzeSpeech, cutRanges, type MarkKind, type SpeechToken } from '../li
 import { segmentsToWords } from '../lib/segment.ts';
 import type { AsrModel } from '../models/registry.ts';
 import { assetOf, hasSound, Notice, rangeCall, requireClips, seconds, soundSegments, sourceSpan, toTimeline, within, type FeatureContext, type FeatureResult } from './common.ts';
-import { transcribeAsset } from './transcript.ts';
+import { knownTranscript, storedTranscript, transcribeAsset } from './transcript.ts';
 
 const lengthOf = (spans: readonly Span[]) => spans.reduce((n, s) => n + s.endMs - s.startMs, 0);
 
@@ -39,11 +39,18 @@ function subtractSound(ranges: Span[], segments: readonly { startMs: number; end
 
 export const isSpeechClip = (c: Clip): c is VideoClip | AudioClip => c.type === 'video' || c.type === 'audio';
 /** 文稿剪辑的数据：某个片段的逐词文稿，标出语气词、重复与停顿 */
-export async function speechTokens(ctx: FeatureContext, clipId: string, o: { model: AsrModel['id']; language: string | null; onPartial?: (text: string) => void }): Promise<SpeechToken[]> {
+export async function speechTokens(ctx: FeatureContext, clipId: string, o: { model: AsrModel['id']; language: string | null; /** 有现成的字幕文稿时直接用 */ reuse?: boolean; onReused?: () => void; onPartial?: (text: string) => void }): Promise<SpeechToken[]> {
   const [segment] = soundSegments(ctx, [clipId]);
   if (!segment) throw new Notice('该片段没有声音，或是倒放片段');
-  const span = sourceSpan(segment);
-  const t = await transcribeAsset(assetOf(ctx.draft, segment.clip), [span], ctx.job, { ...o, verbatim: true, onPartial: (s) => o.onPartial?.(s.map((x) => x.text).join('')) });
+  const span = sourceSpan(segment), asset = assetOf(ctx.draft, segment.clip);
+  if (o.reuse) {
+    const t = await knownTranscript(asset, span, { ...o, verbatim: true });
+    if (t) return analyzeSpeech(segmentsToWords(t.segments), span);
+    // 字幕用的文稿会省去语气词，但足以按文字剪辑
+    const loose = (await knownTranscript(asset, span, { ...o, verbatim: false })) ?? storedTranscript(asset, span);
+    if (loose) { o.onReused?.(); return analyzeSpeech(segmentsToWords(loose.segments), span); }
+  }
+  const t = await transcribeAsset(asset, [span], ctx.job, { ...o, verbatim: true, onPartial: (s) => o.onPartial?.(s.map((x) => x.text).join('')) });
   return analyzeSpeech(segmentsToWords(t.segments), span);
 }
 /** 把文稿上删掉的部分换算成时间线剪切 */

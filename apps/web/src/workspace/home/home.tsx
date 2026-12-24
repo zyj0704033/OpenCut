@@ -2,6 +2,7 @@ import type { Canvas } from '@opencut/core';
 import { ArrowDownUp, Check, Copy, Ellipsis, FileDown, Film, FolderInput, HardDrive, LayoutGrid, List, Pencil, Plus, Scissors, Trash2 } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { pickFiles } from '@/app/import.ts';
+import { openDrafts } from '@/app/ownership.ts';
 import { createProject, openProject, refreshCovers } from '@/app/projects.ts';
 import { services } from '@/app/services.ts';
 import type { ProjectMeta } from '@/contracts';
@@ -45,8 +46,9 @@ export function Home() {
   const receive = async (files: readonly File[]) => { if (!files.length) return; setBusy(0); try { await openFiles(files, setBusy); } finally { setBusy(null); reload(); } };
   const remove = async (items: readonly ProjectMeta[]) => {
     if (!(await confirmDialog({ title: '删除草稿', message: items.length === 1 ? `确定删除「${items[0]!.name}」？草稿和只被它使用的素材会从本机清除，不可恢复。` : `确定删除选中的 ${items.length} 个草稿？此操作不可恢复。`, danger: true, confirm: '删除' }))) return;
-    const { projects } = services();
-    for (const p of items) await projects.remove(p.id);
+    const { projects } = services(), busy = await openDrafts(), kept = items.filter((p) => busy.has(p.id));
+    if (kept.length) toast.error(`${kept.map((p) => `「${p.name}」`).join('')}正在另一个窗口中编辑，没有删除。请先关闭那个窗口`);
+    for (const p of items) if (!busy.has(p.id)) await projects.remove(p.id);
     setSelected([]); reload();
     const freed = await projects.collectGarbage();
     if (freed) { toast.success(`已释放 ${formatBytes(freed)} 空间`); reload(); }
@@ -56,7 +58,7 @@ export function Home() {
     if (many) return [{ label: `删除 ${many.length} 个草稿`, icon: Trash2, danger: true, onSelect: () => void remove(many) }];
     return [
       { label: '打开', icon: Scissors, onSelect: () => void openProject(p.id) },
-      { label: '重命名', icon: Pencil, onSelect: () => void promptDialog('重命名草稿', p.name).then(async (n) => { if (n) { await services().projects.rename(p.id, n); reload(); } }) },
+      { label: '重命名', icon: Pencil, onSelect: () => void promptDialog('重命名草稿', p.name).then(async (n) => { if (!n) return; if ((await openDrafts()).has(p.id)) toast.error('这个草稿正在另一个窗口中编辑，请在那边改名'); else await services().projects.rename(p.id, n); reload(); }) },
       { label: '创建副本', icon: Copy, onSelect: () => void services().projects.duplicate(p.id).then(reload) },
       { label: '导出工程文件', icon: FileDown, onSelect: () => void exportProjectFile(p.id) },
       { type: 'separator' }, { label: '删除', icon: Trash2, danger: true, onSelect: () => void remove([p]) },

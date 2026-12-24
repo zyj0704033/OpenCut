@@ -1,6 +1,6 @@
 import { call, catalog, executeCommands, type Asset, type Draft, type RawCall } from '@opencut/core';
 import { seekTimeline } from '@/app/seek.ts';
-import { createProject, saveNow } from '@/app/projects.ts';
+import { createProject } from '@/app/projects.ts';
 import { services } from '@/app/services.ts';
 import { clearSelection, dispatchAll, editor } from '@/store';
 import { FontLibrary } from '../text/fonts.ts';
@@ -28,7 +28,7 @@ export async function templateCalls(t: ProjectTemplate, draft: Draft, media: rea
 /** 套用模板。assetIds 与槽位对应，缺的用占位图；fresh 时新建草稿 */
 export async function applyProjectTemplate(t: ProjectTemplate, assetIds: readonly (string | null)[], options: { fresh?: boolean } = {}): Promise<boolean> {
   const picked = t.slots.map((_, i) => { const id = assetIds[i]; return id ? editor.draft.assets[id] ?? null : null; });
-  if (options.fresh) { await saveNow(); await createProject({ name: t.name, ratio: t.ratio }); }
+  if (options.fresh && !(await createProject({ name: t.name, ratio: t.ratio }))) return false;
   const r = dispatchAll(await templateCalls(t, editor.draft, picked, options.fresh), { label: `套用模板「${t.name}」` });
   if (!r.ok) return false;
   clearSelection();

@@ -1,9 +1,9 @@
-import { clipEnd, formatSeconds, type Clip, type TextClip, type TextStylePatch } from '@opencut/core';
+import { clipEnd, findClip, formatSeconds, type Clip, type TextClip, type TextStylePatch } from '@opencut/core';
 import { CheckCheck, Combine, Download, Languages, Replace, SpellCheck, SquareSplitHorizontal, Trash2 } from 'lucide-react';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { seekTimeline } from '@/app/seek.ts';
-import { call, dispatch, dispatchAll, editorStore, playbackStore, selectClips, useEditor } from '@/store';
-import { Button, Empty, Field, IconButton, Input, MenuButton, Select, toast } from '@/ui';
+import { call, cancelPreview, commitPreview, dispatch, dispatchAll, editorStore, playbackStore, preview, selectClips, useEditor } from '@/store';
+import { Button, ColorField, Empty, Field, IconButton, Input, MenuButton, Select, toast } from '@/ui';
 import { processLines, type TextTask } from '../assistant/text-tasks.ts';
 import { captionGroups, rewriteCaptions, toCue } from '../features/captions.ts';
 import { splitCue } from '../lib/segment.ts';
@@ -50,12 +50,29 @@ function moveTo(id: string, at: number): void {
 
 const Row = memo(function Row({ clip, previous, next, active, selected }: { clip: TextClip; previous: TextClip | undefined; next: TextClip | undefined; active: boolean; selected: boolean }) {
   const [text, setText] = useState(clip.text.content), element = useRef<HTMLDivElement>(null);
-  useEffect(() => setText(clip.text.content), [clip.text.content]);
-  const commit = () => { const t = text.trim(); if (!t) { dispatch('delete_clips', { clipIds: [clip.id] }, { label: '删除字幕' }); return; } if (t !== clip.text.content) dispatch('set_text', { clipId: clip.id, content: t }, { label: '修改字幕' }); };
+  /** 尚未写入草稿的文字；null 为没有改动 */
+  const pending = useRef<string | null>(null);
+  useEffect(() => { if (pending.current === null) setText(clip.text.content); }, [clip.text.content]);
+  const commit = () => {
+    const typed = pending.current, t = typed?.trim();
+    pending.current = null;
+    if (typed === null) return;
+    const saved = findClip(editorStore.getState().committed, clip.id)?.clip;
+    if (editorStore.getState().previewing) cancelPreview();
+    if (saved?.type !== 'text') return;
+    if (!t) dispatch('delete_clips', { clipIds: [clip.id] }, { label: '删除字幕' });
+    else if (t !== saved.text.content) dispatch('set_text', { clipId: clip.id, content: t }, { label: '修改字幕' });
+    else setText(t);
+  };
+  // 切换选中的字幕会重建面板，这时不会触发失焦，未写入的文字在此保存
+  const save = useRef(commit); save.current = commit;
+  useEffect(() => () => save.current(), []);
+  /** 边打字边在画面上看到效果，离开这一条时才记一步历史 */
+  const type = (value: string, composing: boolean) => { setText(value); pending.current = value; if (!composing && value.trim()) preview([call('set_text', { clipId: clip.id, content: value.trim() })]); };
   return (
     <div ref={element} className={css.row} data-active={active || undefined} data-selected={selected || undefined} data-row={clip.id}>
       <button type="button" onClick={() => { selectClips([clip.id]); void seekTimeline(clip.startMs + 1); }}>{formatSeconds(clip.startMs)}</button>
-      <textarea data-caption={clip.id} rows={1} value={text} aria-label={`字幕 ${formatSeconds(clip.startMs)}`} onChange={(e) => setText(e.target.value)} onBlur={commit}
+      <textarea data-caption={clip.id} rows={1} value={text} aria-label={`字幕 ${formatSeconds(clip.startMs)}`} onChange={(e) => type(e.target.value, (e.nativeEvent as InputEvent).isComposing)} onCompositionEnd={(e) => type(e.currentTarget.value, false)} onBlur={commit}
         onFocus={(e) => {
           const el = e.currentTarget;
           // 点击时光标在获得焦点之后才落位，等一拍再切换选中
@@ -71,18 +88,18 @@ const Row = memo(function Row({ clip, previous, next, active, selected }: { clip
           const el = e.currentTarget, at = el.selectionStart, collapsed = at === el.selectionEnd;
           if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
-            if (text !== clip.text.content) { el.blur(); moveTo(clip.id, at); return; }
+            if (pending.current !== null) { commit(); return; }
             const right = splitCaption(clip, at);
             if (right) moveTo(right, 0); else if (next) moveTo(next.id, 0);
-          } else if (e.key === 'Backspace' && collapsed && at === 0 && previous && text === clip.text.content) {
+          } else if (e.key === 'Backspace' && collapsed && at === 0 && previous && pending.current === null) {
             e.preventDefault();
             const caret = previous.text.content.length + joiner(previous.text.content, clip.text.content).length;
             // 先选中留下的那条：当前条合并后不复存在，选择为空会关掉编辑面板
             moveTo(previous.id, caret);
             mergeCaptions(previous, clip);
-          } else if (e.key === 'ArrowUp' && collapsed && at === 0 && previous) { e.preventDefault(); moveTo(previous.id, previous.text.content.length); }
-          else if (e.key === 'ArrowDown' && collapsed && at === text.length && next) { e.preventDefault(); moveTo(next.id, 0); }
-          else if (e.key === 'Escape') { setText(clip.text.content); requestAnimationFrame(() => el.blur()); }
+          } else if (e.key === 'ArrowUp' && collapsed && at === 0 && previous) { e.preventDefault(); commit(); moveTo(previous.id, previous.text.content.length); }
+          else if (e.key === 'ArrowDown' && collapsed && at === text.length && next) { e.preventDefault(); commit(); moveTo(next.id, 0); }
+          else if (e.key === 'Escape') { if (pending.current !== null) { pending.current = null; cancelPreview(); const saved = findClip(editorStore.getState().draft, clip.id)?.clip; if (saved?.type === 'text') setText(saved.text.content); } requestAnimationFrame(() => el.blur()); }
         }} />
       <div>
         <IconButton icon={SquareSplitHorizontal} size="s" iconSize={12} label="从中间拆分" onMouseDown={(e) => e.preventDefault()} onClick={() => { const el = element.current!.querySelector('textarea')!; const inside = document.activeElement === el && el.selectionStart > 0 && el.selectionStart < clip.text.content.length; if (!splitCaption(clip, inside ? el.selectionStart : Math.ceil(clip.text.content.length / 2))) toast.info('这条字幕太短，不能再拆'); }} />
@@ -122,7 +139,8 @@ export function CaptionEditor({ clips }: { clips: readonly Clip[] }) {
   useEffect(() => { if (active && !list.current?.contains(document.activeElement)) list.current?.querySelector(`[data-row="${active}"]`)?.scrollIntoView({ block: 'nearest' }); }, [active]);
   if (!group) return <Empty>没有字幕</Empty>;
 
-  const highlight = group.clips[0]!.caption!.highlight?.mode ?? 'none', needle = find ?? '';
+  const { highlight } = group.clips[0]!.caption!, style = group.clips[0]!.text.style, needle = find ?? '';
+  const tint = (key: 'color' | 'boxColor') => { const calls = (v: string) => [call('set_text_style', { captionGroupId: group.id, highlight: { ...highlight!, [key]: v.slice(0, 7) } })]; return { value: highlight![key], onPreview: (v: string) => { preview(calls(v)); }, onCommit: (v: string) => { if (preview(calls(v)).ok) commitPreview({ label: '逐词高亮颜色' }); } }; };
   const hits = needle ? group.clips.filter((c) => c.text.content.includes(needle)) : [];
   const ai = (task: TextTask) => runFeature(task.kind === 'proofread' ? '校对字幕' : '翻译字幕', async (ctx) => {
     const target = captionGroups(ctx.draft, ctx.sequenceId).find((g) => g.id === groupId)!;
@@ -158,7 +176,9 @@ export function CaptionEditor({ clips }: { clips: readonly Clip[] }) {
         <MenuButton placement="bottom-end" items={() => EXPORTS.map((e) => ({ label: e.label, onSelect: () => save(e.format) }))}>{({ ref, toggle }) => <button ref={ref} type="button" className="ui-icon-btn" data-size="s" aria-label="导出字幕" title="导出字幕" onClick={toggle}><Download size={14} /></button>}</MenuButton>
       </div>
       {find !== null && <div className={css.find}><Input autoFocus aria-label="查找" value={find} placeholder="查找" onChange={(e) => setFind(e.target.value)} /><Input aria-label="替换为" value={replacement} placeholder="替换为" onChange={(e) => setReplacement(e.target.value)} /><Button size="s" disabled={!hits.length} onClick={replaceAll}>{needle ? `替换 ${hits.length}` : '替换'}</Button></div>}
-      <div className={css.editorOptions}><Field label="逐词高亮"><Select label="逐词高亮" value={highlight} options={HIGHLIGHTS} onChange={(v) => dispatch('set_text_style', { captionGroupId: group.id, highlight: highlightOf(v) }, { label: '字幕逐词高亮' })} /></Field></div>
+      <div className={css.editorOptions}><Field label="逐词高亮"><Select label="逐词高亮" value={highlight?.mode ?? 'none'} options={HIGHLIGHTS} onChange={(v) => dispatch('set_text_style', { captionGroupId: group.id, highlight: highlightOf(v, style) }, { label: '字幕逐词高亮' })} />
+        {highlight && <ColorField label={highlight.mode === 'box' ? '高亮文字颜色' : '高亮颜色'} {...tint('color')} />}
+        {highlight?.mode === 'box' && <ColorField label="底色" {...tint('boxColor')} />}</Field></div>
       <InlineJob titles={['校对字幕', '翻译字幕']} />
       <div ref={list} className={css.rows} role="list" aria-label="字幕列表" onScroll={(e) => { memory.scroll = e.currentTarget.scrollTop; }}>
         {group.clips.map((c, i) => <Row key={c.id} clip={c} previous={group.clips[i - 1]} next={group.clips[i + 1]} active={c.id === active} selected={selected.includes(c.id)} />)}

@@ -11,7 +11,7 @@ import { prefs, view, zoomTo } from './view.ts';
 import css from './timeline.module.css';
 
 /** 固定排布的按钮；其他区域登记到 timelineToolbar 的动作排在其后 */
-const TOOLS = ['timeline.select', 'timeline.blade'], EDIT = ['edit.undo', 'edit.redo'], CLIP = ['timeline.split', 'timeline.trimLeft', 'timeline.trimRight', 'edit.delete'], MORE = ['timeline.marker', 'timeline.freeze', 'timeline.reverse'];
+const TOOLS = ['timeline.select', 'timeline.blade'], EDIT = ['edit.undo', 'edit.redo'], CLIP = ['timeline.split', 'timeline.trimLeft', 'timeline.trimRight', 'edit.delete'], MORE = ['timeline.marker', 'timeline.freeze', 'timeline.reverse', 'workspace.crop', 'player.mirror', 'player.turn'];
 const TOGGLES = ['timeline.magnet', 'timeline.snap', 'timeline.linkage', 'timeline.previewAxis'];
 
 function ActionButton({ action }: { action: ActionDef }) {

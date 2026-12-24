@@ -57,7 +57,7 @@ async function prebuild({ asset, target, startMs, endMs, clipId }: Work): Promis
         while (playbackStore.getState().playing) { job.signal.throwIfAborted(); job.update('播放中，暂停处理', i / count); await new Promise((r) => setTimeout(r, 300)); }
         const sourceMs = Math.min(startMs + (i + 0.5) * step, endMs - 0.5), frame = await frames.getFrame({ asset, sourceMs, stream: 'ai-cutout' });
         if (!frame) continue;
-        const key = mattes.key({ assetId: asset.id, frame, target });
+        const key = mattes.key({ asset, frame, target });
         if (key === last || have.has(key) || mattes.has(key)) { last = key; if (i % 20 === 0) job.update('逐帧处理', i / count); continue; }
         last = key;
         await mattes.compute(key, mattes.shrink(frame), target, job.signal, { onProgress: (p) => { if (p.phase !== 'run') job.worker('识别主体')(p); } });

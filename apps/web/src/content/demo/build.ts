@@ -86,6 +86,8 @@ export function demoCalls(keys: Readonly<Record<string, string>>, sizes: Readonl
   // 星形蒙版里的海面叠在行星上
   const badge = push('add_clip', { assetId: assets.ocean, trackId: 'overlay', ...span(48, 2), sourceStartMs: 4200 });
   push('set_mask', { clipIds: [ref(badge)], mask: { resourceId: 'mask_star', width: 0.5, height: 0.86, feather: 0.02 } });
+  // 第二个蒙版从星形里挖掉一个圆，露出后面的行星
+  push('add_mask', { clipIds: [ref(badge)], mask: { resourceId: 'mask_circle', mode: 'subtract', width: 0.16, height: 0.284, feather: 0.02 } });
   keys_(badge, 'mask.rotation', [[0, -24], [2, 16]]); animate(badge, 'in', 'anim_bounce_in', 400);
   const bird = push('add_clip', { assetId: assets.crane, trackId: 'overlay', ...span(50, 2), sourceStartMs: 2000 });
   push('set_chroma_key', { clipIds: [ref(bird)], chromaKey: { color: '#00b83d', similarity: 0.42, smoothness: 0.12, spill: 0.7 } });
@@ -103,6 +105,8 @@ export function demoCalls(keys: Readonly<Record<string, string>>, sizes: Readonl
 
   // ---------- 文字 ----------
   const title = push('add_text', { ...span(1.4, 5.8), content: '一日', style: { fontId: 'font_serif_black', fontSize: 27, letterSpacing: 0.42, shadow: { color: '#3b1d10', opacity: 0.55, blur: 0.3, distance: 0.03, angle: 90 } }, y: 0.02 });
+  // 文字样式也能打关键帧：字距从开阔慢慢收拢
+  keys_(title, 'text.style.letterSpacing', [[0, 1.1, 'easeOut'], [4.4, 0.42]]);
   animate(title, 'in', 'text_anim_spread_in', 1500); animate(title, 'out', 'text_anim_blur_out', 700);
   const english = push('add_text', { ...span(2.4, 4.8), content: 'ONE DAY', style: { fontId: 'font_cinzel', fontSize: 5.4, letterSpacing: 0.9, shadow: { color: '#3b1d10', opacity: 0.7, blur: 0.4, distance: 0.04, angle: 90 } }, y: 0.22 });
   animate(english, 'in', 'text_anim_fade_in', 900); animate(english, 'out', 'text_anim_fade_out', 600);
@@ -136,7 +140,7 @@ export function demoCalls(keys: Readonly<Record<string, string>>, sizes: Readonl
   for (const [id, beat, volume, beats] of sounds) set(push('add_clip', { assetId: id, atMs: at(beat), ...(beats ? { durationMs: at(beats) } : {}) }), { 'audio.volume': volume, ...(id === 'sfx_ocean' ? { 'audio.fadeInMs': 800, 'audio.fadeOutMs': 1200 } : {}) });
 
   // ---------- 导览标记 ----------
-  const notes: [number, string, string, string][] = [[4, '绿幕抠像', '纸鹤片段：色度抠图，位置、缩放、旋转都打了关键帧', '#ff7a45'], [16, '曲线变速', '城市片段：在右侧「变速」里看速度曲线', '#4fb8ff'], [30, '蒙版转场', '圆形蒙版的宽高关键帧，放大后无缝接到下一镜头', '#b18bff'], [40, '卡点混剪', '每两拍一个镜头，剪切点吸附在节拍上', '#ffd84d'], [44, '复合片段', '双击「四宫格调色」进入内部时间线', '#4cd98a']];
+  const notes: [number, string, string, string][] = [[1.4, '文字关键帧', '标题的字距打了关键帧，字体、颜色旁的菱形都可以点', '#5ff0df'], [4, '绿幕抠像', '纸鹤片段：色度抠图，位置、缩放、旋转都打了关键帧', '#ff7a45'], [16, '曲线变速', '城市片段：在右侧「变速」里看速度曲线', '#4fb8ff'], [30, '蒙版转场', '圆形蒙版的宽高关键帧，放大后无缝接到下一镜头', '#b18bff'], [40, '卡点混剪', '每两拍一个镜头，剪切点吸附在节拍上', '#ffd84d'], [44, '复合片段', '双击「四宫格调色」进入内部时间线', '#4cd98a'], [48, '组合蒙版', '星形减去圆形：在右侧「蒙版」里可以继续叠加', '#ff8ac2']];
   for (const [beat, name, note, color] of notes) push('add_marker', { timeMs: at(beat), name, note, color });
   push('set_cover', { timeMs: at(DEMO_COVER_BEAT) });
   return calls;

@@ -1,5 +1,5 @@
 import type { Params } from '@opencut/core';
-import type { FontUse } from '../text/fonts.ts';
+import { fontEpoch, type FontUse } from '../text/fonts.ts';
 import type { Canvas2D } from '../text/paint.ts';
 
 export type { Canvas2D };
@@ -62,5 +62,5 @@ export function drawn(g: Canvas2D, d: string, length: number, p: number, color: 
 }
 /** 手绘类贴纸：前段画出，停留，末尾淡出 */
 export const sketchPhase = (t: number) => ({ p: outCubic(seg(t, 0, 0.35)), alpha: 1 - seg(t, 0.92, 0.08), wobble: Math.floor(t * 12) });
-export const textAt = (g: Canvas2D, text: string, x: number, y: number, size: number, font: string, ink: Ink, weight = 400) => { g.font = `${weight} ${size}px ${font}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; if (ink.stroke) { g.strokeStyle = ink.stroke; g.lineWidth = ink.width ?? 4; g.strokeText(text, x, y); } if (ink.fill) { g.fillStyle = ink.fill; g.fillText(text, x, y); } };
+export const textAt = (g: Canvas2D, text: string, x: number, y: number, size: number, font: string, ink: Ink, weight = 400) => { g.font = `${weight} ${size}px ${font}${fontEpoch()}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; if (ink.stroke) { g.strokeStyle = ink.stroke; g.lineWidth = ink.width ?? 4; g.strokeText(text, x, y); } if (ink.fill) { g.fillStyle = ink.fill; g.fillText(text, x, y); } };
 export const str = (v: unknown, fallback: string) => (typeof v === 'string' ? v : fallback);

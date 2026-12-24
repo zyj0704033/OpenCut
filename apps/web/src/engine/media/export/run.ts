@@ -4,6 +4,7 @@ import type { AudioEngine, MixSession } from '../audio/client.ts';
 import { PER_MS, RATE } from '../audio/constants.ts';
 import { mp3FrameBytes } from '../audio/mp3.ts';
 import type { MixOutput } from '../audio/protocol.ts';
+import { wavHeader } from '../audio/wav.ts';
 import { AudioTrackEncoder, VideoTrackEncoder, audioFormat, chooseAudio, videoConfig } from '../encode.ts';
 import { Mp4Muxer, WebmMuxer, frameTimebase, type EncodedPacket, type Muxer, type VideoFormat } from '../io/mux.ts';
 import { openDiskSink, openMemorySink, type Sink } from '../io/sink.ts';
@@ -29,12 +30,6 @@ function estimator(total: number): (done: number) => number | null {
   };
 }
 
-function wavHeader(samples: number, { sampleRate, channels }: MixOutput): Uint8Array<ArrayBuffer> {
-  const frame = channels * 2, v = new DataView(new ArrayBuffer(44)), size = Math.min(0xffffffff - 36, samples * frame), text = (at: number, s: string) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
-  text(0, 'RIFF'); v.setUint32(4, 36 + size, true); text(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, channels, true);
-  v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * frame, true); v.setUint16(32, frame, true); v.setUint16(34, 16, true); text(36, 'data'); v.setUint32(40, size, true);
-  return new Uint8Array(v.buffer);
-}
 /** 只导出声音：按时间顺序取混音、编码、写出。session 须以相同的 output 打开 */
 export async function writeAudio(format: AudioFormat, output: MixOutput, session: Pick<MixSession, 'pull' | 'mp3'>, sink: Sink, durationMs: number, bitrate: number, step: (done: number, total: number) => void): Promise<{ mimeType: string; codec: string }> {
   const { sampleRate, channels } = output, samples = Math.round((durationMs * sampleRate) / 1000), kbps = bitrate / 1000;
@@ -102,6 +97,7 @@ export async function runExport(env: ExportEnvironment, draft: Draft, options: E
     renderer.resize(width, height);
     return { renderer, canvas };
   };
+  const damagedBefore = await env.library.substituted();
   check();
   report({ phase: 'prepare', ratio: 0, etaMs: null });
   let sink: Sink | null = null;
@@ -186,7 +182,9 @@ export async function runExport(env: ExportEnvironment, draft: Draft, options: E
     if (failure) throw failure;
     if (!muxer) throw new MediaError('视频编码失败');
     await (muxer as Muxer).finish(samples);
-    return result(await output.close(format === 'webm' ? 'video/webm' : 'video/mp4'), format, wanted, choice?.kind ?? null, Math.round((count * 1000) / fps));
+    // 个别帧解不出是常见的编码瑕疵，看不出来；成片的缺失才需要告知
+    const damaged = (await env.library.substituted()) - damagedBefore;
+    return { ...result(await output.close(format === 'webm' ? 'video/webm' : 'video/mp4'), format, wanted, choice?.kind ?? null, Math.round((count * 1000) / fps)), ...(damaged > 2 ? { warning: `有 ${damaged} 帧画面因原视频损坏无法解码，已用相邻画面代替。请检查成片，或换上完好的原文件后重新导出` } : {}) };
   } catch (error) {
     await sink?.abort();
     if (signal?.aborted) throw signal.reason;

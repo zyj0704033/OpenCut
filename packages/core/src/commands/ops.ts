@@ -43,6 +43,18 @@ export function assertAccepts(ctx: CommandContext, track: Track, clip: Pick<Clip
 export const isFree = (track: Track, startMs: number, endMs: number, ignore?: ReadonlySet<string>): boolean =>
   track.clips.every((c) => ignore?.has(c.id) || clipEnd(c) <= startMs || c.startMs >= endMs);
 
+/** 同 isFree，用于已排好序且互不重叠的轨道，片段再多也只看切点附近 */
+function isOpen(track: Track, startMs: number, endMs: number): boolean {
+  const next = firstAfter(track.clips, startMs), previous = track.clips[next - 1];
+  return (!previous || clipEnd(previous) <= startMs || previous.startMs >= endMs) && (next >= track.clips.length || track.clips[next]!.startMs >= endMs);
+}
+/** 第一个开始时间晚于 ms 的位置 */
+function firstAfter(clips: readonly Clip[], ms: number): number {
+  let lo = 0, hi = clips.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (clips[mid]!.startMs > ms) hi = mid; else lo = mid + 1; }
+  return lo;
+}
+
 // ---------- 放置 ----------
 
 export type ConflictPolicy = 'newTrack' | 'push' | 'overwrite' | 'error';
@@ -57,9 +69,7 @@ export interface PlaceOptions {
 }
 
 function sortedInsert(track: Track, clip: Clip): void {
-  let i = track.clips.length;
-  while (i > 0 && track.clips[i - 1]!.startMs > clip.startMs) i--;
-  track.clips.splice(i, 0, clip);
+  track.clips.splice(firstAfter(track.clips, clip.startMs), 0, clip);
 }
 
 /** 磁吸主轨上，左边缘落在 startMs 的片段应插到第几位 */
@@ -85,7 +95,7 @@ export function placeClip(ctx: CommandContext, sequence: Sequence, clip: Clip, s
       ?? ctx.fail('NOT_FOUND', `轨道 ${options.trackId} 不在该时间线中`, path, `可用轨道：${sequence.tracks.map((t) => `${t.id}(${t.type})`).join(', ')}`);
   } else {
     const candidates = sequence.tracks.filter((t) => t.type === type && !t.main && !t.locked && !t.hidden);
-    track = candidates.find((t) => isFree(t, start, end)) ?? createTrack(ctx, sequence, type);
+    track = candidates.find((t) => isOpen(t, start, end)) ?? createTrack(ctx, sequence, type);
   }
   if (track.locked) ctx.fail('LOCKED', `轨道 ${track.id} 已锁定`, path, '先用 update_track 解锁');
   assertAccepts(ctx, track, clip, path);
@@ -94,14 +104,14 @@ export function placeClip(ctx: CommandContext, sequence: Sequence, clip: Clip, s
     track.clips.splice(options.index ?? magneticIndex(track, start), 0, clip);
     return track;
   }
-  if (!isFree(track, start, end)) {
+  if (!isOpen(track, start, end)) {
     if (conflict === 'error') {
       const hit = track.clips.find((c) => clipEnd(c) > start && c.startMs < end)!;
       ctx.fail('OVERLAP', `轨道 ${track.id} 在 ${start}-${end}ms 已被 ${hit.id}(${hit.startMs}-${clipEnd(hit)}ms) 占用`, path, `换个时间，或将 conflict 设为 newTrack / push / overwrite`);
     }
     if (conflict === 'newTrack') {
       const at = sequence.tracks.findIndex((t) => t.id === track!.id);
-      const near = sequence.tracks.slice(at + 1).find((t) => t.type === type && !t.locked && isFree(t, start, end));
+      const near = sequence.tracks.slice(at + 1).find((t) => t.type === type && !t.locked && isOpen(t, start, end));
       track = near ?? createTrack(ctx, sequence, type, type === 'audio' ? at : at + 1);
     }
     if (conflict === 'overwrite') clearRange(ctx, track, start, end);
@@ -136,6 +146,17 @@ export function moveTo(ctx: CommandContext, clip: Clip, startMs: number): void {
 /** 从轨道取下片段（仍是可修改的代理），随后应交给 placeClip */
 export function detach(location: ClipLocation): Clip {
   return (location.track.clips.splice(location.track.clips.findIndex((c) => c.id === location.clip.id), 1)[0]!);
+}
+
+/** 一次取下多个片段；所在轨道的列表换成普通数组，随后逐个放回时不必反复移动代理 */
+export function detachAll(ctx: CommandContext, clipIds: readonly string[]): Map<string, Clip> {
+  const wanted = new Set(clipIds), taken = new Map<string, Clip>(), touched = new Map(clipIds.map((id) => { const { track } = ctx.find(id); return [track.id, track] as const; }));
+  for (const track of touched.values()) {
+    const kept: Clip[] = [];
+    for (const c of track.clips) if (wanted.has(c.id)) taken.set(c.id, c); else kept.push(c);
+    track.clips = kept;
+  }
+  return taken;
 }
 
 // ---------- 裁切窗口 ----------
@@ -245,7 +266,61 @@ export function splitAt(ctx: CommandContext, location: ClipLocation, atMs: numbe
   if (isTimedClip(left) && isTimedClip(right)) { left.audio.fadeOutMs = 0; right.audio.fadeInMs = 0; }
   if (isPictureClip(left)) left.transition = null;
   track.clips.splice(index + 1, 0, right);
-  return track.clips[index + 1]!;
+  const cut = { atMs: at, right: track.clips[index + 1]! }, cuts = ctx.cuts.get(left.id);
+  if (cuts) cuts.push(cut); else ctx.cuts.set(left.id, [cut]);
+  return cut.right;
+}
+
+/** 片段切开后，原先在 atMs 这一刻的内容现在归哪一段。没切过则返回 null */
+export function pieceAt(cuts: ReadonlyMap<string, readonly { atMs: number; right: Clip }[]>, clipId: string, atMs: number): { id: string; startMs: number } | null {
+  let found: { id: string; startMs: number } | null = null;
+  for (let id = clipId; ;) {
+    const next = cuts.get(id)?.filter((c) => c.atMs <= atMs).reduce<{ atMs: number; right: Clip } | null>((a, b) => (a && a.atMs >= b.atMs ? a : b), null);
+    if (!next) return found;
+    found = { id: next.right.id, startMs: next.atMs };
+    id = next.right.id;
+  }
+}
+/** 画面与分离出去的声音在同一命令里一起切开后，右段声音归右段画面，「还原音频」才能各还各的 */
+export function relinkDetached(ctx: CommandContext): void {
+  for (const cuts of ctx.cuts.values()) for (const { atMs, right } of cuts) {
+    if (right.type !== 'audio' || !right.detachedFrom) continue;
+    const owner = pieceAt(ctx.cuts, right.detachedFrom, atMs);
+    if (owner) right.detachedFrom = owner.id;
+  }
+}
+
+/**
+ * 剪掉若干时间段后，没有自身时间进程的片段（文字、贴纸、图片、滤镜、特效、调节）整体缩短，不切成两段：切开会重播出入场，滤镜特效也会闪一下。
+ * 字幕去掉剪口内的词，其余词随之提前。返回 false 表示已没有剩余；null 表示不适用，应照常切开。片段的开始时间由调用方处理。
+ */
+export function shortenAcross(ctx: CommandContext, clip: Clip, ranges: readonly (readonly [number, number])[]): boolean | null {
+  if (isTimedClip(clip)) return null;
+  const { startMs } = clip, before = (ms: number) => ranges.reduce((sum, [s, e]) => sum + Math.max(0, Math.min(ms, e) - s), 0), base = before(startMs);
+  const left = clip.durationMs - (before(clipEnd(clip)) - base), map = (local: number) => Math.round(local - (before(startMs + local) - base));
+  if (left === clip.durationMs) return true;
+  if (left < frameMs(ctx) - 1) return false;
+  if (clip.type === 'text' && clip.caption) {
+    if (!clip.caption.words.length) return null;
+    const words = plain(clip.caption.words), text = clip.text.content;
+    let at = 0, copied = 0, content = '';
+    const kept = words.filter((w) => {
+      const middle = startMs + (w.startMs + w.endMs) / 2, drop = ranges.some(([s, e]) => middle >= s && middle < e), i = text.indexOf(w.text, at);
+      if (i < 0) return !drop;
+      at = i + w.text.length;
+      if (drop) { content += text.slice(copied, i); at += /^[\s,，.。!！?？、;；:：…]*/.exec(text.slice(at))![0].length; copied = at; }
+      return !drop;
+    });
+    if (!kept.length) return false;
+    if (kept.length < words.length) { clip.text.content = (content + text.slice(copied)).trim(); clip.text.runs = []; }
+    clip.caption.words = kept.map((w) => ({ ...w, startMs: map(w.startMs), endMs: map(w.endMs) }));
+  }
+  for (const path in clip.keyframes) {
+    const frames = plain(clip.keyframes[path]!).map((k) => ({ ...k, timeMs: map(k.timeMs) }));
+    clip.keyframes[path] = frames.filter((k, i) => frames[i + 1]?.timeMs !== k.timeMs);
+  }
+  clip.durationMs = left;
+  return true;
 }
 
 /** 清空轨道上的一段时间，返回因此新切出的右侧片段 */
@@ -267,14 +342,14 @@ export function clearRange(ctx: CommandContext, track: Track, startMs: number, e
 
 /** 加上联动（及可选的编组）成员，去重，保持原顺序在前 */
 export function expandSelection(ctx: CommandContext, clipIds: readonly string[], options: { links?: boolean; groups?: boolean }, path = 'clipIds'): string[] {
-  const out = new Set(clipIds);
+  const out = new Set(clipIds), wanted = new Map<string, Set<string>>();
   clipIds.forEach((id, i) => {
     const { clip, sequenceId } = ctx.find(id, `${path}[${i}]`);
-    if (!(options.links && clip.linkId) && !(options.groups && clip.groupId)) return;
-    for (const track of ctx.sequence(sequenceId).tracks) for (const c of track.clips) {
-      if ((options.links && clip.linkId && c.linkId === clip.linkId) || (options.groups && clip.groupId && c.groupId === clip.groupId)) out.add(c.id);
-    }
+    for (const key of [options.links && clip.linkId, options.groups && clip.groupId]) if (key) wanted.set(sequenceId, (wanted.get(sequenceId) ?? new Set()).add(key));
   });
+  for (const [sequenceId, keys] of wanted) for (const track of ctx.sequence(sequenceId).tracks) for (const c of track.clips) {
+    if ((options.links && c.linkId && keys.has(c.linkId)) || (options.groups && c.groupId && keys.has(c.groupId))) out.add(c.id);
+  }
   return [...out];
 }
 

@@ -1,4 +1,4 @@
-import type { Draft, Params, ResourceCatalog, SceneLayer, Size, StickerClip, TextClip } from '@opencut/core';
+import type { Asset, Draft, Params, ResourceCatalog, SceneLayer, Size, StickerClip, TextClip } from '@opencut/core';
 import type { AssetFiles } from './storage.ts';
 import type { FrameSource, MediaFrame } from './media.ts';
 import type { FaceProvider } from './motion.ts';
@@ -8,6 +8,8 @@ import type { FaceProvider } from './motion.ts';
 export interface RenderOptions {
   /** 不画这些片段，例如正在画布上直接编辑的文字 */
   hiddenClipIds?: ReadonlySet<string>;
+  /** 停在这一刻时，把这些文字当作入场已经完成来画：刚添加的动画文字在开头是看不见的 */
+  settled?: { clipIds: ReadonlySet<string>; timeMs: number };
   /** 对比原图：跳过滤镜、调色和特效 */
   bypassLooks?: boolean;
 }
@@ -69,7 +71,7 @@ export interface ContentRenderer {
 
 // ---------- 智能抠像遮罩（F 实现，A 消费） ----------
 
-export interface MatteRequest { clipId: string; frame: MediaFrame; target: 'person' | 'foreground'; assetId: string; sourceMs: number }
+export interface MatteRequest { clipId: string; frame: MediaFrame; target: 'person' | 'foreground'; /** 画面所属的素材。渲染的可能不是当前打开的草稿，因此给出素材本身而不只是 ID */ asset: Asset; sourceMs: number }
 /** 返回的遮罩与 frame 的显示方向一致（rotation 恒为 0），R 通道为前景不透明度，分辨率可低于画面 */
 export interface MatteProvider {
   getMatte(request: MatteRequest): Promise<MediaFrame | null>;

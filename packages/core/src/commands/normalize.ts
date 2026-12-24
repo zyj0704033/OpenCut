@@ -1,8 +1,8 @@
 import { ROOT, isPictureClip, type Clip, type Draft, type Sequence, type Track } from '../schema/index.ts';
 import { mainTrack } from '../scene.ts';
 import { alignToFrame, alignedDuration, clipEnd, contains } from '../time.ts';
-import type { CommandContext } from './context.ts';
-import { createTrack, isFree, isMagnetic, moveTo } from './ops.ts';
+import type { CommandContext, Cut } from './context.ts';
+import { createTrack, isFree, isMagnetic, moveTo, pieceAt } from './ops.ts';
 
 export const allSequences = (draft: Draft): [string, Sequence][] =>
   [[ROOT, draft], ...Object.values(draft.compounds).map((c): [string, Sequence] => [c.id, c])];
@@ -53,11 +53,13 @@ function packMain(draft: Draft, edit: Edit): Draft {
   });
 }
 
-function applyLinkage(draft: Draft, edit: Edit, linkage: LinkageSnapshot, beforePack: ReadonlyMap<string, number>): Draft {
+function applyLinkage(draft: Draft, edit: Edit, linkage: LinkageSnapshot, beforePack: ReadonlyMap<string, number>, cuts: ReadonlyMap<string, readonly Cut[]>): Draft {
   const shifts = new Map<string, number>();
   for (const [id, sequence] of allSequences(draft)) {
-    const attachments = linkage.get(id);
+    let attachments = linkage.get(id);
     if (!attachments) continue;
+    // 主轨片段被切开时，落在切点之后的片段改为依附右段
+    if (cuts.size) attachments = attachments.map((a) => { const piece = a.linked ? null : pieceAt(cuts, a.anchorId, a.startMs); return piece ? { ...a, anchorId: piece.id, anchorStartMs: piece.startMs } : a; });
     const anchors = new Map(mainTrack(sequence).clips.map((c) => [c.id, c.startMs]));
     if (attachments.every((a) => anchors.get(a.anchorId) === a.anchorStartMs && (beforePack.get(a.anchorId) ?? a.anchorStartMs) === a.anchorStartMs)) continue;
     const starts = new Map(sequence.tracks.filter((t) => !t.main).flatMap((t) => t.clips.map((c) => [c.id, c.startMs] as const)));
@@ -128,12 +130,12 @@ function fixTransitions(draft: Draft, edit: Edit): Draft {
 }
 
 /** 每条影响时间的命令之后执行。produce 由执行器提供，在当前草稿上开代理。 */
-export function normalize(draft: Draft, linkage: LinkageSnapshot | null, produce: (draft: Draft, mutate: (ctx: CommandContext) => void) => Draft): Draft {
+export function normalize(draft: Draft, linkage: LinkageSnapshot | null, cuts: ReadonlyMap<string, readonly Cut[]>, produce: (draft: Draft, mutate: (ctx: CommandContext) => void) => Draft): Draft {
   let current = draft;
   const edit: Edit = (mutate) => (current = produce(current, mutate));
   const beforePack = new Map(allSequences(current).flatMap(([, s]) => mainTrack(s).clips.map((c) => [c.id, c.startMs] as const)));
   current = packMain(current, edit);
-  if (linkage) current = applyLinkage(current, edit, linkage, beforePack);
+  if (linkage) current = applyLinkage(current, edit, linkage, beforePack, cuts);
   current = resolveOverlaps(current, edit);
   return fixTransitions(current, edit);
 }

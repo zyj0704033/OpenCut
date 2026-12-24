@@ -1,3 +1,4 @@
+import type { RenderOptions } from '@/contracts';
 import { boxCorners, clipBox, isPictureClip, toBoxSpace, type Asset, type Scene, type SceneItem, type SceneLayer } from '@opencut/core';
 
 /** 素材本身没有透明像素：视频（透明通道不支持）和 JPEG */
@@ -39,4 +40,9 @@ export function visibleScene(scene: Scene, hidden?: ReadonlySet<string>, solid: 
     ...(start >= 0 ? { background: scene.background && PLAIN, backgroundLayer: null } : { backgroundLayer: scene.backgroundLayer && inside(scene.backgroundLayer) }),
     items: nested ? items.map((i) => (i.kind === 'layer' ? { ...i, layer: inside(i.layer) } : { ...i, from: inside(i.from), to: inside(i.to) })) : items,
   };
+}
+/** 见 RenderOptions.settled：取片段中段的样子，去掉出入场 */
+export function settle(scene: Scene, { settled }: Pick<RenderOptions, 'settled'>): Scene {
+  if (!settled || Math.abs(settled.timeMs - scene.timeMs) > 1) return scene;
+  return { ...scene, items: scene.items.map((i) => (i.kind === 'layer' && settled.clipIds.has(i.layer.clip.id) ? { ...i, layer: { ...i.layer, localMs: i.layer.clip.durationMs / 2, animations: [] } } : i)) };
 }

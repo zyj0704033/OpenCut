@@ -3,7 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 import { insertItems } from '@/app/insert.ts';
 import { importFiles } from '@/app/import.ts';
 import { editor } from '@/store';
-import { toast } from '@/ui';
+import { Spinner, toast } from '@/ui';
+import demo from '@/content/demo/media.json';
+import { formatDuration } from '../lib/export-plan.ts';
 import css from './media.module.css';
 
 type Paint = (g: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, w: number, h: number) => void;
@@ -38,11 +40,38 @@ async function addGenerated(name: string, paint: Paint | null): Promise<void> {
   const file = new File([await canvas.convertToBlob({ type: 'image/png' })], `${name}.png`, { type: 'image/png' }), [assetId] = await importFiles([file]);
   if (assetId) insertItems([{ kind: 'asset', assetId }]); else toast.error('生成素材失败');
 }
-/** 素材库：纯色、渐变和氛围背景，用作片头底、转场黑场或文字背景 */
+/** 示例短片用的空镜，可以直接拿来练手 */
+function Footage() {
+  const [busy, setBusy] = useState<string | null>(null), url = (id: string) => `${import.meta.env.BASE_URL}content/demo/${id}.mp4`;
+  const add = async ({ id, name }: { id: string; name: string }) => {
+    if (busy) return;
+    setBusy(id);
+    try {
+      const response = await fetch(url(id));
+      if (!response.ok) throw new Error('下载失败');
+      const [assetId] = await importFiles([new File([await response.blob()], name, { type: 'video/mp4' })]);
+      if (assetId) insertItems([{ kind: 'asset', assetId }]);
+    } catch { toast.error('空镜下载失败，请检查网络后重试'); } finally { setBusy(null); }
+  };
+  return (
+    <section><h3>空镜</h3>
+      <div className={css.tiles} data-wide>{demo.clips.map((c) => { const name = c.name.replace(/\.mp4$/, ''); return (
+        <div key={c.id} className={css.asset} role="button" tabIndex={0} aria-label={name} title={c.description} onDoubleClick={() => void add(c)} onKeyDown={(e) => { if (e.key === 'Enter') void add(c); }}>
+          <div className={css.thumb}>
+            <video className={css.footage} src={`${url(c.id)}#t=2`} preload="metadata" muted loop playsInline onPointerEnter={(e) => void e.currentTarget.play().catch(() => undefined)} onPointerLeave={(e) => e.currentTarget.pause()} />
+            <span className={css.duration}>{formatDuration(c.durationMs)}</span>
+            {busy === c.id ? <Spinner /> : <button type="button" className={css.add} aria-label={`添加${name}`} onClick={(e) => { e.stopPropagation(); void add(c); }} onDoubleClick={(e) => e.stopPropagation()}><Plus size={14} strokeWidth={2.6} /></button>}
+          </div><p>{name}</p>
+        </div>); })}</div>
+    </section>
+  );
+}
+/** 素材库：空镜、纯色、渐变和氛围背景，用作片头底、转场黑场或文字背景 */
 export function Library() {
   const [busy, setBusy] = useState(false), add = async (item: (typeof ITEMS)[number]) => { if (busy) return; setBusy(true); try { await addGenerated(item.name, item.paint); } finally { setBusy(false); } };
   return (
     <div className={css.sections}>
+      <Footage />
       {[...new Set(ITEMS.map((i) => i.group))].map((group) => (
         <section key={group}><h3>{group}</h3>
           <div className={css.tiles} data-wide>{ITEMS.filter((i) => i.group === group).map((i) => (

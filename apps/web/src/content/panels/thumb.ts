@@ -54,6 +54,6 @@ export async function drawFontName(canvas: HTMLCanvasElement, fontId: string, te
   await fonts.load([{ fontId, text }], source);
   const g = canvas.getContext('2d')!, size = canvas.height * 0.56;
   g.clearRect(0, 0, canvas.width, canvas.height);
-  g.font = fonts.css(fontId, false, false, size); g.fillStyle = '#e9eaee'; g.textBaseline = 'alphabetic';
+  g.font = fonts.css(fontId, false, false, size, source); g.fillStyle = '#e9eaee'; g.textBaseline = 'alphabetic';
   g.save(); const w = g.measureText(text).width; if (w > canvas.width - 4) g.scale((canvas.width - 4) / w, 1); g.fillText(text, 2, canvas.height * 0.7); g.restore();
 }

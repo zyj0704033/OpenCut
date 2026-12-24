@@ -1,6 +1,7 @@
-import { parseDraft, sequenceDuration, type Draft } from '@opencut/core';
+import { MAX_NAME, parseDraft, sequenceDuration, type Draft } from '@opencut/core';
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { ProjectMeta, ProjectStore } from '@/contracts';
+import { openDrafts } from '@/app/ownership.ts';
 import type { OpfsAssetFiles } from './files.ts';
 
 interface Schema extends DBSchema {
@@ -43,12 +44,12 @@ export class IdbProjectStore implements ProjectStore {
   }
   async rename(id: string, name: string): Promise<void> {
     const draft = await this.load(id);
-    if (draft) await this.save({ ...draft, name });
+    if (draft && name.trim()) await this.save({ ...draft, name: name.trim().slice(0, MAX_NAME) });
   }
   async duplicate(id: string): Promise<string> {
     const draft = await this.load(id);
     if (!draft) throw new Error('草稿不存在');
-    const copy: Draft = { ...draft, id: newProjectId(), name: `${draft.name} 副本`, createdAtMs: Date.now() };
+    const copy: Draft = { ...draft, id: newProjectId(), name: `${draft.name.slice(0, MAX_NAME - 3)} 副本`, createdAtMs: Date.now() };
     const meta = await (await this.open()).get('metas', id);
     await this.save(copy);
     if (meta?.cover) await this.setCover(copy.id, meta.cover);
@@ -59,6 +60,8 @@ export class IdbProjectStore implements ProjectStore {
     await Promise.all([tx.objectStore('drafts').delete(id), tx.objectStore('metas').delete(id), tx.done]);
   }
   async collectGarbage(): Promise<number> {
+    // 正在编辑的草稿可能靠撤销找回已移除的素材，等都关闭后再清理
+    if ((await openDrafts()).size) return 0;
     const used = new Set<string>();
     for (const draft of await (await this.open()).getAll('drafts')) {
       for (const asset of Object.values(draft.assets ?? {})) if (asset.source.kind === 'file') used.add(asset.source.key);

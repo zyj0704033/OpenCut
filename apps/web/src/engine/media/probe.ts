@@ -35,6 +35,13 @@ async function audioPlayable(blob: Blob, track: AudioTrack): Promise<boolean> {
   return !failed && (heard > 0 || packets.count < 3);
 }
 
+/** 没拷贝完的文件，索引齐全而后面的数据不在。返回从哪一刻起缺失，完整则为 null */
+function truncatedAt({ packets }: VideoTrack, size: number): number | null {
+  let first = Infinity;
+  for (let i = 0; i < packets.count; i++) if (packets.offset[i]! + packets.size[i]! > size && packets.pts[i]! < first) first = packets.pts[i]!;
+  return first === Infinity ? null : Math.max(0, first / 1000);
+}
+
 /** 按文件内容识别类型；扩展名只用于 LUT 与字体 */
 export async function probe(file: Blob, name: string): Promise<ProbedAsset> {
   const extension = name.split('.').pop()!.toLowerCase();
@@ -51,10 +58,11 @@ export async function probe(file: Blob, name: string): Promise<ProbedAsset> {
   if (info?.video) {
     const { video, audio } = info;
     await checkVideo(file, video);
+    const cutAt = truncatedAt(video, file.size);
     const hasAudio = audio !== null && (await audioPlayable(file, audio)), silent = hasAudio ? '' : audio ? friendly(audio.codec) : info.unsupportedAudio.join('、');
     // 时长以画面为准；录屏等声音明显更长的文件保留完整声音
     const durationMs = Math.round(hasAudio && audio.durationMs - video.durationMs > 500 ? audio.durationMs : video.durationMs);
-    return { ...base, type: 'video', mimeType: file.type || (info.container === 'matroska' ? 'video/x-matroska' : 'video/mp4'), durationMs: Math.max(1, durationMs), width: video.width, height: video.height, fps: video.fps, hasAudio, codec: video.codec, ...(silent ? { warning: `浏览器无法解码它的 ${silent} 声音，只导入了画面。需要声音时，请先把文件的音频转换为 AAC` } : {}) };
+    return { ...base, type: 'video', mimeType: file.type || (info.container === 'matroska' ? 'video/x-matroska' : 'video/mp4'), durationMs: Math.max(1, durationMs), width: video.width, height: video.height, fps: video.fps, hasAudio, codec: video.codec, ...(cutAt !== null ? { warning: `文件不完整，${(cutAt / 1000).toFixed(1)} 秒之后的画面缺失，会停在最后一帧。请重新拷贝或下载原文件` } : silent ? { warning: `浏览器无法解码它的 ${silent} 声音，只导入了画面。需要声音时，请先把文件的音频转换为 AAC` } : {}) };
   }
   if (info?.audio && (await audioPlayable(file, info.audio))) return { ...base, type: 'audio', mimeType: file.type || 'audio/mpeg', durationMs: Math.max(1, Math.round(info.audio.durationMs)), hasAudio: true, codec: info.audio.codec };
   if (info?.unsupported.length) throw new MediaError(`不支持 ${info.unsupported.join('、')} 编码，请先转换为 H.264 / AAC`);

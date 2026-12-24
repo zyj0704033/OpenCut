@@ -11,6 +11,8 @@ export class VideoIndex {
   readonly times: Float64Array;
   /** 显示序号 → 解码序号，及其逆 */
   readonly order: Uint32Array; readonly rank: Uint32Array;
+  /** 数据损坏、只能用邻近画面代替的帧 */
+  readonly substituted = new Set<number>();
   /** 关键帧的解码序号；显示时刻同样递增 */
   private readonly keys: number[] = [];
   private static next = 1;
@@ -156,7 +158,9 @@ export class VideoStream {
     const rank = this.index.at(sourceMs);
     this.aim(rank);
     if (!this.frames.has(rank) && !this.lost.has(rank) && !this.broken) await new Promise<void>((resolve) => { this.waiters.push({ rank, resolve }); void this.pump(); });
-    return this.closed ? null : this.use(this.best(rank));
+    if (this.closed) return null;
+    if (!this.frames.has(rank) && (this.lost.has(rank) || this.broken)) this.index.substituted.add(rank);
+    return this.use(this.best(rank));
   }
   private settle(): void {
     const ready = this.waiters.filter((w) => this.closed || this.broken || this.frames.has(w.rank) || this.lost.has(w.rank));

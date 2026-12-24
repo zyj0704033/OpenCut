@@ -127,6 +127,8 @@ export interface ExportResult {
   blob: Blob; fileName: string; mimeType: string; durationMs: number;
   /** 实际采用的编码；音频优先 AAC，不可用时为 Opus */
   videoCodec: string | null; audioCodec: string | null;
+  /** 导出完成但内容有缺憾时的中文说明 */
+  warning?: string;
 }
 export interface ExportCapabilities {
   formats: ExportOptions['format'][]; videoCodecs: ExportOptions['videoCodec'][]; maxHeight: number;

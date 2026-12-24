@@ -12,8 +12,8 @@ test('导出线程里的抠像、人脸、矢量图、文字与内置音乐都�
   await page.evaluate(() => {
     const { mattes, faces } = window.opencut.services(), log = { mattes: [] as string[], faces: [] as string[] };
     (window as unknown as { asked: typeof log }).asked = log;
-    mattes.getMatte = async ({ frame, sourceMs, assetId }) => {
-      log.mattes.push(`${assetId}@${Math.round(sourceMs)} ${frame.source.constructor.name} ${frame.width}x${frame.height} ${frame.key}`);
+    mattes.getMatte = async ({ frame, sourceMs, asset }) => {
+      log.mattes.push(`${asset.id}@${Math.round(sourceMs)} ${frame.source.constructor.name} ${frame.width}x${frame.height} ${frame.key}`);
       const c = new OffscreenCanvas(64, 36), g = c.getContext('2d')!;
       g.fillStyle = '#000'; g.fillRect(0, 0, 64, 36); g.fillStyle = '#fff'; g.fillRect(0, 0, 32, 36);
       return { source: c, width: frame.width, height: frame.height, rotation: 0, key: `half:${frame.key}` };

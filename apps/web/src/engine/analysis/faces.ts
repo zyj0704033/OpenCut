@@ -1,6 +1,5 @@
-import type { Asset, Face } from '@opencut/core';
+import type { Face } from '@opencut/core';
 import type { FaceProvider, FaceRequest, MediaFrame } from '@/contracts';
-import { editorStore } from '@/store/editor.ts';
 import { toast } from '@/ui/toast.tsx';
 import type { FaceJob, FaceReply } from './faces.worker.ts';
 import { steady } from './lib/faces.ts';
@@ -36,8 +35,8 @@ class Faces implements FaceProvider {
   private waiting: (() => void) | null = null;
   private busy = false;
 
-  private key({ assetId, frame }: FaceRequest): { key: string; scope: string; index: number | null } {
-    const asset: Asset | undefined = editorStore.getState().draft.assets[assetId], scope = asset ? JSON.stringify(asset.source) : assetId, n = /@(\d+)$/.exec(frame.key)?.[1];
+  private key({ asset, frame }: FaceRequest): { key: string; scope: string; index: number | null } {
+    const scope = JSON.stringify(asset.source), n = /@(\d+)$/.exec(frame.key)?.[1];
     return { key: `${scope}|${n ?? frame.key}`, scope, index: n === undefined ? null : Number(n) };
   }
   async getFaces(request: FaceRequest): Promise<readonly Face[]> {

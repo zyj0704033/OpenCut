@@ -4,7 +4,7 @@ import { packProject, packTar, relinkDraft, unpackProject, unpackTar } from '@/w
 import { DEFAULT_EXPORT, estimateBytes, formatBytes, formatDuration, outputSize, planExport } from '@/workspace/lib/export-plan.ts';
 
 const asset = (id: string, key: string): Asset => ({ id, type: 'video', name: `${id}.mp4`, source: { kind: 'file', key }, mimeType: 'video/mp4', sizeBytes: 3, durationMs: 1000, width: 10, height: 10, fps: 30, hasAudio: false, codec: '', folder: '', addedAtMs: 0 });
-const draft = (): Draft => ({ ...createDraft({ id: 'draft_a', name: '旅行' }), assets: { asset_1: asset('asset_1', 'k1'), asset_2: asset('asset_2', 'k2'), asset_3: asset('asset_3', 'k1') } });
+const draft = (): Draft => ({ ...createDraft({ id: 'draft_a', name: '旅行' }), nextId: 4, assets: { asset_1: asset('asset_1', 'k1'), asset_2: asset('asset_2', 'k2'), asset_3: asset('asset_3', 'k1') } });
 
 describe('工程文件', () => {
   it('打包再读取内容一致，丢失的素材给出名称', async () => {
@@ -66,8 +66,8 @@ describe('导出参数', () => {
 describe('时间输入', () => {
   it('接受秒、分秒与时间码', async () => {
     const { parseTimecode } = await import('@/workspace/lib/timecode.ts');
-    expect(parseTimecode('12.5', 30)).toBe(12_500); expect(parseTimecode('1:30', 30)).toBe(90_000);
-    expect(parseTimecode('00:01:02', 30)).toBe(62_000); expect(parseTimecode('00:00:05:12', 30)).toBe(5400); expect(parseTimecode(' 5s ', 30)).toBe(5000);
+    expect(parseTimecode('12.5', 30)).toBe(12_500); expect(parseTimecode('19:23', 30)).toBe(19_767);
+    expect(parseTimecode('1:30:00', 30)).toBe(90_000); expect(parseTimecode('1:30.5', 30)).toBe(90_500); expect(parseTimecode('00:00:05:12', 30)).toBe(5400); expect(parseTimecode(' 5s ', 30)).toBe(5000);
     expect(parseTimecode('一分钟', 30)).toBeNull(); expect(parseTimecode('1:2:3:4:5', 30)).toBeNull();
   });
 });

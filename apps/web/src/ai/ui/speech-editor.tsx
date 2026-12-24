@@ -21,19 +21,19 @@ const TITLE = '识别文稿';
 export function SpeechEditor({ clipId }: { clipId: string }) {
   const draft = useEditor((s) => s.committed), sequenceId = useEditor((s) => s.sequenceId), previewing = useEditor((s) => s.previewing);
   const found = findClip(draft, clipId), clip = found?.clip;
-  const [tokens, setTokens] = useState<SpeechToken[] | null>(null), [removed, setRemoved] = useState<ReadonlySet<number>>(new Set()), [heard, setHeard] = useState(''), [problem, setProblem] = useState<string | null>(null);
+  const [tokens, setTokens] = useState<SpeechToken[] | null>(null), [removed, setRemoved] = useState<ReadonlySet<number>>(new Set()), [heard, setHeard] = useState(''), [problem, setProblem] = useState<string | null>(null), [reused, setReused] = useState(false), [listen, setListen] = useState(0);
   const [current, setCurrent] = useState(-1), drag = useRef<{ from: number; to: number } | null>(null), [range, setRange] = useState<{ from: number; to: number } | null>(null);
   const context = useMemo((): FeatureContext => ({ draft, sequenceId, job: { signal: new AbortController().signal, update: () => undefined, worker: () => () => undefined } satisfies JobContext }), [draft, sequenceId]);
 
   useEffect(() => {
     const abort = new AbortController();
-    setTokens(null); setProblem(null); setHeard('');
+    setTokens(null); setProblem(null); setHeard(''); setReused(false);
     const { committed, sequenceId: id } = editorStore.getState();
     void runJob(TITLE, async (job) => {
-      try { return await speechTokens({ draft: committed, sequenceId: id, job }, clipId, { model: aiSettings.getState().asrModel, language: null, onPartial: setHeard }); } catch (e) { if (e instanceof Notice) { setProblem(e.message); return null; } throw e; }
+      try { return await speechTokens({ draft: committed, sequenceId: id, job }, clipId, { model: aiSettings.getState().asrModel, language: null, reuse: listen === 0, onReused: () => setReused(true), onPartial: setHeard }); } catch (e) { if (e instanceof Notice) { setProblem(e.message); return null; } throw e; }
     }, { signal: abort.signal }).then((t) => { if (abort.signal.aborted) return; if (t) { setTokens(t); setRemoved(new Set()); } else setProblem((p) => p ?? '没有完成识别'); });
     return () => { abort.abort(); if (editorStore.getState().previewing) cancelPreview(); };
-  }, [clipId]);
+  }, [clipId, listen]);
 
   const segment = useMemo(() => (clip ? soundSegments(context, [clipId])[0] : undefined), [clip, clipId, context]);
   useEffect(() => {
@@ -77,6 +77,7 @@ export function SpeechEditor({ clipId }: { clipId: string }) {
           onPointerMove={(e) => { const i = Number((e.target as HTMLElement).dataset.token ?? -1); if (drag.current && i >= 0 && i !== drag.current.to) { drag.current = { ...drag.current, to: i }; setRange(drag.current); } }}>
           {tokens.map((t, i) => <span key={i} data-token={i} data-kind={t.kind} data-mark={t.mark ?? undefined} data-removed={removed.has(i) || undefined} data-current={i === current || undefined} data-range={inRange(i) || undefined}>{t.text}{t.kind === 'word' && /[A-Za-z0-9,.!?]$/.test(t.text) ? ' ' : ''}</span>)}
         </div>
+        {reused && <p className={css.speechNote}>用的是已有的字幕文稿，嗯、啊这类语气词可能没有列出 <button type="button" onClick={() => setListen((n) => n + 1)}>重新听写</button></p>}
         <footer className={css.speechFoot}>
           <span>{cuts ? `将剪掉 ${cuts.ranges.length} 处，共 ${(total / 1000).toFixed(1)} 秒` : '点击或划过文字来删除，再点一次恢复'}</span>
           <div>

@@ -121,8 +121,9 @@ export function cancelPreview(): void {
   pending = null;
   set({ draft: editor.draft, previewing: false });
 }
-export function undo(): void { cancelPreview(); editor.undo(); }
-export function redo(): void { cancelPreview(); editor.redo(); }
+/** 正在看还没应用的方案或预览时，第一次撤销只是放弃它，不会连带撤掉用户自己的上一步 */
+export function undo(): void { if (get().previewing) cancelPreview(); else editor.undo(); }
+export function redo(): void { if (get().previewing) cancelPreview(); else editor.redo(); }
 
 // ---------- 选择与导航 ----------
 

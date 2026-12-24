@@ -70,6 +70,8 @@ export class MediaLibrary {
     const info = await openMedia(blob).catch(() => null);
     if (info?.video) this.proxies.set(key, new VideoIndex(blob, info.video));
   }
+  /** 至今用邻近画面代替过的损坏帧数 */
+  async substituted(): Promise<number> { let n = 0; for (const p of this.videos.values()) n += (await p)?.substituted.size ?? 0; return n; }
   /** 预览用的低分辨率版本，未生成时返回 null */
   proxy(asset: Asset): VideoIndex | null { return this.proxies.get(sourceKey(asset)) ?? null; }
   image(asset: Asset): Promise<ImageSet | null> {

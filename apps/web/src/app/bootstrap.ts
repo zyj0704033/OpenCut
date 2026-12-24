@@ -37,5 +37,6 @@ export async function bootstrap(): Promise<void> {
   installAutosave();
   window.addEventListener('popstate', () => void openFromLocation());
   void navigator.storage.persist?.();
-  await openFromLocation();
+  // 不等它：打开草稿时可能要弹窗询问，界面须先出来。此前显示加载状态
+  void openFromLocation();
 }

@@ -90,6 +90,7 @@ function ExportDialog({ close }: { close(): void }) {
           {video ? <video src={stage.url} controls data-testid="export-result" /> : result.mimeType.startsWith('image') ? <img src={stage.url} alt="导出的动图" /> : <div className={css.audioDone}><FileAudio size={40} strokeWidth={1.2} /><audio src={stage.url} controls /></div>}
           <div className={css.doneInfo}><Check size={16} strokeWidth={3} /><b>{result.fileName}</b><span>已保存到浏览器的下载文件夹</span></div>
           <p>{[formatBytes(result.blob.size), formatDuration(result.durationMs), ...(result.videoCodec ? [`${options.width}×${options.height}`, `${options.fps} 帧/秒`] : []), result.videoCodec, result.audioCodec, `用时 ${formatDuration(stage.tookMs)}`].filter(Boolean).join(' · ')}</p>
+          {result.warning && <p className={css.warn}>{result.warning}</p>}
         </div>
       </Dialog>
     );

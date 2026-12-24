@@ -6,15 +6,15 @@ import {
 } from '../schema/index.ts';
 import { defaultParams } from '../catalog/types.ts';
 import { DEFAULT_DURATION_MS, makeClip } from '../factory.ts';
-import { findClip, mainTrack } from '../scene.ts';
+import { mainTrack, type ClipLocation } from '../scene.ts';
 import { clipBeats } from '../beats.ts';
 import { alignToFrame, alignedDuration, clipEnd, clipToSourceTime, contains, sourceToClipTime, sourceToTimelineDuration } from '../time.ts';
 import type { CommandContext } from './context.ts';
 import { defineCommand } from './define.ts';
 import { allSequences } from './normalize.ts';
 import {
-  assertAccepts, clone, cloneClip, cloneSet, createTrack, detach, expandSelection, frameMs, isFree, isMagnetic, magneticIndex, moveTo, placeClip, plain, pushRight,
-  setWindow, sourceLimit, splitAt, timelineDuration, trimBounds, clearRange, type PlaceOptions,
+  assertAccepts, clone, cloneClip, cloneSet, createTrack, detachAll, expandSelection, frameMs, isFree, isMagnetic, magneticIndex, moveTo, placeClip, plain, pushRight,
+  setWindow, shortenAcross, sourceLimit, splitAt, timelineDuration, trimBounds, clearRange, type PlaceOptions,
 } from './ops.ts';
 import { fitCanvasToAsset } from './project.ts';
 import { TextInput, applyTextInput, textBody } from './text-input.ts';
@@ -81,7 +81,8 @@ export function forEachFollow(clip: Clip, visit: (f: Follow) => void): void {
 
 /** 复制选中片段（含所需素材与复合内容），可跨草稿粘贴。没有可复制内容时返回 null。 */
 export function copyClips(draft: Draft, clipIds: readonly string[]): Clipboard | null {
-  const found = clipIds.map((id) => findClip(draft, id)).filter((x) => x !== undefined);
+  const wanted = new Set(clipIds), found: ClipLocation[] = [];
+  for (const [sequenceId, { tracks }] of allSequences(draft)) tracks.forEach((track, trackIndex) => track.clips.forEach((clip, index) => { if (wanted.has(clip.id)) found.push({ sequenceId, track, trackIndex, clip, index }); }));
   if (!found.length) return null;
   const origin = Math.min(...found.map((f) => f.clip.startMs));
   const assets: Clipboard['assets'] = {}, compounds: Clipboard['compounds'] = {};
@@ -273,17 +274,21 @@ export const clipCommands = [
       });
       if (new Set(plan.map((m) => m.sequenceId)).size > 1) ctx.fail('INVALID_PARAMS', '一次只能移动同一时间线内的片段', 'moves');
       const sequence = ctx.sequence(plan[0]!.sequenceId, 'moves[0].clipId');
+      const planned = new Set(plan.map((m) => m.clipId));
+      if (planned.size < plan.length) ctx.fail('INVALID_PARAMS', '同一片段在 moves 中出现了两次', 'moves', '每个片段只写一条');
       if (p.includeLinked) for (const m of [...plan]) {
+        if (!ctx.find(m.clipId).clip.linkId) continue;
         for (const id of expandSelection(ctx, [m.clipId], { links: true })) {
-          if (plan.some((q) => q.clipId === id)) continue;
+          if (planned.has(id)) continue;
           const at = ctx.find(id);
           if (at.track.locked) continue;
           const { trackId: _t, index: _i, ...rest } = m;
+          planned.add(id);
           plan.push({ ...rest, clipId: id, fromTrack: at.track.id, wasMain: at.track.main, from: at.clip.startMs, start: Math.max(0, at.clip.startMs + m.start - m.from) });
         }
       }
       // 先全部取下再依次放置，互换位置不会冲突
-      const taken = new Map(plan.map((m) => [m.clipId, detach(ctx.find(m.clipId))]));
+      const taken = detachAll(ctx, plan.map((m) => m.clipId));
       const main = mainTrack(sequence);
       let magnetCursor: number | null = null;
       const fresh = new Map<string, string>();
@@ -392,17 +397,23 @@ export const clipCommands = [
   }),
   defineCommand({
     name: 'slip_clip', title: '滑移素材内容',
-    description: '片段位置和时长不变，只移动其取用的素材区间。deltaMs 为素材毫秒，正数取更靠后的内容。',
-    params: z.object({ clipId: Id, deltaMs: z.number().int() }),
+    description: '片段位置和时长不变，只移动其取用的素材区间。deltaMs 为素材毫秒，正数取更靠后的内容。取用同一素材的联动片段（如分离出的声音）一起滑移，声画保持同步。',
+    params: z.object({ clipId: Id, deltaMs: z.number().int(), includeLinked: z.boolean().default(true) }),
     execute(ctx, p) {
       const { clip } = ctx.edit(p.clipId);
       const timed = ctx.expect(clip, isTimedClip, '滑移');
-      const limit = sourceLimit(ctx, timed);
-      const start = Math.max(0, Math.min(Math.max(0, limit - timed.source.durationMs), timed.source.startMs + p.deltaMs));
-      const shift = start - timed.source.startMs;
-      if (timed.speed.mode === 'curve') for (const q of timed.speed.points) q.sourceMs += shift;
-      timed.source.startMs = start;
-      return { sourceStartMs: start };
+      const group: TimedClip[] = [timed];
+      if (p.includeLinked && timed.linkId) for (const id of expandSelection(ctx, [timed.id], { links: true })) {
+        const other = ctx.find(id);
+        if (id !== timed.id && !other.track.locked && isTimedClip(other.clip) && 'assetId' in timed && 'assetId' in other.clip && other.clip.assetId === timed.assetId) group.push(other.clip);
+      }
+      let shift = p.deltaMs;
+      for (const c of group) shift = Math.max(-c.source.startMs, Math.min(Math.max(0, sourceLimit(ctx, c) - c.source.durationMs) - c.source.startMs, shift));
+      for (const c of group) {
+        if (c.speed.mode === 'curve') for (const q of c.speed.points) q.sourceMs += shift;
+        c.source.startMs += shift;
+      }
+      return { sourceStartMs: timed.source.startMs };
     },
   }),
   defineCommand({
@@ -412,22 +423,25 @@ export const clipCommands = [
     execute(ctx, p) {
       p.clipIds.forEach((id, i) => ctx.edit(id, `clipIds[${i}]`));
       const ids = p.includeLinked ? expandSelection(ctx, p.clipIds, { links: true }) : [...new Set(p.clipIds)];
-      const removed: string[] = [];
-      for (const id of ids) {
-        const { track, clip } = ctx.find(id);
-        if (track.locked) continue;
-        const { startMs, durationMs } = clip;
-        const index = track.clips.findIndex((c) => c.id === id);
-        track.clips.splice(index, 1);
-        removed.push(id);
-        if (p.ripple && !isMagnetic(ctx.draft, track)) for (const later of track.clips.slice(index)) moveTo(ctx, later, Math.max(startMs, later.startMs - durationMs));
+      const removed = ids.filter((id) => !ctx.find(id).track.locked);
+      const tracks = new Map(removed.map((id) => { const { track } = ctx.find(id); return [track.id, track] as const; }));
+      const gone = new Set(removed);
+      for (const track of tracks.values()) {
+        const before = plain(track.clips);
+        track.clips = track.clips.filter((c) => !gone.has(c.id));
+        if (!p.ripple || isMagnetic(ctx.draft, track)) continue;
+        // 每个留下的片段左移它前面被删掉的总时长
+        let shift = 0;
+        const shifts = new Map<string, number>();
+        for (const c of before) if (gone.has(c.id)) shift += c.durationMs; else if (shift) shifts.set(c.id, shift);
+        for (const c of track.clips) { const by = shifts.get(c.id); if (by) moveTo(ctx, c, c.startMs - by); }
       }
       return { deletedClipIds: removed };
     },
   }),
   defineCommand({
     name: 'delete_ranges', title: '删除时间段',
-    description: '剪掉时间线上的一段或多段时间并让后面内容左移，适合去静音、去口误、删废镜头。所有时间以执行前的时间线为准。未与视频联动的音频（如背景音乐）默认保持不动，audio=all 时一起剪。ripple=false 只清空不补位。',
+    description: '剪掉时间线上的一段或多段时间并让后面内容左移，适合去静音、去口误、删废镜头。跨过剪口的文字、贴纸、图片、滤镜和特效会缩短而不切断。所有时间以执行前的时间线为准。未与视频联动的音频（如背景音乐）默认保持不动，audio=all 时一起剪。ripple=false 只清空不补位。',
     params: z.object({
       ranges: z.array(z.object({ startMs: Ms, endMs: Ms })).min(1).max(2000),
       ripple: z.boolean().default(true), audio: z.enum(['linked', 'all']).default('linked'),
@@ -455,6 +469,8 @@ export const clipCommands = [
         // 在普通数组上操作，数百段静音 × 上千片段时避免代理数组的开销
         const work = { ...plain(track), clips: movable };
         const removedBefore = (ms: number) => merged.reduce((sum, [s, e]) => sum + Math.max(0, Math.min(ms, e) - s), 0);
+        const whole: Clip[] = [];
+        if (p.ripple) work.clips = movable.filter((c) => { const left = shortenAcross(ctx, c, merged); if (left) whole.push(c); return left === null; });
         merged.forEach(([s, e], i) => {
           // 切出的右半段换一个联动号，同一区间内的联动伙伴保持一致
           for (const c of clearRange(ctx, work, s, e)) if (c.linkId) {
@@ -463,6 +479,7 @@ export const clipCommands = [
             c.linkId = links.get(key)!;
           }
         });
+        work.clips.push(...whole);
         if (p.ripple && !isMagnetic(ctx.draft, track)) for (const c of work.clips) moveTo(ctx, c, c.startMs - removedBefore(c.startMs));
         track.clips = [...work.clips, ...kept].sort((a, b) => a.startMs - b.startMs);
       }
@@ -567,7 +584,7 @@ export const clipCommands = [
   }),
   defineCommand({
     name: 'freeze_frame', title: '定格',
-    description: '在视频片段的 atMs 处插入一段静止画面，原片段从此处分成两段，后半段顺延。',
+    description: '在视频片段的 atMs 处插入一段静止画面，原片段从此处分成两段，后半段连同它的联动声音和其上的字幕、贴纸一起顺延。',
     params: z.object({ clipId: Id, atMs: Ms, durationMs: Ms.min(1).default(DEFAULT_DURATION_MS.freeze) }),
     execute(ctx, p) {
       const location = ctx.edit(p.clipId);
@@ -578,6 +595,18 @@ export const clipCommands = [
       const local = at - clip.startMs;
       const frozenAt = clip.freezeMs ?? Math.round(Math.min(clip.source.startMs + clip.source.durationMs - 1, Math.max(clip.source.startMs, clipToSourceTime(plain(clip), local))));
       const right = splitAt(ctx, location, at);
+      // 分离出去仍联动的声音同处切开，后半段跟着画面顺延
+      if (right?.linkId) {
+        const old = right.linkId, linkId = ctx.newId('link');
+        right.linkId = linkId;
+        for (const t of ctx.sequence(sequenceId).tracks) if (t.id !== track.id && !t.locked) for (const c of [...t.clips]) if (c.linkId === old && contains(c, at)) {
+          const rest = splitAt(ctx, { sequenceId, track: t, trackIndex: 0, clip: c, index: 0 }, at);
+          if (!rest) continue;
+          rest.linkId = linkId;
+          moveTo(ctx, rest, rest.startMs + p.durationMs);
+          pushRight(ctx, t, rest.id);
+        }
+      }
       const still = cloneClip(ctx, plain(track.clips.find((c) => c.id === clip.id)!) as typeof clip);
       Object.assign(still, { freezeMs: frozenAt, keyframes: {}, linkId: null, transition: null, animations: { in: null, out: null, loop: null }, durationMs: p.durationMs, audioDetached: false });
       const index = track.clips.findIndex((c) => c.id === clip.id) + (local > 0 ? 1 : 0);
@@ -623,12 +652,32 @@ export const clipCommands = [
       p.clipIds.forEach((id, i) => {
         const { clip, sequenceId } = ctx.edit(id, `clipIds[${i}]`);
         if (clip.type !== 'video' || !clip.audioDetached) return ctx.fail('NO_CHANGE', `${id} 的音频未被分离`, `clipIds[${i}]`);
+        const overlap = (a: TimedClip) => Math.min(a.source.startMs + a.source.durationMs, clip.source.startMs + clip.source.durationMs) - Math.max(a.source.startMs, clip.source.startMs) > 1;
+        const { tracks } = ctx.sequence(sequenceId);
+        /** 声音属于哪段画面：记录的片段优先；它已不存在或内容对不上（画面后来被切开）时，归内容重合的这一段 */
+        const mine = (c: Clip): c is AudioClip => {
+          if (c.type !== 'audio' || !c.detachedFrom || c.assetId !== clip.assetId || !overlap(c)) return false;
+          if (c.detachedFrom === id) return true;
+          const owner = tracks.flatMap((t) => t.clips).find((o) => o.id === c.detachedFrom);
+          return !(owner?.type === 'video' && owner.audioDetached && owner.source.startMs < clip.source.startMs + clip.source.durationMs && owner.source.startMs + owner.source.durationMs > clip.source.startMs);
+        };
         clip.audioDetached = false;
-        for (const track of ctx.sequence(sequenceId).tracks) {
+        let first = true;
+        for (const track of tracks) {
           if (track.type !== 'audio' || track.locked) continue;
-          const first = track.clips.find((c) => c.type === 'audio' && c.detachedFrom === id);
-          if (first?.type === 'audio') clip.audio = plain(first.audio);
-          track.clips = track.clips.filter((c) => !(c.type === 'audio' && c.detachedFrom === id));
+          for (const audio of track.clips.filter(mine)) {
+            if (first) {
+              clip.audio = plain(audio.audio); first = false;
+              const shift = audio.startMs - clip.startMs;
+              for (const [path, frames] of Object.entries(plain(audio.keyframes))) if (path.startsWith('audio.')) clip.keyframes[path] = frames.map((k) => ({ ...k, timeMs: k.timeMs + shift }));
+            }
+            // 声音比画面长（只切了画面）时只收回内容相同的这一段，其余留给另外几段
+            const work = { ...plain(track), clips: [audio as Clip] }, timing = plain(audio), { startMs, durationMs } = clip.source;
+            const edges = [startMs, startMs + durationMs].map((s) => alignToFrame(audio.startMs + sourceToClipTime(timing, s), ctx.fps)).sort((a, b) => a - b);
+            const sliver = 2 * frameMs(ctx) + 1, from = edges[0]! - audio.startMs < sliver ? 0 : edges[0]!, to = clipEnd(audio) - edges[1]! < sliver ? clipEnd(audio) : edges[1]!;
+            clearRange(ctx, work, from, to);
+            track.clips.splice(track.clips.findIndex((c) => c.id === audio.id), 1, ...work.clips);
+          }
         }
       });
     },
@@ -669,8 +718,8 @@ export const clipCommands = [
   // ---------- 复合片段 ----------
   defineCommand({
     name: 'create_compound', title: '新建复合片段',
-    description: '把多个片段（可跨轨道）合成一个复合片段，之后可作为整体变速、加特效、加动画；内部仍可编辑（sequenceId 传返回的 compoundId）。',
-    params: z.object({ clipIds: z.array(Id).min(1), name: z.string().default('复合片段') }),
+    description: '把多个片段（可跨轨道）合成一个复合片段，之后可作为整体变速、加特效、加动画；内部仍可编辑（sequenceId 传返回的 compoundId）。只选磁吸主轨上的片段时，中间隔着的空当会去掉。',
+    params: z.object({ clipIds: z.array(Id).min(1), name: z.string().max(200).default('复合片段') }),
     execute(ctx, p) {
       const found = p.clipIds.map((id, i) => ctx.edit(id, `clipIds[${i}]`));
       const { sequenceId } = found[0]!;
@@ -678,7 +727,9 @@ export const clipCommands = [
       const sequence = ctx.sequence(sequenceId);
       const main = mainTrack(sequence);
       const chosen = new Set(p.clipIds);
-      const startMs = Math.min(...found.map((f) => f.clip.startMs)), endMs = Math.max(...found.map((f) => clipEnd(f.clip)));
+      const startMs = found.reduce((n, f) => Math.min(n, f.clip.startMs), Infinity);
+      // 磁吸主轨上隔着别的片段选中的几段，合成后同样首尾相接，不把空当带进去
+      const packed = isMagnetic(ctx.draft, main) && found.every((f) => f.track.main);
       const mainAt = main.clips.findIndex((c) => chosen.has(c.id));
       const compoundId = ctx.newId('compound');
       const tracks: Track[] = [];
@@ -689,7 +740,9 @@ export const clipCommands = [
           clips: clips.map((c) => ({ ...c, startMs: c.startMs - startMs })) as Clip[] });
         track.clips = track.clips.filter((c) => !chosen.has(c.id));
       }
-      for (const t of tracks) for (const c of t.clips) moveTo(ctx, c, c.startMs);
+      let cursor = 0;
+      for (const t of tracks) for (const c of t.clips) { moveTo(ctx, c, packed ? cursor : c.startMs); cursor = clipEnd(c); }
+      const endMs = startMs + Math.max(...tracks.map((t) => (t.clips.length ? clipEnd(t.clips[t.clips.length - 1]!) : 0)));
       ctx.draft.compounds[compoundId] = { id: compoundId, name: p.name, tracks, markers: [] };
       const topIndex = Math.max(...found.map((f) => f.trackIndex));
       const clip = makeClip({ id: ctx.newId('clip'), type: 'compound', compoundId, name: p.name, startMs, durationMs: endMs - startMs, source: { startMs: 0, durationMs: endMs - startMs } });
@@ -718,18 +771,21 @@ export const clipCommands = [
       const restored: string[] = [];
       let at = 0, insert = index;
       for (const innerTrack of inner.tracks) {
-        let host: string | undefined;
+        // 静音或隐藏的内部轨道单独还原成一条同样设置的轨道，声音画面与合成时一致
+        const flagged = innerTrack.muted || innerTrack.hidden;
+        let host = flagged && innerTrack.clips.length ? createTrack(ctx, sequence, innerTrack.type).id : undefined;
         for (let i = 0; i < innerTrack.clips.length; i++) {
           const copy = copies[at++]!;
           const a = Math.max(0, from - copy.startMs), b = Math.min(copy.durationMs, to - copy.startMs);
           if (b - a < 1) continue;
           if (a > 0 || b < copy.durationMs) setWindow(ctx, copy, a, b);
           const start = outer.startMs + copy.startMs - from;
-          const packed = innerTrack.main && track.main && isMagnetic(ctx.draft, track);
-          const placed = placeClip(ctx, sequence, copy, start, packed ? { trackId: 'main', index: insert++ } : innerTrack.main ? { trackId: track.main ? 'main' : track.id } : host ? { trackId: host } : {});
-          if (!innerTrack.main) host = placed.id;
+          const toMain = innerTrack.main && !flagged, packed = toMain && track.main && isMagnetic(ctx.draft, track);
+          const placed = placeClip(ctx, sequence, copy, start, packed ? { trackId: 'main', index: insert++ } : toMain ? { trackId: track.main ? 'main' : track.id } : host ? { trackId: host } : {});
+          if (!toMain) host = placed.id;
           restored.push(copy.id);
         }
+        if (flagged && host) { const placed = sequence.tracks.find((t) => t.id === host)!; placed.muted = innerTrack.muted; placed.hidden = innerTrack.hidden; }
       }
       return { clipIds: restored };
     },

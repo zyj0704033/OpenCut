@@ -1,7 +1,7 @@
 import { TextBackgroundSchema, TextGlowSchema, TextShadowSchema, TextStrokeSchema, catalog, type Clip, type PropertyDisplay, type TextClip, type TextStyle, type TextStylePatch } from '@opencut/core';
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowRightLeft, Ban, Bold, Italic, Plus, Strikethrough, Trash2, Type, Underline } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import { dispatch, dispatchAll } from '@/store';
+import { dispatch, dispatchAll, useUi } from '@/store';
 import { propertyCalls, resetProperties } from '@/workspace/inspector/edit.ts';
 import { KeyframeToggle, useProperty } from '@/workspace/inspector/rows.tsx';
 import { Button, ColorField, Field, IconButton, Input, NumberField, PopoverButton, ResourceBrowser, Section, Segmented, Slider, Switch, TextArea } from '@/ui';
@@ -10,13 +10,12 @@ import css from './content.module.css';
 import { FontPicker } from './font-picker.tsx';
 import { abandonLive, live, runAt, styleCalls, type StyleTarget } from './live.ts';
 
-let wholeGroup = true;
 const NONE: TextStylePatch = { color: '#ffffff', gradient: null, strokes: [], shadow: null, glow: null, background: null, presetId: null };
 const ALIGN = [{ value: 'left', label: '左对齐', icon: AlignLeft }, { value: 'center', label: '居中', icon: AlignCenter }, { value: 'right', label: '右对齐', icon: AlignRight }, { value: 'justify', label: '两端对齐', icon: AlignJustify }] as const;
 
 export function TextInspector({ clips }: { clips: readonly Clip[] }) {
   const texts = clips as readonly TextClip[], clip = texts[0]!, single = texts.length === 1, group = clip.caption?.groupId, caption = group !== undefined && texts.every((c) => c.caption?.groupId === group);
-  const [range, setRange] = useState<StyleTarget['range']>(null), [all, setAll] = useState(wholeGroup);
+  const [range, setRange] = useState<StyleTarget['range']>(null), all = useUi((s) => s.captionSync);
   useEffect(() => abandonLive, []);
   const target: StyleTarget = { clips: texts, groupId: caption && all ? group : null, range: single && !clip.text.template && range && range.end <= clip.text.content.length ? range : null };
   const style: TextStyle = { ...clip.text.style, ...(target.range && !target.groupId ? runAt(clip.text.runs, target.range.start) : undefined) } as TextStyle;
@@ -33,7 +32,7 @@ export function TextInspector({ clips }: { clips: readonly Clip[] }) {
   const { shadow, glow, background, gradient, strokes } = style, percent = { display: 'percent' as const };
   return (
     <div data-testid="text-inspector">
-      {caption && <div className={css.sync}><Field label="应用整组"><Switch label="样式应用到整组字幕" checked={all} onChange={(v) => { wholeGroup = v; setAll(v); }} /><span className={css.hint}>样式修改同步到同一批字幕</span></Field></div>}
+      {caption && <div className={css.sync}><CaptionSync /></div>}
       {single && <Content clip={clip} range={target.range} onRange={setRange} />}
       <Section title="文字">
         <Field label="字体"><FontPicker value={style.fontId} onPick={(fontId) => set({ fontId }, '更换字体')} /></Field>
@@ -109,6 +108,11 @@ export function TextInspector({ clips }: { clips: readonly Clip[] }) {
     </div>
   );
 }
+/** 文本与画面两页共用同一个开关 */
+export function CaptionSync() {
+  const on = useUi((s) => s.captionSync), set = useUi((s) => s.set);
+  return <Field label="应用整组"><Switch label="样式应用到整组字幕" checked={on} onChange={(captionSync) => set({ captionSync })} /><span className={css.hint}>样式和位置同步到同一批字幕</span></Field>;
+}
 interface KeyRowProps { clips: readonly TextClip[]; target: StyleTarget; path: string; label: string; /** 没有关键帧时的值，已计入选中文字的局部样式 */ still: number; range: [number, number, number]; patch(v: number): TextStylePatch; display?: PropertyDisplay; reset?: number; digits?: number; hard?: [number, number]; short?: string }
 /** 可打关键帧的数值行：没有关键帧时改整体或选中文字，有关键帧时写到播放头处 */
 function KeyRow({ clips, target, path, label, still, range: [min, max, step], patch, display, reset, digits, hard, short }: KeyRowProps) {
@@ -130,13 +134,13 @@ function Content({ clip, range, onRange }: { clip: TextClip; range: StyleTarget[
   return (
     <Section title={resource ? `模板 · ${resource.name}` : '内容'}>
       {template && resource ? <div className={css.slotInputs}>
-        {resource.slots.map((s, i) => <Field key={i} label={s.label}><Input aria-label={s.label} value={template.slots[i] ?? s.default} onChange={(e) => { const slots = resource.slots.map((d, k) => template.slots[k] ?? d.default); slots[i] = e.target.value; dispatch('set_text', { clipId: clip.id, templateSlots: slots }, { mergeKey: `slot-${clip.id}-${i}`, label: '修改文字' }); }} /></Field>)}
+        {resource.slots.map((s, i) => <Field key={i} label={s.label}><Input data-text-input={i ? undefined : ''} aria-label={s.label} value={template.slots[i] ?? s.default} onChange={(e) => { const slots = resource.slots.map((d, k) => template.slots[k] ?? d.default); slots[i] = e.target.value; dispatch('set_text', { clipId: clip.id, templateSlots: slots }, { mergeKey: `slot-${clip.id}-${i}`, label: '修改文字' }); }} /></Field>)}
         <div className={css.toggles}>
           <PopoverButton label="更换模板" placement="bottom-end" button={({ ref, toggle }) => <button ref={ref} type="button" className="ui-btn" data-size="s" onClick={toggle}>更换模板</button>}>{() => <div style={{ width: 340, height: 420 }}><ResourceBrowser kinds={['textTemplate']} pickOnClick draggable={false} activeId={template.resourceId} minCardWidth={96} thumbnail={contentThumb} onPick={(r) => dispatch('set_text', { clipId: clip.id, templateId: r.id }, { label: `更换模板「${r.name}」` })} /></div>}</PopoverButton>
           <Button size="s" icon={Type} onClick={() => dispatch('set_text', { clipId: clip.id, templateId: null }, { label: '转为普通文字' })}>转为普通文字</Button>
         </div>
       </div> : <>
-        <TextArea aria-label="文字内容" rows={3} value={content} onChange={(e) => dispatch('set_text', { clipId: clip.id, content: e.target.value }, { mergeKey: `text-${clip.id}`, label: '修改文字' })}
+        <TextArea data-text-input="" aria-label="文字内容" rows={3} value={content} onChange={(e) => dispatch('set_text', { clipId: clip.id, content: e.target.value }, { mergeKey: `text-${clip.id}`, label: '修改文字' })}
           onSelect={(e) => { const { selectionStart: start, selectionEnd: end } = e.currentTarget; onRange(end > start && end - start < content.length ? { start, end } : null); }} />
         <p className={css.hint}>{range ? `正在单独设置「${content.slice(range.start, range.end).slice(0, 12)}」的字体、字号、颜色与描边` : '在框中选中部分文字，可单独设置它的样式'}</p>
       </>}

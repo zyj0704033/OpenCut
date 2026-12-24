@@ -3,7 +3,7 @@ import {
   type Asset, type Draft, type MediaSegment, type SceneLayer,
 } from '@opencut/core';
 import type { FrameRequest, PlaybackController, RenderOptions, Renderer } from '@/contracts';
-import { editorStore, playbackStore } from '@/store';
+import { editorStore, playbackStore, shownTime } from '@/store';
 import { visibleScene } from '../render/visibility.ts';
 import type { AudioEngine } from './audio/client.ts';
 import type { MediaDeps } from './index.ts';
@@ -75,7 +75,8 @@ export function createPlayer(deps: MediaDeps, library: MediaLibrary, audio: Audi
   };
 
   /** 画指定时刻；上一帧未画完时只保留最新请求，拖动因此始终跟手 */
-  const paint = (timeMs: number): Promise<void> => new Promise((resolve) => {
+  const paint = (at: number): Promise<void> => new Promise((resolve) => {
+    const timeMs = shownTime(at, playbackStore.getState().durationMs);
     wanted = { timeMs, resolve: [...(wanted?.resolve ?? []), resolve] };
     clearTimeout(settle); clearTimeout(idle); refining++;
     if (painting) { hurry(); return; }

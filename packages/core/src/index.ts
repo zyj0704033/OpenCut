@@ -33,6 +33,7 @@ export * from './queries.ts';
 export * from './tools.ts';
 export { commandList, commandNames, getCommand, call, type CommandCall, type CommandInput, type CommandName, type CommandResult } from './commands/registry.ts';
 export { ClipboardSchema, copyClips, type Clipboard } from './commands/clips.ts';
-export { evenWords, applyRun, shiftRuns } from './commands/text.ts';
+export { usesAsset } from './commands/project.ts';
+export { captionDefaults, evenWords, applyRun, shiftRuns } from './commands/text.ts';
 export { CLIP_LABELS, TRACK_LABELS, KIND_LABELS } from './commands/context.ts';
 export { trimBounds, sourceDurationOf } from './trim-bounds.ts';

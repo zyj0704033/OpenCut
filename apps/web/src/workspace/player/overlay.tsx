@@ -4,11 +4,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { actionsFor } from '@/app/registry.ts';
 import { services } from '@/app/services.ts';
 import { isMac } from '@/app/shortcuts.ts';
-import { clearSelection, editorStore, enterCompound, playbackStore, selectClips, uiStore, useEditor, usePlayback, useUi } from '@/store';
+import { clearSelection, editorStore, enterCompound, playbackStore, selectClips, shownTime, uiStore, useEditor, usePlayback, useUi } from '@/store';
 import { actionItems, openContextMenu } from '@/ui';
 import { startDrag } from '../lib/drag.ts';
 import { normalizeDegrees, rotateTo, scaleFactor, sideFactor, tidy, type Side } from '../lib/gesture.ts';
-import { transformCall } from '../lib/place.ts';
+import { captionPeers, transformCalls } from '../lib/place.ts';
 import { sessionStore, useSession } from '../state.ts';
 import { canvasItems, hitItem, type CanvasItem } from './canvas-items.ts';
 import { ColorPickLayer } from './color-pick.tsx';
@@ -38,7 +38,7 @@ export function editText(clip: VisualClip): void {
 /** 画布上的选择、移动、缩放、旋转。origin 为画布左上角在舞台中的位置，scale 为画布像素到屏幕像素 */
 export function CanvasOverlay({ origin, scale, area }: { origin: Point; scale: number; area: Size }) {
   const root = useRef<HTMLDivElement>(null);
-  const playing = usePlayback((s) => s.playing), timeMs = usePlayback((s) => (s.playing ? 0 : s.timeMs));
+  const playing = usePlayback((s) => s.playing), timeMs = usePlayback((s) => (s.playing ? 0 : shownTime(s.timeMs, s.durationMs)));
   const draft = useEditor((s) => s.draft), sequenceId = useEditor((s) => s.sequenceId), monitor = useEditor((s) => s.monitor), selectedIds = useEditor((s) => s.selectedClipIds);
   const freeScale = useSession((s) => s.freeScale), editingId = useSession((s) => s.editingTextId), pick = useSession((s) => s.colorPick), targeting = useSession((s) => s.targeting);
   const maskPage = useSession((s) => s.visualPage === 'mask'), tab = useUi((s) => s.inspectorTab);
@@ -53,7 +53,7 @@ export function CanvasOverlay({ origin, scale, area }: { origin: Point; scale: n
   const single = selectedIds.length === 1 && selected[0] && !selected[0].locked ? selected[0] : null;
   const maskItem = maskPage && (tab === 'visual' || (tab === null && single?.clip.type !== 'text')) && single && isPictureClip(single.now) && single.now.masks[0] ? single : null;
 
-  const set = (clip: VisualClip, patch: Partial<Transform>): CommandCall => transformCall(clip, patch, timeMs);
+  const set = (clip: VisualClip, patch: Partial<Transform>): CommandCall[] => transformCalls(clip, patch, timeMs);
   const clearFeedback = () => setFeedback(null);
 
   const beginMove = (e: React.PointerEvent, group: CanvasItem[], primary: CanvasItem, click?: () => void) => {
@@ -68,7 +68,7 @@ export function CanvasOverlay({ origin, scale, area }: { origin: Point; scale: n
         if (!(m.shiftKey && dy === 0)) dy += snap.dy;
         const x = primary.now.transform.x * canvas.width + dx, y = primary.now.transform.y * canvas.height + dy;
         setFeedback({ guides: snap.guides, text: `X ${signed(x)}  Y ${signed(y)}`, at: { x: start.x + m.x / scale, y: start.y + m.y / scale } });
-        return group.map((i) => set(i.clip, { x: clampTo(i.now.transform.x + dx / canvas.width, -10, 10), y: clampTo(i.now.transform.y + dy / canvas.height, -10, 10) }));
+        return group.flatMap((i) => set(i.clip, { x: clampTo(i.now.transform.x + dx / canvas.width, -10, 10), y: clampTo(i.now.transform.y + dy / canvas.height, -10, 10) }));
       },
     });
   };
@@ -81,7 +81,7 @@ export function CanvasOverlay({ origin, scale, area }: { origin: Point; scale: n
         const to = { x: from.x + m.x / scale, y: from.y + m.y / scale }, r = scaleFactor(item.box, from, to, canvas, m.metaKey ? 0 : SNAP_PX / scale);
         const next = clampTo(item.now.transform.scale * r.factor, 0.01, 50);
         setFeedback({ guides: r.guides, text: `${Math.round(next * 100)}%`, at: to });
-        return [set(item.clip, { scale: next })];
+        return set(item.clip, { scale: next });
       },
     });
   };
@@ -95,11 +95,11 @@ export function CanvasOverlay({ origin, scale, area }: { origin: Point; scale: n
         if (item.now.type === 'text') {
           const extent = horizontal ? item.box.width / t.stretchX / canvas.width : item.box.height / t.stretchY / canvas.height, width = clampTo((extent * k) / t.scale, 0.05, 2);
           setFeedback({ guides: [], text: `${horizontal ? '宽' : '高'} ${Math.round(width * 100)}%`, at: to });
-          return [call('set_text_style', { clipIds: [item.clip.id], style: { maxWidth: tidy(width) } })];
+          return [call('set_text_style', { clipIds: [item.clip, ...captionPeers(item.clip)].map((c) => c.id), style: { maxWidth: tidy(width) } })];
         }
         const key = horizontal ? 'stretchX' : 'stretchY', next = clampTo(t[key] * k, 0.01, 50);
         setFeedback({ guides: [], text: `${horizontal ? '宽' : '高'} ${Math.round(next * t.scale * 100)}%`, at: to });
-        return [set(item.clip, { [key]: next })];
+        return set(item.clip, { [key]: next });
       },
     });
   };
@@ -111,7 +111,7 @@ export function CanvasOverlay({ origin, scale, area }: { origin: Point; scale: n
       move(m) {
         const to = { x: from.x + m.x / scale, y: from.y + m.y / scale }, next = rotateTo(item.now.transform.rotation, center, from, to, m.shiftKey);
         setFeedback({ guides: [], text: `${normalizeDegrees(next)}°`, at: to });
-        return [set(item.clip, { rotation: next })];
+        return set(item.clip, { rotation: next });
       },
     });
   };

@@ -1,5 +1,5 @@
 import type { TextBody, TextRun, TextStroke, TextStyle } from '@opencut/core';
-import type { FontLibrary, FontUse } from './fonts.ts';
+import type { FontNames, FontUse } from './fonts.ts';
 
 export type Gradient = NonNullable<TextStyle['gradient']>;
 export interface GlyphStyle {
@@ -45,11 +45,14 @@ const CORNER = new Set('、，。．');
 
 const segmenter = new Intl.Segmenter('zh', { granularity: 'grapheme' });
 const context = new OffscreenCanvas(1, 1).getContext('2d')!;
-function measureWidth(font: string, text: string): number { context.font = font; return context.measureText(text).width; }
+type Measure = (font: string, text: string, size: number) => number;
+const measureWidth: Measure = (font, text) => { context.font = font; return context.measureText(text).width; };
+/** 字体还没载入时估个大概，不碰 canvas：Worker 里提前量一次，之后就一直用后备字体（见 fontEpoch） */
+export const roughWidth: Measure = (_font, text, size) => [...text].reduce((n, ch) => n + (CJK.test(ch) ? 1 : /[\s,.'!:;|ilI1]/.test(ch) ? 0.3 : /[A-Z]/.test(ch) ? 0.68 : 0.54), 0) * size;
 
 interface Unit { ch: string; start: number; style: GlyphStyle; width: number; kern: number; space: boolean; cjk: boolean }
 
-function units(content: string, base: TextStyle, runs: readonly TextRun[], basePx: number, fonts: FontLibrary): Unit[] {
+function units(content: string, base: TextStyle, runs: readonly TextRun[], basePx: number, fonts: FontNames, measure: Measure): Unit[] {
   const cache = new Map<TextRun | null, GlyphStyle>();
   const styleOf = (run: TextRun | null): GlyphStyle => {
     let s = cache.get(run);
@@ -71,10 +74,10 @@ function units(content: string, base: TextStyle, runs: readonly TextRun[], baseP
   }
   out.forEach((u, i) => {
     if (u.ch === '\n') return;
-    u.width = measureWidth(u.style.font, u.ch);
+    u.width = measure(u.style.font, u.ch, u.style.size);
     // 与前一字的字偶距：连排宽度减去两字各自宽度
     const previous = out[i - 1];
-    if (previous && previous.ch !== '\n' && previous.style === u.style && !u.cjk && !previous.cjk) u.kern = measureWidth(u.style.font, previous.ch + u.ch) - previous.width - u.width;
+    if (previous && previous.ch !== '\n' && previous.style === u.style && !u.cjk && !previous.cjk) u.kern = measure(u.style.font, previous.ch + u.ch, u.style.size) - previous.width - u.width;
   });
   return out;
 }
@@ -105,12 +108,12 @@ function breakLines(all: readonly Unit[], limit: number, advance: (u: Unit, firs
 }
 
 /** 排版。shortSide、canvasWidth/Height 为画布像素 */
-export function layoutText(body: Pick<TextBody, 'content' | 'style' | 'runs'>, canvas: { width: number; height: number }, fonts: FontLibrary): TextLayout {
+export function layoutText(body: Pick<TextBody, 'content' | 'style' | 'runs'>, canvas: { width: number; height: number }, fonts: FontNames, measure: Measure = measureWidth): TextLayout {
   const { style } = body, size = (style.fontSize / 100) * Math.min(canvas.width, canvas.height), vertical = style.direction === 'vertical';
   const spacing = style.letterSpacing * size;
   const advance = (u: Unit, first: boolean) => (vertical ? (u.space ? u.style.size * 0.5 : u.style.size) : u.width) + (first ? 0 : spacing + (vertical ? 0 : u.kern));
   const limit = style.maxWidth === null ? Infinity : Math.max(size, style.maxWidth * (vertical ? canvas.height : canvas.width));
-  const broken = breakLines(units(body.content, style, body.runs, size, fonts), limit + 0.01, advance);
+  const broken = breakLines(units(body.content, style, body.runs, size, fonts, measure), limit + 0.01, advance);
   const trimmed = broken.map((l) => { let n = l.length; while (n > 0 && l[n - 1]!.space) n--; return { all: l, visible: n }; });
   const lengths = trimmed.map(({ all, visible }) => all.slice(0, visible).reduce((n, u, i) => n + advance(u, i === 0), 0));
   const thickness = trimmed.map(({ all }) => Math.max(size * (all.length ? 0 : 1), ...all.map((u) => u.style.size)) * style.lineHeight);

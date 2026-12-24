@@ -40,6 +40,18 @@ export async function transcribeAsset(asset: Asset, wanted: readonly Span[], job
   return { language: language || 'zh', segments: segments.filter((s) => wanted.some((w) => s.endMs > w.startMs && s.startMs < w.endMs)) };
 }
 
+/** 已有的识别结果是否盖住了这段声音；没有则为 null。生成过字幕的素材据此不必再听一遍 */
+export async function knownTranscript(asset: Asset, span: Span, o: { model: AsrModel['id']; language: string | null; verbatim: boolean }): Promise<Transcript | null> {
+  const known = await readCache<Covered>(cacheKey('asr2', asset, o.model, o.language, o.verbatim));
+  if (!known || unheard([span], known, asset.durationMs || Infinity).length) return null;
+  return { language: known.language || 'zh', segments: known.segments.filter((s) => s.endMs > span.startMs && s.startMs < span.endMs) };
+}
+/** 草稿里自带的逐词文稿，如示例旁白。只在从头到尾都有词时可用 */
+export function storedTranscript(asset: Asset, span: Span): Transcript | null {
+  const { transcript = [], language = 'zh' } = asset.analysis ?? {}, segments = transcript.flatMap((s): Segment[] => (s.words?.length && s.endMs > span.startMs && s.startMs < span.endMs ? [{ ...s, words: s.words }] : []));
+  return segments.length && !unheard([span], { spans: mergeSpans(segments, 1500), segments: [] }, asset.durationMs || Infinity).length ? { language, segments } : null;
+}
+
 /** 把文稿写进素材分析，AI 助手据此理解内容 */
 export function transcriptCall(asset: Asset, t: Transcript): RawCall {
   const spans = t.segments.map((s) => ({ startMs: s.startMs, endMs: s.endMs }));

@@ -2,6 +2,7 @@
 .scroll > * { flex: none; }
 .multi { display: flex; align-items: center; gap: 6px; padding: 8px 14px 0; color: var(--text-3); font-size: var(--font-xs); }
 .multi b { color: var(--accent); font-weight: 500; }
+.sync { display: flex; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .pages { padding: 10px 14px 2px; }
 .block { padding: 10px 14px 12px; border-bottom: 1px solid var(--line); }
 .spacer { flex: 1; }

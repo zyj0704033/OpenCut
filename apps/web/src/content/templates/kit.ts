@@ -1,7 +1,7 @@
 import { TextStyleSchema, ease, type ActiveAnimation, type TextBody, type TextStyle } from '@opencut/core';
 import { animationReach, applyAnimation } from '../text/animations.ts';
-import type { FontLibrary, FontUse } from '../text/fonts.ts';
-import { fontUses, layoutText, type TextLayout } from '../text/layout.ts';
+import type { FontNames, FontUse } from '../text/fonts.ts';
+import { fontUses, layoutText, roughWidth, type TextLayout } from '../text/layout.ts';
 import { paintText, restState, textPadding, type BlockState, type Canvas2D, type Surface } from '../text/paint.ts';
 
 /** 坐标与尺寸单位：画布短边的 1%。原点为模板中心，构建后自动居中 */
@@ -50,8 +50,9 @@ export class Kit {
   private readonly slots: readonly string[];
   private readonly user: TextStyle;
   private readonly canvas: { width: number; height: number };
-  private readonly fonts: FontLibrary;
-  constructor(body: TextBody, canvas: { width: number; height: number }, fonts: FontLibrary) {
+  private readonly fonts: FontNames; private readonly rough: boolean;
+  constructor(body: TextBody, canvas: { width: number; height: number }, fonts: FontNames, rough: boolean) {
+    this.rough = rough;
     this.slots = body.template?.slots ?? []; this.user = body.style; this.canvas = canvas; this.fonts = fonts;
     const short = Math.min(canvas.width, canvas.height);
     this.width = (canvas.width / short) * 100; this.height = (canvas.height / short) * 100;
@@ -69,7 +70,7 @@ export class Kit {
     if (style.shadow && style.shadow.blur > 0 && o.size < 6) style.shadow = { ...style.shadow, opacity: Math.max(style.shadow.opacity, 0.85), blur: Math.max(style.shadow.blur, 0.55) };
     const body = { content, style, runs: [] };
     this.uses.push(...fontUses(body));
-    const layout = layoutText(body, this.canvas, this.fonts), u = Math.min(this.canvas.width, this.canvas.height) / 100;
+    const layout = layoutText(body, this.canvas, this.fonts, this.rough ? roughWidth : undefined), u = Math.min(this.canvas.width, this.canvas.height) / 100;
     const at = o.at ?? 0, ms = o.ms ?? 700;
     const node: TextNode = {
       kind: 'text', slot: index, layout, x: 0, y: 0, w: content ? layout.width / u : 0, h: content ? layout.height / u : 0, rotation: o.rotation ?? 0,
@@ -99,9 +100,9 @@ export class Kit {
 
 export interface BuiltTemplate { width: number; height: number; /** 某一时刻的留白：入场飞入时大，停稳后小 */ padding(localMs: number, durationMs: number): { x: number; y: number }; uses: FontUse[]; draw(g: Canvas2D, surface: Surface, localMs: number, durationMs: number): void; /** 退场进度 0..1，由调用方把整个模板一起淡出 */ exit(localMs: number, durationMs: number): number }
 
-/** 排好一个模板。返回尺寸为画布像素 */
-export function buildTemplate(def: TemplateDef, body: TextBody, canvas: { width: number; height: number }, fonts: FontLibrary): BuiltTemplate {
-  const kit = new Kit(body, canvas, fonts);
+/** 排好一个模板。返回尺寸为画布像素。rough 用于字体载入之前：只为知道用到哪些字体和大致尺寸 */
+export function buildTemplate(def: TemplateDef, body: TextBody, canvas: { width: number; height: number }, fonts: FontNames, rough = false): BuiltTemplate {
+  const kit = new Kit(body, canvas, fonts, rough);
   def.build(kit);
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (const n of kit.nodes) {

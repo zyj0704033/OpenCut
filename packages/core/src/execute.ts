@@ -1,8 +1,9 @@
 import { Immer } from 'immer';
+import { z } from 'zod';
 import type { ResourceCatalog } from './catalog/catalog.ts';
 import { CommandContext } from './commands/context.ts';
 import { captureLinkage, checkInvariants, cleanup, normalize, usedTracks } from './commands/normalize.ts';
-import { plain } from './commands/ops.ts';
+import { plain, relinkDetached } from './commands/ops.ts';
 import { commandNames, getCommand } from './commands/registry.ts';
 import { CommandError, type CommandIssue } from './errors.ts';
 import { ClipSchema, type Clip, type Draft } from './schema/index.ts';
@@ -84,6 +85,9 @@ export function executeCommands(draft: Draft, calls: readonly RawCall[], catalog
       const linkage = command.timing ? captureLinkage(committed) : null;
       const result = command.execute(ctx, parsed.data as never), steps = command.expand?.(ctx, parsed.data as never);
       results.push(plain(result) ?? {});
+      relinkDetached(ctx);
+      // 收尾后代理失效，联动只需要右段的 ID
+      const cuts = new Map([...ctx.cuts].map(([id, list]) => [id, list.map((c) => ({ atMs: c.atMs, right: plain(c.right) }))]));
       committed = immer.finishDraft(working) as Draft;
       if (steps) {
         const inner = executeCommands(committed, steps, catalog, { quick: true });
@@ -92,9 +96,14 @@ export function executeCommands(draft: Draft, calls: readonly RawCall[], catalog
         committed = inner.draft;
       }
       if (calls.length > 1) for (const id of usedTracks(committed)) hadClips.add(id);
-      if (linkage) committed = normalize(committed, ctx.linkageHandled ? null : linkage, produce);
+      if (linkage) committed = normalize(committed, ctx.linkageHandled ? null : linkage, cuts, produce);
     }
   } catch (error) {
+    if (error instanceof z.ZodError) {
+      // 参数各自合法、组合出的片段却不合法时，同样给出可纠正的错误
+      const issue = error.issues[0] as Issue;
+      return { ok: false, error: new CommandError('INVALID_PARAMS', `${formatPath(issue.path) || '参数'} 无效：${issue.message}`, `commands[${index}]`, hintFor(issue)).toJSON() };
+    }
     if (!(error instanceof CommandError)) throw error;
     error.commandIndex = index;
     error.command = current;

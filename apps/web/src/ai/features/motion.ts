@@ -54,7 +54,7 @@ async function findTarget(ctx: FeatureContext, clip: VideoClip, sourceMs: number
     const frame = await frames.getFrame({ asset, sourceMs, stream: 'ai-track' });
     if (!frame) throw new Notice('这一刻的画面无法读取');
     if (target === 'face') {
-      const [face] = await services().faces.getFaces({ clipId: clip.id, assetId: asset.id, sourceMs, frame });
+      const [face] = await services().faces.getFaces({ clipId: clip.id, asset, sourceMs, frame });
       if (!face) throw new Notice('这一刻的画面里没有找到人脸，请换一个能看清正脸的时刻');
       let [l, t, r, b] = [1, 1, 0, 0];
       for (let i = 0; i < 36; i++) { const x = face.points[i * 2]!, y = face.points[i * 2 + 1]!; l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y); }

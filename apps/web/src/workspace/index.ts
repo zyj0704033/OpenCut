@@ -1,6 +1,6 @@
 import { hasAudioProps, isPictureClip, isVisualClip, type Clip } from '@opencut/core';
 import { catalog } from '@opencut/core';
-import { Clapperboard, Crop, FileDown, FolderInput, Image, Import, Keyboard, Share, SlidersHorizontal } from 'lucide-react';
+import { Clapperboard, Crop, FileDown, FolderInput, Image, Import, Keyboard, Mic, Replace, Share, SlidersHorizontal } from 'lucide-react';
 import { importFiles, pickFiles } from '@/app/import.ts';
 import type { AppRegistry } from '@/contracts';
 import { editorStore, selectedClips } from '@/store';
@@ -16,9 +16,11 @@ import { exportProjectFile, openFiles } from './lib/projects.ts';
 import { PROJECT_EXTENSION } from './lib/project-file.ts';
 import { AdjustPanel } from './media/adjust-panel.tsx';
 import { MediaPanel } from './media/media-panel.tsx';
+import { canReplace, openReplace } from './media/replace-dialog.tsx';
 import { playerActions } from './player/actions.ts';
 import { openCrop } from './player/crop-dialog.tsx';
 import { Player } from './player/player.tsx';
+import { openRecorder, recorderOpen } from './player/record.tsx';
 import { openCoverEditor } from './topbar/cover-editor.tsx';
 import { openExport } from './topbar/export-dialog.tsx';
 import { openShortcuts } from './topbar/shortcuts-dialog.tsx';
@@ -50,6 +52,8 @@ export function register(app: AppRegistry): void {
     { id: 'workspace.exportProject', title: '导出工程文件', icon: FileDown, group: '文件', order: 4, placements: ['appMenu'], run: () => exportProjectFile() },
     { id: 'workspace.importProject', title: '打开工程文件', icon: FolderInput, group: '文件', order: 5, placements: ['appMenu'], run: () => void pickFiles({ accept: `${PROJECT_EXTENSION},.json`, multiple: false }).then((f) => openFiles(f)) },
     { id: 'workspace.crop', title: '裁剪画面', icon: Crop, keys: ['C'], group: '画布', order: 0, placements: ['clipMenu'], enabled: onePicture, visible: () => selectedClips().some(isPictureClip), run: () => openCrop(editorStore.getState().selectedClipIds[0]!) },
+    { id: 'workspace.replace', title: '替换片段…', icon: Replace, group: '画布', order: -1, placements: ['clipMenu'], visible: () => { const c = selectedClips(); return c.length === 1 && canReplace(c[0]); }, run: () => openReplace(selectedClips()[0]!) },
+    { id: 'workspace.record', title: '录音', icon: Mic, group: '声音', order: 0, placements: ['timelineToolbar', 'timelineMenu'], checked: recorderOpen, run: openRecorder },
     { id: 'workspace.shortcuts', title: '快捷键', icon: Keyboard, keys: ['Mod+Slash'], group: '帮助', order: 1, placements: ['appMenu'], run: openShortcuts },
   ]);
 }

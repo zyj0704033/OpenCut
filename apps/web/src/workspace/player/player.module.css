@@ -133,3 +133,16 @@
 .player[data-fullscreen][data-idle] { cursor: none; }
 .player[data-fullscreen][data-idle] .controls { opacity: 0; }
 .fullHit { position: absolute; inset: 0; }
+
+/* 录音 */
+.recorder { position: absolute; left: 50%; bottom: 14px; translate: -50% 0; z-index: 5; display: flex; align-items: center; gap: 10px; max-width: calc(100% - 20px); height: 44px; padding: 0 8px 0 12px; border-radius: var(--radius-l); background: var(--bg-overlay); box-shadow: var(--shadow-pop); white-space: nowrap; }
+.recorder > label { display: flex; align-items: center; gap: 6px; color: var(--text-2); }
+.recorder > :global(.ui-select) { width: 150px; flex: 0 1 auto; min-width: 70px; }
+.recorder > canvas { width: 180px; height: 28px; min-width: 60px; flex: 1; }
+.micLevel { display: flex; align-items: center; gap: 6px; color: var(--text-2); }
+.micLevel > i { width: 34px; height: 5px; border-radius: 3px; background: linear-gradient(to right, var(--success) calc(var(--level, 0) * 100%), var(--bg-control) 0); }
+.recDot { width: 9px; height: 9px; border-radius: 50%; background: var(--danger); animation: rec 1.2s ease-in-out infinite; }
+.recTime { font-variant-numeric: tabular-nums; min-width: 52px; }
+.countdown { position: absolute; left: 50%; top: 50%; translate: -50% -50%; z-index: 5; font-size: 96px; font-weight: 700; color: #fff; text-shadow: 0 4px 24px rgb(0 0 0 / 0.6); pointer-events: none; animation: count 0.8s var(--ease) both; }
+@keyframes rec { 50% { opacity: 0.25; } }
+@keyframes count { from { opacity: 0; scale: 1.5; } 25% { opacity: 1; scale: 1; } 85% { opacity: 1; } to { opacity: 0.2; } }

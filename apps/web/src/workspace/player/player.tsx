@@ -1,7 +1,7 @@
 import { formatTimecode, type Asset } from '@opencut/core';
 import { ArrowRightToLine, ArrowLeftToLine, Camera, Check, Eye, Maximize, Minimize, Pause, Play, Plus, Settings2, StepBack, StepForward, Volume1, Volume2, VolumeX, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { dragStore, insertCalls, insertItems } from '@/app/insert.ts';
+import { dragStore, insertCalls, insertItems, presentText } from '@/app/insert.ts';
 import { importFiles } from '@/app/import.ts';
 import { actionsFor } from '@/app/registry.ts';
 import { services } from '@/app/services.ts';
@@ -14,7 +14,8 @@ import { saveFrame, setZoom, toggleFullscreen } from './actions.ts';
 import { markIn, markOut, rangeOf, setRange } from './asset-range.ts';
 import { canvasItems, hitItem } from './canvas-items.ts';
 import { CanvasOverlay } from './overlay.tsx';
-import { patchRenderOptions } from './render-options.ts';
+import { patchRenderOptions } from '@/app/render-options.ts';
+import { RecorderHost } from './record.tsx';
 import { stopShuttle } from './shuttle.ts';
 import css from './player.module.css';
 
@@ -30,7 +31,7 @@ function CurrentTime({ fps }: { fps: number }) {
     return playbackStore.subscribe(show);
   }, [fps, editing]);
   if (!editing) return <button ref={ref} type="button" className={css.now} data-testid="current-time" aria-label="当前时间，点击输入时间跳转" onClick={() => { controller().pause(); setEditing(true); }} />;
-  const submit = (text: string) => { const ms = parseTimecode(text, fps); setEditing(false); if (ms === null) toast.info('请输入时间，如 1:30 或 00:00:05:12'); else void controller().seek(ms); };
+  const submit = (text: string) => { const ms = parseTimecode(text, fps); setEditing(false); if (ms === null) toast.info('请输入时间：12.5（秒）、19:23（秒:帧）或 01:30:00（分:秒:帧）'); else void controller().seek(ms); };
   return <input className={css.nowInput} autoFocus aria-label="跳转到" defaultValue={formatTimecode(playbackStore.getState().timeMs, fps)} onFocus={(e) => e.target.select()} onBlur={() => setEditing(false)}
     onKeyDown={(e) => { if (e.key === 'Enter') submit(e.currentTarget.value); if (e.key === 'Escape') setEditing(false); }} />;
 }
@@ -205,7 +206,7 @@ export function Player() {
     if (typeof calls !== 'string' && calls.length && calls.every((c) => c.name === 'add_sticker' || c.name === 'add_text')) {
       const x = Math.max(-0.5, Math.min(0.5, p.x / canvas.width - 0.5)), y = Math.max(-0.5, Math.min(0.5, p.y / canvas.height - 0.5));
       const r = dispatchAll(calls.map((c) => ({ ...c, params: { ...(c.params as object), x, y } })));
-      if (r.ok) selectClips(r.results.map((v) => (v as { clipId: string }).clipId));
+      if (r.ok) { const ids = r.results.map((v) => (v as { clipId: string }).clipId); selectClips(ids); if (ids.length === 1 && calls[0]!.name === 'add_text') presentText(ids[0]!); }
       return;
     }
     insertItems(items, hit && items.every((i) => i.kind === 'resource') ? { clipId: hit.clip.id } : {});
@@ -229,6 +230,7 @@ export function Player() {
         {area.width > 0 && !fullscreen && <div style={scrubbing && !targeting ? { visibility: 'hidden' } : undefined}><CanvasOverlay origin={origin} scale={scale} area={area} /></div>}
         {fullscreen && <div className={css.fullHit} onClick={() => controller().toggle()} onDoubleClick={toggleFullscreen} />}
         {empty && !dropping && !fullscreen && <Guide />}
+        {!asset && !fullscreen && <RecorderHost />}
         {dropping && <div className={css.hint} data-drop>松开添加到时间线</div>}
         {playing && buffering && <span className={css.buffering}><Spinner /></span>}
       </div>

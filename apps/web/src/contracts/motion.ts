@@ -42,7 +42,7 @@ export interface ObjectTracker {
 
 // ---------- 人脸关键点（智能区实现，渲染区消费，供美颜） ----------
 
-export interface FaceRequest { clipId: string; assetId: string; sourceMs: number; frame: MediaFrame }
+export interface FaceRequest { clipId: string; asset: Asset; sourceMs: number; frame: MediaFrame }
 /** 点位布局见 core 的 faces.ts，坐标归一化到素材显示画面（已转正，未裁剪、未防抖）。最多 MAX_FACES 张，从大到小；没有人脸为空数组 */
 export interface FaceProvider {
   /** 精确取该帧结果，用于导出与定位。任何情况下都必须在有限时间内结束，失败时返回空数组 */

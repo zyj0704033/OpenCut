@@ -1,4 +1,4 @@
-import { call, type Asset } from '@opencut/core';
+import { call, usesAsset, type Asset } from '@opencut/core';
 import { ArrowDownUp, Check, CloudUpload, Folder, FolderPlus, LayoutGrid, Link2, List, Pencil, Plus, Replace, Trash2 } from 'lucide-react';
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { beginDrag, insertItems } from '@/app/insert.ts';
@@ -33,8 +33,13 @@ async function relink(asset: Asset): Promise<void> {
 }
 async function removeAssets(ids: readonly string[]): Promise<void> {
   const { draft } = editorStore.getState(), tracks = [...draft.tracks, ...Object.values(draft.compounds).flatMap((c) => c.tracks)];
-  const used = tracks.flatMap((t) => t.clips).filter((c) => 'assetId' in c && ids.includes(c.assetId)).length;
-  if (used && !(await confirmDialog({ title: '删除素材', message: `时间线上有 ${used} 个片段正在使用${ids.length > 1 ? '这些' : '该'}素材，删除素材会同时删除它们。`, confirm: '一并删除', danger: true }))) return;
+  const clips = tracks.flatMap((t) => t.clips), used = clips.filter((c) => 'assetId' in c && ids.includes(c.assetId)).length;
+  // 字体、LUT 和背景图只影响外观，删掉后片段还在，但样子会变
+  const { background } = draft.canvas, { cover } = draft, look = clips.filter((c) => !('assetId' in c && ids.includes(c.assetId)) && ids.some((id) => usesAsset(c, id))).length;
+  const other = (background.type === 'image' && ids.includes(background.assetId)) || (cover !== null && ((cover.source.kind === 'asset' && ids.includes(cover.source.assetId)) || cover.overlays.some((c) => ids.some((id) => usesAsset(c, id)))));
+  const these = ids.length > 1 ? '这些' : '该';
+  const effects = [used ? `时间线上有 ${used} 个片段正在使用${these}素材，会一起删除` : '', look ? `${look} 个片段用它们作字体、LUT 或背景，会恢复默认外观` : '', other ? '画布背景或封面也用到了，会恢复默认' : ''].filter(Boolean);
+  if (effects.length && !(await confirmDialog({ title: '删除素材', message: `${effects.join('；')}。`, confirm: '一并删除', danger: true }))) return;
   dispatch('remove_asset', { assetIds: [...ids], force: true }, { label: '删除素材' });
 }
 

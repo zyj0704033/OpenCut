@@ -10,7 +10,7 @@ import type { GradeInput } from './grade.ts';
 import { readCube, type Lut } from './lut.ts';
 import { Painter, parseColor, type Surface } from './painter.ts';
 import { reportProblem } from './problems.ts';
-import { coverIndex, visibleScene } from './visibility.ts';
+import { coverIndex, settle, visibleScene } from './visibility.ts';
 
 type ContentLayer = SceneLayer<TextClip | StickerClip>;
 type PictureLayer = SceneLayer<PictureClip>;
@@ -49,7 +49,7 @@ export class WebglRenderer implements Renderer {
     const run = async () => {
       if (this.disposed) return;
       await this.available();
-      const full = buildScene(draft, sequenceId, timeMs), inputs = emptyInputs();
+      const full = settle(buildScene(draft, sequenceId, timeMs), options), inputs = emptyInputs();
       // 打开草稿的第一帧只编译它自己用到的着色器，其余的排在其后，画面因此更早出现
       if (this.warmed) this.warm(draft);
       let scene = visibleScene(full, options.hiddenClipIds);
@@ -88,7 +88,7 @@ export class WebglRenderer implements Renderer {
 
   renderNow(draft: Draft, sequenceId: string, timeMs: number, options: RenderOptions = {}): boolean {
     if (this.disposed || this.device.lost) return false;
-    const full = buildScene(draft, sequenceId, timeMs), uploaded = (l: SceneLayer) => l.asset !== null && this.device.latest(`frame:${l.clip.id}`, owner(l.asset)) !== null;
+    const full = settle(buildScene(draft, sequenceId, timeMs), options), uploaded = (l: SceneLayer) => l.asset !== null && this.device.latest(`frame:${l.clip.id}`, owner(l.asset)) !== null;
     const scene = visibleScene(full, options.hiddenClipIds, uploaded), inputs = emptyInputs(), content: ContentLayer[] = [];
     if (scene !== full) {
       const cover = full.items[coverIndex(full, options.hiddenClipIds, uploaded)];
@@ -133,8 +133,8 @@ export class WebglRenderer implements Renderer {
       seen.set(clip.id, times);
       jobs.push({
         layer, request: { asset, sourceMs, stream: n ? `${clip.id}#${n}` : clip.id },
-        faces: !options.bypassLooks && isBeautified(clip.beauty) ? { clipId: clip.id, assetId: asset.id, sourceMs } : null,
-        matte: clip.cutout ? { clipId: clip.id, target: clip.cutout.target, assetId: asset.id, sourceMs } : null,
+        faces: !options.bypassLooks && isBeautified(clip.beauty) ? { clipId: clip.id, asset, sourceMs } : null,
+        matte: clip.cutout ? { clipId: clip.id, target: clip.cutout.target, asset, sourceMs } : null,
       });
     });
     return jobs;

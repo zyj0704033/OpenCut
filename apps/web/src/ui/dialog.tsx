@@ -40,14 +40,14 @@ export function confirmDialog(options: { title: string; message: ReactNode; conf
     });
   });
 }
-function PromptForm({ title, initial, onDone }: { title: string; initial: string; onDone(v: string | null): void }) {
+function PromptForm({ title, initial, maxLength, onDone }: { title: string; initial: string; maxLength: number; onDone(v: string | null): void }) {
   const [value, setValue] = useState(initial);
   const ok = value.trim().length > 0;
   return (
     <Dialog title={title} width={380} onClose={() => onDone(null)} footer={<><Button onClick={() => onDone(null)}>取消</Button><Button variant="primary" disabled={!ok} onClick={() => onDone(value.trim())}>确定</Button></>}>
-      <Input autoFocus value={value} aria-label={title} onFocus={(e) => e.target.select()} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && ok && !e.nativeEvent.isComposing) onDone(value.trim()); }} />
+      <Input autoFocus value={value} maxLength={maxLength} aria-label={title} onFocus={(e) => e.target.select()} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && ok && !e.nativeEvent.isComposing) onDone(value.trim()); }} />
     </Dialog>
   );
 }
-export const promptDialog = (title: string, initial = ''): Promise<string | null> =>
-  new Promise((resolve) => { openDialog((close) => <PromptForm title={title} initial={initial} onDone={(v) => { close(); resolve(v); }} />); });
+export const promptDialog = (title: string, initial = '', maxLength = 200): Promise<string | null> =>
+  new Promise((resolve) => { openDialog((close) => <PromptForm title={title} initial={initial} maxLength={maxLength} onDone={(v) => { close(); resolve(v); }} />); });

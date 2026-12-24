@@ -33,11 +33,11 @@ function hostMattes(): MatteProvider {
   /** 每个片段最近一次的遮罩：静止的画面不必重复询问 */
   const last = new Map<string, { key: string; matte: Promise<MediaFrame | null> }>();
   return {
-    getMatte({ clipId, target, assetId, sourceMs, frame: f }) {
+    getMatte({ clipId, target, asset, sourceMs, frame: f }) {
       const slot = `${clipId}|${target}`, hit = last.get(slot);
       if (hit?.key === f.key) return hit.matte;
       void hit?.matte.then(close, () => undefined);
-      const matte = portable(f).then(({ frame, transfer }) => ask<'matte', MediaFrame | null>('matte', { clipId, target, assetId, sourceMs, frame }, transfer));
+      const matte = portable(f).then(({ frame, transfer }) => ask<'matte', MediaFrame | null>('matte', { clipId, target, asset, sourceMs, frame }, transfer));
       last.set(slot, { key: f.key, matte });
       return matte;
     },
@@ -46,7 +46,7 @@ function hostMattes(): MatteProvider {
 }
 function hostFaces(): FaceProvider {
   return {
-    async getFaces({ clipId, assetId, sourceMs, frame: f }) { const { frame, transfer } = await portable(f); return ask<'faces', readonly Face[]>('faces', { clipId, assetId, sourceMs, frame }, transfer); },
+    async getFaces({ clipId, asset, sourceMs, frame: f }) { const { frame, transfer } = await portable(f); return ask<'faces', readonly Face[]>('faces', { clipId, asset, sourceMs, frame }, transfer); },
     peekFaces: () => null,
   };
 }

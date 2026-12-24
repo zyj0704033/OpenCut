@@ -4,12 +4,12 @@ import { templates } from '../templates/index.ts';
 import { animationReach, applyAnimation } from './animations.ts';
 import type { FontLibrary, FontUse } from './fonts.ts';
 import { applyHighlight, wordSpans, type WordSpan } from './highlight.ts';
-import { fontUses, layoutText, type TextLayout } from './layout.ts';
+import { fontUses, layoutText, roughWidth, type TextLayout } from './layout.ts';
 import { paintText, restState, textPadding, type BlockState, type Canvas2D, type GlyphState, type Surface } from './paint.ts';
 import { Lru } from '../cache.ts';
 
 interface TextScene {
-  key: string; uses: FontUse[]; ready: boolean;
+  key: string; uses: FontUse[]; ready: boolean; version: number;
   width: number; height: number;
   layout: TextLayout | null; template: BuiltTemplate | null;
   spans: { key: string; list: WordSpan[] } | null;
@@ -23,18 +23,20 @@ export class TextRenderer {
   constructor(fonts: FontLibrary) { this.fonts = fonts; }
 
   scene(draft: Draft, clip: TextClip): TextScene {
-    const { width, height } = draft.canvas, key = `${width}x${height}|${JSON.stringify(clip.text)}`;
+    const { width, height } = draft.canvas, key = `${width}x${height}|${JSON.stringify(clip.text)}|${this.fonts.identity(fontUses(clip.text), draft)}`;
     const known = this.scenes.get(key);
     if (known) {
-      if (known.ready || !this.fonts.ready(known.uses, draft)) return known;
+      if (known.version === this.fonts.version && (known.ready || !this.fonts.ready(known.uses, draft))) return known;
       this.scenes.delete(key); // 字体刚就绪，用真实字宽重排
     }
     const def = clip.text.template && templates[clip.text.template.resourceId];
-    const template = def ? buildTemplate(def, clip.text, { width, height }, this.fonts) : null;
-    const layout = template ? null : layoutText(clip.text, { width, height }, this.fonts);
-    const uses = template?.uses ?? fontUses(clip.text);
+    const names = this.fonts.of(draft), size = { width, height };
+    // 先弄清用到哪些字体，全部载入之后才真正量字、排版
+    const uses = known?.uses ?? (def ? buildTemplate(def, clip.text, size, names, true).uses : fontUses(clip.text)), ready = this.fonts.ready(uses, draft);
+    const template = def ? buildTemplate(def, clip.text, size, names, !ready) : null;
+    const layout = template ? null : layoutText(clip.text, size, names, ready ? undefined : roughWidth);
     const scene: TextScene = {
-      key, uses, ready: this.fonts.ready(uses, draft), template, layout, spans: null,
+      key, uses, ready, version: this.fonts.version, template, layout, spans: null,
       width: template?.width ?? layout!.width, height: template?.height ?? layout!.height,
     };
     this.scenes.set(key, scene);

@@ -1,10 +1,10 @@
-import { DraftLoadError } from '@opencut/core';
+import { DraftLoadError, type Draft } from '@opencut/core';
 import { importFiles } from '@/app/import.ts';
 import { createProject, openProject, saveNow } from '@/app/projects.ts';
 import { services } from '@/app/services.ts';
 import { newProjectId } from '@/storage/projects.ts';
 import { editor, editorStore } from '@/store';
-import { toast } from '@/ui';
+import { confirmDialog, toast } from '@/ui';
 import { downloadBlob } from './download.ts';
 import { PROJECT_EXTENSION, packProject, relinkDraft, unpackProject } from './project-file.ts';
 
@@ -31,7 +31,7 @@ export async function importProjectFile(file: File, onProgress?: (ratio: number)
     const { draft, cover, files: packed } = await unpackProject(file), keys = new Map<string, string>(), total = [...packed.values()].reduce((n, b) => n + b.size, 0) || 1;
     let done = 0;
     for (const [key, blob] of packed) { keys.set(key, await files.put(blob, (r) => onProgress?.((done + blob.size * r) / total))); done += blob.size; }
-    const next = relinkDraft(draft, newProjectId(), keys);
+    const next = relinkDraft(await localOnly(draft), newProjectId(), keys);
     await projects.save(next);
     if (cover) await projects.setCover(next.id, cover);
     return next.id;
@@ -40,14 +40,23 @@ export async function importProjectFile(file: File, onProgress?: (ratio: number)
     return null;
   }
 }
+/** 别人给的工程可能引用网络素材，打开即会访问那些网址、暴露你的行踪，因此先问过再保留 */
+async function localOnly(draft: Draft): Promise<Draft> {
+  const remote = Object.values(draft.assets).filter((a) => a.source.kind === 'url' && new URL(a.source.url, location.href).origin !== location.origin);
+  if (!remote.length) return draft;
+  const hosts = [...new Set(remote.map((a) => { const u = new URL((a.source as { url: string }).url, location.href); return u.host || u.protocol; }))];
+  if (await confirmDialog({ title: '工程引用了网络素材', message: `「${draft.name}」中有 ${remote.length} 个素材在 ${hosts.slice(0, 3).join('、')}${hosts.length > 3 ? ' 等网站' : ''}，打开后会访问这些网址，对方能知道你打开了它。`, confirm: '允许访问' })) return draft;
+  const drop = new Set(remote.map((a) => a.id));
+  return { ...draft, assets: Object.fromEntries(Object.entries(draft.assets).map(([id, a]) => [id, drop.has(id) ? { ...a, source: { kind: 'file' as const, key: `blocked-${id}` } } : a])) };
+}
 export const isProjectFile = (f: File): boolean => f.name.endsWith(PROJECT_EXTENSION) || f.name.endsWith('.json');
 /** 首页接收文件：工程文件导入为草稿；媒体文件新建草稿并导入 */
 export async function openFiles(files: readonly File[], onProgress?: (ratio: number) => void): Promise<void> {
   const packages = files.filter(isProjectFile), media = files.filter((f) => !isProjectFile(f)), ids: string[] = [];
   // 从编辑器里打开另一个工程时，先存好当前草稿
-  await saveNow();
+  if (!(await saveNow())) return;
   for (const f of packages) { const id = await importProjectFile(f, onProgress); if (id) ids.push(id); }
-  if (media.length) { await createProject(); await importFiles(media); return; }
+  if (media.length) { if (await createProject()) await importFiles(media); return; }
   if (ids.length === 1) await openProject(ids[0]!);
   else if (ids.length) toast.success(`已导入 ${ids.length} 个草稿`);
 }

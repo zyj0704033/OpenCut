@@ -247,3 +247,5 @@
 .voices > div > button:last-child { width: 32px; display: grid; place-items: center; color: var(--text-2); }
 .voices > div > button:last-child:hover { color: var(--accent); }
 .voices > div > button:last-child:disabled { opacity: 0.4; }
+.speechNote { flex: none; margin: 0; padding: 8px 14px; color: var(--text-3); font-size: var(--font-s); }
+.speechNote > button { color: var(--accent); }

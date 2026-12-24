@@ -42,6 +42,10 @@ export function applyRun(runs: readonly TextRun[], start: number, end: number, s
   return out;
 }
 
+/** 新字幕的字号、换行宽度与位置。竖屏成片的底部会被平台的文案和按钮盖住，因此更大、更靠上 */
+export function captionDefaults(canvas: { width: number; height: number }): { fontSize: number; maxWidth: number; y: number } {
+  return canvas.height > canvas.width * 1.2 ? { fontSize: 7.5, maxWidth: 0.86, y: 0.23 } : { fontSize: 5.5, maxWidth: 0.86, y: 0.38 };
+}
 function captionClips(ctx: CommandContext, groupId: string): TextClip[] {
   const found = allSequences(ctx.draft).flatMap(([, s]) => s.tracks.flatMap((t) => t.clips.filter((c): c is TextClip => c.type === 'text' && c.caption?.groupId === groupId)));
   return found.length ? found : ctx.fail('NOT_FOUND', `没有字幕组 ${groupId}`, 'captionGroupId');
@@ -121,7 +125,7 @@ export const textCommands = [
     description: '批量添加对白字幕，放在同一条新文字轨上并归为一组。时间均为时间线毫秒；words 可带逐词时间用于高亮。样式缺省为底部居中白字黑边。',
     params: z.object({
       captions: z.array(z.object({ startMs: Ms, endMs: Ms, text: z.string().min(1).max(5000), words: z.array(WordSchema).optional() })).min(1).max(5000),
-      style: TextStylePatchSchema.optional(), presetId: Id.optional(), y: z.number().default(0.38), language: z.string().default('zh'),
+      style: TextStylePatchSchema.optional(), presetId: Id.optional(), y: z.number().optional().describe('垂直位置，缺省横屏靠近底部，竖屏留出平台按钮和文案的位置'), language: z.string().default('zh'),
       highlight: CaptionHighlightSchema.nullable().default(null), replaceGroupId: Id.optional().describe('先删除这组旧字幕'), sequenceId: Id.default(ROOT),
     }),
     execute(ctx, p) {
@@ -130,7 +134,8 @@ export const textCommands = [
         const old = new Set(captionClips(ctx, p.replaceGroupId).map((c) => c.id));
         for (const track of sequence.tracks) if (track.type === 'text' && !track.locked) track.clips = track.clips.filter((c) => !old.has(c.id));
       }
-      const base = TextStyleSchema.parse({ fontSize: 5.5, bold: true, strokes: [{ color: '#000000', width: 0.12 }], maxWidth: 0.86 });
+      const look = captionDefaults(ctx.draft.canvas);
+      const base = TextStyleSchema.parse({ fontSize: look.fontSize, bold: true, strokes: [{ color: '#000000', width: 0.12 }], maxWidth: look.maxWidth });
       const style = resolveStyle(ctx, base, p.style, p.presetId);
       const track = createTrack(ctx, sequence, 'text');
       track.name = '字幕';
@@ -144,7 +149,7 @@ export const textCommands = [
         const end = Math.max(alignToFrame(start + 1000 / ctx.fps, ctx.fps), Math.min(alignToFrame(c.endMs, ctx.fps), limit));
         if (c.endMs <= c.startMs) ctx.fail('OUT_OF_RANGE', '字幕结束时间应晚于开始时间', `captions[${i}].endMs`);
         const clip = makeClip({
-          id: ctx.newId('clip'), type: 'text', startMs: start, durationMs: end - start, transform: { y: p.y }, text: { content: c.text, style },
+          id: ctx.newId('clip'), type: 'text', startMs: start, durationMs: end - start, transform: { y: p.y ?? look.y }, text: { content: c.text, style },
           caption: { groupId, language: p.language, highlight: p.highlight, words: (c.words ?? []).map((w) => ({ text: w.text, startMs: w.startMs - start, endMs: w.endMs - start })) },
         });
         placeClip(ctx, sequence, clip, start, { trackId: track.id });
@@ -202,7 +207,9 @@ export function retimeWords(old: readonly Word[], text: string, durationMs: numb
 
 /** 把文字切成词并按字数均分时间：中日韩逐字，其他按空格 */
 export function evenWords(text: string, startMs: number, endMs: number): { text: string; startMs: number; endMs: number }[] {
-  const words = text.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]|[^\s\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+/g) ?? [];
+  const words: string[] = text.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]|[^\s\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+/g) ?? [];
+  // 标点不单独占时间，并入前一个词
+  for (let i = words.length - 1; i > 0; i--) if (/^[\p{P}\p{S}]+$/u.test(words[i]!) && !/^[\p{Ps}\p{Pi}]/u.test(words[i]!)) words.splice(i - 1, 2, words[i - 1]! + words[i]!);
   const total = words.reduce((n, w) => n + w.length, 0) || 1;
   let done = 0;
   return words.map((w) => {

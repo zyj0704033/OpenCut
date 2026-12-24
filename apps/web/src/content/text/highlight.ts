@@ -9,14 +9,21 @@ export function wordSpans(content: string, caption: Caption, durationMs: number,
   const words = caption.words.length ? caption.words : evenWords(content, 0, durationMs);
   const spans: WordSpan[] = [];
   let at = 0;
-  for (const w of words) {
+  for (const [i, w] of words.entries()) {
+    // 旧字幕里单独成词的标点不另起一拍，跟着前一个词
+    if (/^[\p{P}\s]+$/u.test(w.text) && !/^[\p{Ps}\p{Pi}]/u.test(w.text) && spans.length) {
+      const last = spans.at(-1)!;
+      while (at < layout.glyphs.length && /^[\p{P}]$/u.test(layout.glyphs[at]!.ch)) at++;
+      last.to = Math.max(last.to, at); last.endMs = w.endMs;
+      continue;
+    }
     const wanted = w.text.replace(/\s+/g, '').length;
     if (!wanted) continue;
     const from = at;
     let taken = 0;
     while (at < layout.glyphs.length && taken < wanted) { taken += layout.glyphs[at]!.ch.length; at++; }
     // 词语不含紧随其后的标点时，把标点并入该词
-    while (at < layout.glyphs.length && /^[\p{P}]$/u.test(layout.glyphs[at]!.ch) && !/^[\p{Ps}\p{Pi}]$/u.test(layout.glyphs[at]!.ch) && !words[spans.length + 1]?.text.startsWith(layout.glyphs[at]!.ch)) at++;
+    while (at < layout.glyphs.length && /^[\p{P}]$/u.test(layout.glyphs[at]!.ch) && !/^[\p{Ps}\p{Pi}]$/u.test(layout.glyphs[at]!.ch) && !words[i + 1]?.text.startsWith(layout.glyphs[at]!.ch)) at++;
     if (at > from) spans.push({ startMs: w.startMs, endMs: w.endMs, from, to: at });
   }
   return spans;
@@ -45,15 +52,16 @@ export function applyHighlight(caption: Caption, spans: readonly WordSpan[], loc
   if (!span) return 'none';
   const glyphs = layout.glyphs.slice(span.from, span.to), { size } = layout;
   if (highlight.mode === 'box') {
-    // 同一个词跨行时每行各一块
-    const boxes: NonNullable<BlockState['boxes']> = [];
+    // 底色要盖过描边，否则只露出一圈边；同一个词跨行时每行各一块
+    const boxes: NonNullable<BlockState['boxes']> = [], padX = layout.outset + size * 0.14, padY = layout.outset + size * 0.06;
     for (const line of new Set(glyphs.map((g) => g.line))) {
       const part = glyphs.filter((g) => g.line === line), half = (g: (typeof part)[number]) => (layout.vertical ? g.style.size : g.advance) / 2;
       const left = Math.min(...part.map((g) => g.x - half(g))), right = Math.max(...part.map((g) => g.x + half(g)));
       const top = Math.min(...part.map((g) => g.y - g.style.size / 2)), bottom = Math.max(...part.map((g) => g.y + g.style.size / 2));
-      boxes.push({ x: left - size * 0.18, y: top - size * 0.12, width: right - left + size * 0.36, height: bottom - top + size * 0.24, color: highlight.boxColor, radius: size * 0.2 });
+      boxes.push({ x: left - padX, y: top - padY, width: right - left + padX * 2, height: bottom - top + padY * 2, color: highlight.boxColor, radius: size * 0.22 });
     }
     block.boxes = boxes;
+    for (const g of glyphs) states[g.index]!.color = highlight.color;
     return `b${current}`;
   }
   for (const g of glyphs) states[g.index]!.color = highlight.color;

@@ -5,7 +5,7 @@ import { call } from '@opencut/core';
 import { hexToRgba } from '@/ui';
 import { sessionStore } from '../state.ts';
 import type { CanvasItem } from './canvas-items.ts';
-import { patchRenderOptions } from './render-options.ts';
+import { patchRenderOptions } from '@/app/render-options.ts';
 import css from './player.module.css';
 
 const rgba = (hex: string, opacity = 1) => { const [r, g, b, a] = hexToRgba(hex); return `rgb(${r} ${g} ${b} / ${a * opacity})`; };

@@ -7,15 +7,17 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { importFiles, pickFiles } from '@/app/import.ts';
-import { cancelPreview, dispatch, dispatchAll, editorStore, preview, useEditor } from '@/store';
+import { patchRenderOptions } from '@/app/render-options.ts';
+import { cancelPreview, dispatch, dispatchAll, editorStore, preview, useEditor, useUi } from '@/store';
 import { Button, ColorField, IconButton, NumberField, Section, Segmented, Select, Switch } from '@/ui';
 import { alignDelta, type Align } from '../lib/gesture.ts';
 import { openCrop } from '../player/crop-dialog.tsx';
-import { fitClips, timeWithin } from '../player/actions.ts';
+import { fitClips, flipClips, timeWithin, turnClips } from '../player/actions.ts';
 import { contentSize, isMainClip } from '../player/canvas-items.ts';
 import { sessionStore, useSession, type VisualPage } from '../state.ts';
 import { propertyCalls, resetProperties, setProperties, useLiveEdit } from './edit.ts';
-import { shownClip, transformCall } from '../lib/place.ts';
+import { CaptionSync } from '@/content/panels/text-inspector.tsx';
+import { captionPeers, shownClip, transformCall } from '../lib/place.ts';
 import { AssetThumb } from '../media/asset-thumb.tsx';
 import { BeautyPage } from './beauty.tsx';
 import { MaskPage } from './masks.tsx';
@@ -31,7 +33,7 @@ export function VisualTab({ clips }: TabProps) {
   // 画布背景只对主轨片段有意义
   const onMain = useEditor((s) => s.sequenceId && Boolean(pictures) && clips.every((c) => isMainClip(c.id)));
   const faces = pictures?.every((c) => c.type !== 'compound') ?? false;
-  if (!pictures) return <BasicPage clips={clips as readonly VisualClip[]} />;
+  if (!pictures) return <TextPage clips={clips as readonly VisualClip[]} />;
   const pages: { value: VisualPage; label: string }[] = [{ value: 'basic', label: '基础' }, { value: 'cutout', label: '抠像' }, { value: 'mask', label: '蒙版' }, ...(faces ? [{ value: 'beauty' as const, label: '美颜' }] : []), ...(onMain ? [{ value: 'background' as const, label: '背景' }] : [])];
   const current = pages.some((p) => p.value === page) ? page : 'basic';
   return (
@@ -46,12 +48,20 @@ export function VisualTab({ clips }: TabProps) {
   );
 }
 
+/** 文字与贴纸。字幕开着「应用整组」时，位置大小等改动作用于同一批 */
+function TextPage({ clips }: { clips: readonly VisualClip[] }) {
+  const sync = useUi((s) => s.captionSync), first = clips[0]!, caption = clips.every((c) => c.type === 'text' && c.caption);
+  // 随草稿刷新，同组字幕增减后仍准确
+  useEditor((s) => s.draft);
+  const targets = caption && sync ? [...clips, ...captionPeers(first).filter((c) => !clips.some((x) => x.id === c.id))] : clips;
+  return <>{caption && <div className={css.sync}><CaptionSync /></div>}<BasicPage clips={targets} chosen={clips.length} /></>;
+}
 function PositionField({ clips, axis }: { clips: readonly Clip[]; axis: 'x' | 'y' }) {
   const path = `transform.${axis}`, { value, mixed } = useProperty(clips, path), size = useEditor((s) => (axis === 'x' ? s.draft.canvas.width : s.draft.canvas.height));
   const live = useLiveEdit<number>((v) => propertyCalls(clips, { [path]: v / size }), '移动位置');
   return <NumberField prefix={axis.toUpperCase()} label={`位置 ${axis.toUpperCase()}`} value={(value as number) * size} mixed={mixed} min={-10 * size} max={10 * size} step={1} digits={0} width={84} {...live} />;
 }
-function BasicPage({ clips }: { clips: readonly VisualClip[] }) {
+function BasicPage({ clips, chosen = clips.length }: { clips: readonly VisualClip[]; /** 用户实际选中的个数 */ chosen?: number }) {
   const first = clips[0]!, freeScale = useSession((s) => s.freeScale), pictures = clips.filter(isPictureClip);
   const stretched = clips.some((c) => Math.abs(c.transform.stretchX - 1) > 1e-6 || Math.abs(c.transform.stretchY - 1) > 1e-6 || c.keyframes['transform.stretchX'] || c.keyframes['transform.stretchY']);
   const free = freeScale || stretched, blend = useProperty(clips, 'blendMode');
@@ -62,11 +72,9 @@ function BasicPage({ clips }: { clips: readonly VisualClip[] }) {
       return transformCall(clip, { x: now.transform.x + d.x / draft.canvas.width, y: now.transform.y + d.y / draft.canvas.height }, at);
     }), { label: '对齐' });
   };
-  const turn = () => dispatchAll(clips.map((clip) => { const at = timeWithin(clip); return transformCall(clip, { rotation: shownClip(clip, at).transform.rotation - 90 }, at); }), { label: '旋转 90°' });
-  const flip = (axis: 'horizontal' | 'vertical') => setProperties(clips, { [`flip.${axis}`]: !('flip' in first && first.flip[axis]) }, axis === 'horizontal' ? '水平翻转' : '垂直翻转');
   const tools: ([LucideIcon, string, () => void, boolean?] | null)[] = [
-    ...(clips.every((c) => 'flip' in c) ? [[FlipHorizontal2, '水平翻转', () => flip('horizontal'), 'flip' in first && first.flip.horizontal], [FlipVertical2, '垂直翻转', () => flip('vertical'), 'flip' in first && first.flip.vertical]] as [LucideIcon, string, () => void, boolean][] : []),
-    [RotateCcwSquare, '向左旋转 90°', turn],
+    ...(clips.every((c) => 'flip' in c) ? [[FlipHorizontal2, '水平翻转', () => flipClips(clips, 'horizontal'), 'flip' in first && first.flip.horizontal], [FlipVertical2, '垂直翻转', () => flipClips(clips, 'vertical'), 'flip' in first && first.flip.vertical]] as [LucideIcon, string, () => void, boolean][] : []),
+    [RotateCcwSquare, '向左旋转 90°', () => turnClips(clips)],
     ...(pictures.length === clips.length ? [null, [Shrink, '适应画布', () => fitClips(clips, 'contain')], [Expand, '填满画布', () => fitClips(clips, 'cover')]] as (typeof tools) : []),
   ];
   const aligns: [LucideIcon, string, Align][] = [[AlignStartVertical, '左对齐', 'left'], [AlignCenterVertical, '水平居中', 'centerX'], [AlignEndVertical, '右对齐', 'right'], [AlignStartHorizontal, '顶对齐', 'top'], [AlignCenterHorizontal, '垂直居中', 'centerY'], [AlignEndHorizontal, '底对齐', 'bottom']];
@@ -92,9 +100,9 @@ function BasicPage({ clips }: { clips: readonly VisualClip[] }) {
           <Button block icon={Crop} disabled={clips.length > 1} onClick={() => openCrop(first.id)}>裁剪画面</Button>
         </Section>
       )}
-      {clips.length === 1 && <FollowSection clip={first} />}
+      {chosen === 1 && <FollowSection clip={first} />}
       <StabilizeSection clips={clips} />
-      {clips.length === 1 && <TargetsSection clip={first} />}
+      {chosen === 1 && <TargetsSection clip={first} />}
     </>
   );
 }
@@ -109,11 +117,15 @@ function CropSummary({ clip }: { clip: PictureClip }) {
 function CutoutPage({ clips }: { clips: readonly PictureClip[] }) {
   const clip = clips[0]!, ids = clips.map((c) => c.id), key = clip.chromaKey, cutout = clip.cutout;
   const chromaClips = clips.filter((c) => c.chromaKey), cutoutClips = clips.filter((c) => c.cutout);
-  /** 取色时先临时关闭抠图，取到的才是原始颜色 */
+  /** 抠图在滤镜、调色之前进行，因此取色时画面只留这一段的原片：不带抠图、滤镜、特效、混合与其他图层 */
   const pick = () => {
-    if (editorStore.getState().monitor.kind !== 'timeline') return;
-    preview([call('set_chroma_key', { clipIds: ids, chromaKey: null })]);
-    sessionStore.setState({ colorPick: { onCancel: cancelPreview, onPick: (color) => dispatch('set_chroma_key', { clipIds: ids, chromaKey: { ...(key ?? ChromaKeySchema.parse({})), color } }, { label: '取色抠图' }) } });
+    const { monitor, draft } = editorStore.getState();
+    if (monitor.kind !== 'timeline') return;
+    const others = [draft, ...Object.values(draft.compounds)].flatMap((s) => s.tracks.flatMap((t) => t.clips.map((c) => c.id))).filter((id) => id !== clip.id);
+    preview([call('set_chroma_key', { clipIds: ids, chromaKey: null }), call('set_properties', { clipIds: [clip.id], properties: { opacity: 1, blendMode: 'normal' } })]);
+    patchRenderOptions({ hiddenClipIds: new Set(clip.type === 'compound' ? [] : others), bypassLooks: true });
+    const restore = () => patchRenderOptions({ hiddenClipIds: undefined, bypassLooks: undefined });
+    sessionStore.setState({ colorPick: { onCancel: () => { restore(); cancelPreview(); }, onPick: (color) => { restore(); dispatch('set_chroma_key', { clipIds: ids, chromaKey: { ...(key ?? ChromaKeySchema.parse({})), color } }, { label: '取色抠图' }); } } });
   };
   const patch = (value: Partial<Cutout>, label: string) => dispatchAll(cutoutClips.map((c) => call('set_cutout', { clipIds: [c.id], cutout: { ...c.cutout!, ...value } })), { label });
   const outline = cutout?.outline ?? null;

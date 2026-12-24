@@ -115,10 +115,11 @@ export const SettingsSchema = z.object({
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 
+export const MAX_NAME = 200;
 export const DraftSchema = z.object({
   schemaVersion: z.literal(SCHEMA_VERSION),
   id: Id,
-  name: z.string().max(200),
+  name: z.string().max(MAX_NAME),
   createdAtMs: Ms.default(0),
   /** 下一个短 ID 的序号，只增不减 */
   nextId: z.number().int().min(1).default(1),

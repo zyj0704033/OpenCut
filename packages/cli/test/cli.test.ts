@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createServer as createHttp, request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -163,6 +163,15 @@ describe('MCP 服务', () => {
   it('不能访问工作目录以外的文件', async () => {
     const { call } = await connect();
     for (const path of ['../x.json', '/etc/passwd', 'notes.txt']) expect((await call('create_draft', { file: path })).error, path).toBe(true);
+    // 工作目录里指向外面的链接同样不行，无论目标是否存在
+    const outside = await mkdtemp(join(tmpdir(), 'opencut-outside-'));
+    try {
+      await writeFile(join(outside, 'secret.json'), JSON.stringify(createDraft({ id: 'secret', name: '外面的草稿' })));
+      await symlink(join(outside, 'secret.json'), join(dir, 'link.json')); await symlink(join(outside, 'new.json'), join(dir, 'dangling.json')); await symlink(outside, join(dir, 'folder'));
+      for (const file of ['link.json', 'folder/secret.json']) expect((await call('get_timeline', { file })).error, file).toBe(true);
+      for (const file of ['dangling.json', 'folder/new.json']) expect((await call('create_draft', { file })).error, file).toBe(true);
+      await expect(access(join(outside, 'new.json'))).rejects.toThrow();
+    } finally { for (const f of ['link.json', 'dangling.json', 'folder']) await rm(join(dir, f), { force: true }); await rm(outside, { recursive: true, force: true }); }
   });
   it('经由标准输入输出连接真实进程', async () => {
     const client = new Client({ name: 'test', version: '1' });

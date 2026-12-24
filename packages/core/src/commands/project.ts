@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
-  AnalysisSchema, AssetSchema, BackgroundSchema, Color, Id, Ms, RATIOS, ROOT, TRACK_TYPES,
-  type Asset, type Draft,
+  AnalysisSchema, AssetSchema, BackgroundSchema, Color, Id, MAX_NAME, Ms, RATIOS, ROOT, TRACK_TYPES,
+  type Asset, type Clip, type Draft,
 } from '../schema/index.ts';
 import { RATIO_VALUES, canvasSizeForAspect } from '../geometry.ts';
 import { alignToFrame, frameToMs, nearestFrame, clipEnd } from '../time.ts';
@@ -24,7 +24,7 @@ export const projectCommands = [
   defineCommand({
     name: 'rename_project', title: '重命名草稿', timing: false,
     description: '修改草稿名称。',
-    params: z.object({ name: z.string().min(1).max(200) }),
+    params: z.object({ name: z.string().min(1).max(MAX_NAME) }),
     execute: ({ draft }, p) => { draft.name = p.name; },
   }),
   defineCommand({
@@ -135,7 +135,7 @@ export const projectCommands = [
   }),
   defineCommand({
     name: 'remove_asset', title: '删除素材',
-    description: '从草稿移除素材。仍被片段使用时会报错；force 为 true 时连同使用它的片段一起删除。',
+    description: '从草稿移除素材。仍被使用时会报错；force 为 true 时连同使用它的片段一起删除，用到的 LUT、背景和字体则去掉或恢复默认。',
     params: z.object({ assetIds: z.array(Id).min(1), force: z.boolean().default(false) }),
     execute(ctx, p) {
       const removed: string[] = [];
@@ -144,7 +144,8 @@ export const projectCommands = [
         const users = allSequences(ctx.draft).flatMap(([, s]) => s.tracks.flatMap((t) => t.clips.filter((c) => usesAsset(c, id)).map((clip) => ({ track: t, clip }))));
         const { background } = ctx.draft.canvas, { cover } = ctx.draft;
         const asBackground = background.type === 'image' && background.assetId === id;
-        const asCover = cover?.source.kind === 'asset' && cover.source.assetId === id;
+        const lettering = cover?.overlays.filter((c) => usesFont(c, id)) ?? [];
+        const asCover = (cover?.source.kind === 'asset' && cover.source.assetId === id) || lettering.length > 0;
         if ((users.length || asBackground || asCover) && !p.force) ctx.fail('IN_USE', `素材 ${id} 正被使用：${users.slice(0, 10).map((u) => u.clip.id).join(', ')}${asBackground ? ' 画布背景' : ''}${asCover ? ' 封面' : ''}`, `assetIds[${i}]`, '先删除这些片段，或传 force: true 一并处理');
         for (const { track, clip } of users) {
           if ('assetId' in clip && clip.assetId === id) {
@@ -153,10 +154,12 @@ export const projectCommands = [
           } else {
             if ('color' in clip && clip.color?.lut?.assetId === id) clip.color.lut = null;
             if ('background' in clip && clip.background?.type === 'image' && clip.background.assetId === id) clip.background = null;
+            resetFont(clip, id);
           }
         }
         if (asBackground) ctx.draft.canvas.background = { type: 'color', color: '#000000' };
-        if (asCover) ctx.draft.cover = null;
+        if (cover?.source.kind === 'asset' && cover.source.assetId === id) ctx.draft.cover = null;
+        for (const c of lettering) resetFont(c, id);
         delete ctx.draft.assets[id];
         const gone = new Set(Object.values(ctx.draft.motions).filter((m) => m.assetId === id).map((m) => m.id));
         dropFollows(ctx.draft, gone);
@@ -258,7 +261,14 @@ export const projectCommands = [
   }),
 ];
 
-function usesAsset(clip: Draft['tracks'][number]['clips'][number], id: string): boolean {
+/** 片段是否用到某个素材：画面声音本身、LUT、背景图或字体 */
+export function usesAsset(clip: Clip, id: string): boolean {
   return ('assetId' in clip && clip.assetId === id) || ('color' in clip && clip.color?.lut?.assetId === id)
-    || ('background' in clip && clip.background?.type === 'image' && clip.background.assetId === id);
+    || ('background' in clip && clip.background?.type === 'image' && clip.background.assetId === id) || usesFont(clip, id);
+}
+const usesFont = (clip: Clip, id: string): boolean => clip.type === 'text' && (clip.text.style.fontId === id || clip.text.runs.some((r) => r.style.fontId === id));
+function resetFont(clip: Clip, id: string): void {
+  if (clip.type !== 'text') return;
+  if (clip.text.style.fontId === id) clip.text.style.fontId = 'font_sans';
+  for (const r of clip.text.runs) if (r.style.fontId === id) delete r.style.fontId;
 }

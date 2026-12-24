@@ -1,9 +1,10 @@
 import {
   CLIP_LABELS, alignToFrame, call, clipBeats, clipEnd, collectSnapPoints, contains, formatTimecode, isPictureClip, isTimedClip, nearestSnap, snapRange, catalog,
-  type Clip, type RawCall, type Resource, type SnapPoint, type Track,
+  type Asset, type Clip, type RawCall, type Resource, type SnapPoint, type Track,
 } from '@opencut/core';
 import { seekTimeline } from '@/app/seek.ts';
-import { insertCalls, insertItems, type InsertItem, type InsertTarget } from '@/app/insert.ts';
+import { insertCalls, insertItems, isPlaceholder, type InsertItem, type InsertTarget } from '@/app/insert.ts';
+import { services } from '@/app/services.ts';
 import { isMac } from '@/app/shortcuts.ts';
 import {
   cancelPreview, clearSelection, commitPreview, currentSequence, dispatch, editorStore, enterCompound, headTime, preview, selectClips, selectKeyframes, selectTransition, uiStore,
@@ -41,6 +42,7 @@ function finish(): void {
   setView({ drag: null, snapMs: null, marquee: null });
   ghost.setState({ items: [] });
   setBubble(null);
+  services().media.player.scrub(null);
   clearTimeout(settleTimer);
   settleTimer = window.setTimeout(() => setView({ animate: false }), 220);
 }
@@ -227,6 +229,8 @@ function startTrim(e: Press, track: Track, clip: Clip, edge: 'start' | 'end'): v
         kind: 'info', clientX: p.clientX, title: shortDuration(next.durationMs), detail: signed(next.durationMs - clip.durationMs), warn: result.limited && Math.abs(want - reached) * pxPerMs() > 2,
         ...(picture ? { frame: { asset: picture.asset, ms: Math.max(0, picture.ms) } } : {}),
       });
+      // 播放器同步显示正在裁的这一端
+      services().media.player.scrub(edge === 'start' ? next.startMs : Math.max(next.startMs, clipEnd(next) - 1000 / fps()));
     },
     onEnd() { setView({ animate: magnetic }); commitPreview({ label: '裁剪片段' }); finish(); },
     onCancel: cancel,
@@ -384,7 +388,7 @@ function startResize(e: Press, track: Track): void {
 
 const needsClip = new Set<Resource['kind']>(['animation', 'mask', 'voiceEffect', 'speedCurve']);
 /** 资源拖到时间线某处的含义：作用于指针下的片段，还是新建片段 */
-function dropPlan(item: InsertItem, clientX: number, clientY: number, free: boolean): { target: InsertTarget; targetClipId: string | null; snap: SnapPoint | null } {
+function dropPlan(item: InsertItem, { clientX, clientY, altKey }: DropPoint, free: boolean): { target: InsertTarget; targetClipId: string | null; snap: SnapPoint | null } {
   const rows = rowsOf(committedTracks()), y = yAt(clientY), at = Math.max(0, timeAt(clientX)), row = rowAt(rows, y);
   const under = row?.track.locked ? undefined : row?.track.clips.find((c) => contains(c, at));
   const { draft } = editorStore.getState(), resource = item.kind === 'resource' ? catalog.get(item.resourceId) : undefined, asset = item.kind === 'asset' ? draft.assets[item.assetId] : undefined, font = resource?.kind === 'font' || asset?.type === 'font';
@@ -392,6 +396,8 @@ function dropPlan(item: InsertItem, clientX: number, clientY: number, free: bool
     const cut = nearestCut(rows, row, at);
     return { target: { atMs: Math.round(at), ...(cut ? { clipId: cut.id } : {}) }, targetClipId: cut?.id ?? null, snap: null };
   }
+  // 占位图等着被换掉；其他片段按住 Alt 才替换，平时照常插入
+  if (under && asset && replaceable(under, asset) && (altKey || isPlaceholder(under))) return { target: { replaceClipId: under.id }, targetClipId: under.id, snap: null };
   const applies = resource ? needsClip.has(resource.kind) || (under && isPictureClip(under) && (resource.kind === 'filter' || resource.kind === 'effect')) || (under?.type === 'text' && (resource.kind === 'textStyle' || font)) : asset?.type === 'lut' || (font && under?.type === 'text');
   if (applies) return { target: { clipId: under?.id ?? 'none' }, targetClipId: under?.id ?? null, snap: null };
   const type = resource ? ({ music: 'audio', sfx: 'audio', sticker: 'sticker', filter: 'filter', effect: 'effect' } as const)[resource.kind as 'music'] ?? 'text' : font ? 'text' : asset?.type === 'audio' ? 'audio' : 'video';
@@ -402,14 +408,17 @@ function dropPlan(item: InsertItem, clientX: number, clientY: number, free: bool
     targetClipId: null, snap,
   };
 }
+/** 换素材要求同类：画面换画面，声音换声音 */
+const replaceable = (clip: Clip, asset: Asset): boolean => ((clip.type === 'video' || clip.type === 'image') && (asset.type === 'video' || asset.type === 'image')) || (clip.type === 'audio' && asset.type === 'audio');
+interface DropPoint { clientX: number; clientY: number; ctrlKey: boolean; metaKey: boolean; altKey: boolean }
 function nearestCut(rows: readonly Row[], row: Row | undefined, at: number): Clip | null {
   const list = (row && row.track.type === 'video' ? [row.track] : rows.filter((r) => r.track.main).map((r) => r.track)).filter((t) => !t.locked);
   const cuts = list.flatMap((t) => t.clips.filter((c, i) => isPictureClip(c) && t.clips[i + 1]?.startMs === clipEnd(c)));
   return cuts.sort((a, b) => Math.abs(clipEnd(a) - at) - Math.abs(clipEnd(b) - at))[0] ?? null;
 }
 
-export function dragItems(items: readonly InsertItem[], e: { clientX: number; clientY: number; ctrlKey: boolean; metaKey: boolean }): void {
-  const rows = committedTracks(), { target, targetClipId, snap } = dropPlan(items[0]!, e.clientX, e.clientY, snapping({ mod: e.ctrlKey || e.metaKey })), calls = insertCalls(items, target);
+export function dragItems(items: readonly InsertItem[], e: DropPoint): void {
+  const rows = committedTracks(), { target, targetClipId, snap } = dropPlan(items[0]!, e, snapping({ mod: e.ctrlKey || e.metaKey })), calls = insertCalls(items, target);
   const known = new Set(rows.flatMap((t) => t.clips.map((c) => c.id)));
   if (typeof calls === 'string') {
     cancelPreview();
@@ -423,14 +432,15 @@ export function dragItems(items: readonly InsertItem[], e: { clientX: number; cl
     animate: true, snapMs: snap?.ms ?? null,
     drag: { kind: 'drop', rows, ids: new Set(fresh), pinned: null, insertY: created ? insertionY(rowsOf(rows), live, created.id) : null, floating: false, targetClipId },
   });
+  const item = items[0]!, asset = item.kind === 'asset' ? editorStore.getState().draft.assets[item.assetId] : undefined, over = rowAt(rowsOf(rows), yAt(e.clientY))?.track.clips.find((c) => contains(c, timeAt(e.clientX))), hint = Boolean(asset && over && replaceable(over, asset));
   const on = targetClipId ? rows.flatMap((t) => t.clips).find((c) => c.id === targetClipId) : undefined, first = fresh.length ? moved(fresh[0]!) : undefined;
   setBubble(!r.ok ? { kind: 'info', clientX: e.clientX, title: r.error.message, warn: true }
-    : on ? { kind: 'info', clientX: e.clientX, title: calls[0]?.name === 'add_transition' ? '添加到此处衔接' : `应用到${CLIP_LABELS[on.type]}「${clipTitle(on).slice(0, 14)}」` }
-      : { kind: 'info', clientX: e.clientX, title: formatTimecode(first?.startMs ?? target.atMs ?? 0, fps()), ...(first ? { detail: shortDuration(first.durationMs) } : {}) });
+    : on ? { kind: 'info', clientX: e.clientX, title: calls[0]?.name === 'add_transition' ? '添加到此处衔接' : target.replaceClipId ? `替换「${clipTitle(on).slice(0, 14)}」` : `应用到${CLIP_LABELS[on.type]}「${clipTitle(on).slice(0, 14)}」` }
+      : { kind: 'info', clientX: e.clientX, title: formatTimecode(first?.startMs ?? target.atMs ?? 0, fps()), ...(first ? { detail: hint ? '按住 Alt 可替换此片段' : shortDuration(first.durationMs) } : {}) });
 }
 export function leaveItems(): void { if (view.getState().drag?.kind === 'drop' || editorStore.getState().previewing) cancelPreview(); finish(); }
-export function dropItems(items: readonly InsertItem[], e: { clientX: number; clientY: number; ctrlKey: boolean; metaKey: boolean }): void {
-  const { target } = dropPlan(items[0]!, e.clientX, e.clientY, snapping({ mod: e.ctrlKey || e.metaKey }));
+export function dropItems(items: readonly InsertItem[], e: DropPoint): void {
+  const { target } = dropPlan(items[0]!, e, snapping({ mod: e.ctrlKey || e.metaKey }));
   cancelPreview(); finish();
   insertItems(items, target);
 }

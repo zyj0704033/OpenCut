@@ -40,7 +40,7 @@ async function open(app: AppDriver, file: string) {
   const [assetId] = await app.importFixtures(`../faces/${file}`), [{ clipId }] = await app.run({ name: 'add_clip', params: { assetId } }) as [{ clipId: string }];
   const faces = await app.page.evaluate(async ({ assetId, clipId }) => {
     const s = window.opencut.services(), asset = window.opencut.draft().assets[assetId]!, source = s.media.createFrameSource(), frame = (await source.getFrame({ asset, sourceMs: 0, stream: 'test' }))!;
-    return (await s.faces.getFaces({ clipId, assetId, sourceMs: 0, frame })).map((f) => ({ confidence: f.confidence, points: [...f.points] }));
+    return (await s.faces.getFaces({ clipId, asset, sourceMs: 0, frame })).map((f) => ({ confidence: f.confidence, points: [...f.points] }));
   }, { assetId: assetId!, clipId });
   const part = (k: keyof typeof FACE_PARTS, face = 0) => { const [start, n] = FACE_PARTS[k], list = Array.from({ length: n }, (_, i) => ({ x: faces[face]!.points[(start + i) * 2]!, y: faces[face]!.points[(start + i) * 2 + 1]! })); return { list, x: list.reduce((a, p) => a + p.x, 0) / n, y: list.reduce((a, p) => a + p.y, 0) / n }; };
   return { clipId, faces, part };

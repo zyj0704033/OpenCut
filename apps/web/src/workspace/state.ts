@@ -56,8 +56,12 @@ export interface PrefsState {
   smoothPreview: boolean;
   exportPrefs: ExportPrefs;
   colorPresets: { id: string; name: string; color: ColorPreset }[];
+  /** 录音用的麦克风，null 为系统默认 */
+  recordDevice: string | null;
+  /** 录音时不播放时间线的声音，避免被麦克风录进去 */
+  recordQuiet: boolean;
 }
 export const prefsStore = create<PrefsState>()(persist((): PrefsState => ({
-  mediaView: 'grid', mediaSort: 'added', homeView: 'grid', homeSort: 'updated', guideGrid: false, safeArea: false, smoothPreview: false, exportPrefs: DEFAULT_EXPORT, colorPresets: [],
+  mediaView: 'grid', mediaSort: 'added', homeView: 'grid', homeSort: 'updated', guideGrid: false, safeArea: false, smoothPreview: false, exportPrefs: DEFAULT_EXPORT, colorPresets: [], recordDevice: null, recordQuiet: true,
 }), { name: 'opencut-workspace', version: 1 }));
 export const usePrefs = prefsStore;

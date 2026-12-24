@@ -13,14 +13,17 @@ export function pictureAt(draft: Draft, clip: Clip, localMs: number, depth = 0):
   return hit ? pictureAt(draft, hit, at - hit.startMs, depth + 1) : null;
 }
 
+/** 按文件而不是素材 ID 记：每个草稿里都有 asset_1，换草稿后不能张冠李戴 */
+const fileOf = (asset: Asset): string => JSON.stringify(asset.source);
 /** 每个素材最近用到的缩略图，用于新图未就绪时先以相近画面顶替 */
 const recent = new Map<string, { ms: number; image: ImageBitmap }[]>();
 const usable = (image: ImageBitmap) => image.width > 0;
 
 /** 取缩略图；exact 为 false 表示仍在生成，先返回相近的一张（可能没有） */
 export function thumbnail(asset: Asset, ms: number, height: number, request = true): { image: ImageBitmap | null; exact: boolean } {
-  let list = recent.get(asset.id);
-  if (!list) recent.set(asset.id, (list = []));
+  const file = fileOf(asset);
+  let list = recent.get(file);
+  if (!list) recent.set(file, (list = []));
   const image = request ? services().media.peekThumbnail(asset, ms, height) : null;
   if (image && usable(image)) {
     const at = list.findIndex((x) => x.ms === ms);
@@ -36,9 +39,9 @@ const analysed = new Set<string>();
 /** 已有的波形。较长的声音边分析边给出前半段，whole 为 false 时稍后还要重画 */
 export function waveform(asset: Asset, request = true): { wave: Waveform | null; whole: boolean } {
   if (!request) return { wave: null, whole: false };
-  const { media } = services();
-  if (!analysed.has(asset.id)) void media.getWaveform(asset).then((w) => { if (w) analysed.add(asset.id); });
-  return { wave: media.peekWaveform(asset), whole: analysed.has(asset.id) };
+  const { media } = services(), file = fileOf(asset);
+  if (!analysed.has(file)) void media.getWaveform(asset).then((w) => { if (w) analysed.add(file); });
+  return { wave: media.peekWaveform(asset), whole: analysed.has(file) };
 }
 
 // ---------- 绘制调度 ----------

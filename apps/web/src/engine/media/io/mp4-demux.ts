@@ -120,15 +120,18 @@ function parseEdits(view: View, trak: Box, movieScale: number, timescale: number
 
 /** 数小时的素材有几十万个包，每忙十几毫秒就让一让，界面不卡 */
 const SLICE_MS = 12;
-async function readTables(view: View, stbl: Box, t: RawTrack): Promise<void> {
+async function readTables(view: View, stbl: Box, t: RawTrack, fileSize: number): Promise<void> {
   const { v } = view, get = (n: string) => child(view, stbl, n);
   const stsz = get('stsz') ?? get('stz2'), stsc = get('stsc'), stco = get('stco') ?? get('co64'), stts = get('stts'), ctts = get('ctts'), stss = get('stss');
   if (!stsz || !stsc || !stco || !stts) return;
-  const small = stsz.type === 'stz2', bits = small ? v.getUint8(stsz.start + 7) : 32, fixed = small ? 0 : v.getUint32(stsz.start + 4), total = v.getUint32(stsz.start + 8);
+  const small = stsz.type === 'stz2', bits = small ? v.getUint8(stsz.start + 7) : 32, fixed = small ? 0 : v.getUint32(stsz.start + 4);
+  // 损坏或恶意的文件会写出几十亿的条数：不超过表里装得下、文件里放得下的数量
+  const room = (box: Box, skip: number, bytes: number) => Math.floor((box.end - box.start - skip) / bytes);
+  const total = Math.min(v.getUint32(stsz.start + 8), fixed ? Math.ceil(fileSize / fixed) : room(stsz, 12, bits / 8));
   const sizeOf = (i: number) => fixed || (bits === 32 ? v.getUint32(stsz.start + 12 + i * 4) : bits === 16 ? v.getUint16(stsz.start + 12 + i * 2) : bits === 8 ? v.getUint8(stsz.start + 12 + i) : (v.getUint8(stsz.start + 12 + (i >> 1)) >> (i & 1 ? 0 : 4)) & 15);
-  const wide = stco.type === 'co64', chunks = v.getUint32(stco.start + 4), chunkAt = (i: number) => (wide ? Number(v.getBigUint64(stco.start + 8 + i * 8)) : v.getUint32(stco.start + 8 + i * 4));
-  const groups = v.getUint32(stsc.start + 4), groupAt = (g: number, field: number) => v.getUint32(stsc.start + 8 + g * 12 + field * 4);
-  const us = 1e6 / t.timescale, runs = v.getUint32(stts.start + 4);
+  const wide = stco.type === 'co64', chunks = Math.min(v.getUint32(stco.start + 4), room(stco, 8, wide ? 8 : 4)), chunkAt = (i: number) => (wide ? Number(v.getBigUint64(stco.start + 8 + i * 8)) : v.getUint32(stco.start + 8 + i * 4));
+  const groups = Math.min(v.getUint32(stsc.start + 4), room(stsc, 8, 12)), groupAt = (g: number, field: number) => v.getUint32(stsc.start + 8 + g * 12 + field * 4);
+  const us = 1e6 / t.timescale, runs = Math.min(v.getUint32(stts.start + 4), room(stts, 8, 8));
   const pcm = typeof t.entry === 'object' ? t.entry.audio?.pcm : null;
   if (pcm && typeof t.entry === 'object') {
     // 每个采样点一条记录会有上千万条，按块合并
@@ -142,8 +145,8 @@ async function readTables(view: View, stbl: Box, t: RawTrack): Promise<void> {
     return;
   }
   const sync = new Set<number>();
-  if (stss) for (let i = 0, n = v.getUint32(stss.start + 4); i < n; i++) sync.add(v.getUint32(stss.start + 8 + i * 4) - 1);
-  const signed = ctts && v.getUint8(ctts.start) === 1, offsets = ctts ? v.getUint32(ctts.start + 4) : 0;
+  if (stss) for (let i = 0, n = Math.min(v.getUint32(stss.start + 4), room(stss, 8, 4)); i < n; i++) sync.add(v.getUint32(stss.start + 8 + i * 4) - 1);
+  const signed = ctts && v.getUint8(ctts.start) === 1, offsets = ctts ? Math.min(v.getUint32(ctts.start + 4), room(ctts, 8, 8)) : 0;
   let until = performance.now() + SLICE_MS;
   let run = 0, left = runs ? v.getUint32(stts.start + 8) : 0, dts = 0, off = 0, offLeft = offsets ? v.getUint32(ctts!.start + 8) : 0;
   for (let c = 0, g = 0, i = 0; c < chunks && i < total; c++) {
@@ -192,8 +195,9 @@ function readFragment(view: View, moof: Box, base: number, tracks: Map<number, R
     const us = 1e6 / t.timescale;
     for (const trun of boxes(view, traf.start, traf.end)) {
       if (trun.type !== 'trun') continue;
-      const f = v.getUint32(trun.start) & 0xffffff, count = v.getUint32(trun.start + 4);
+      const f = v.getUint32(trun.start) & 0xffffff, fields = [0x100, 0x200, 0x400, 0x800].filter((b) => f & b).length;
       let p = trun.start + 8, first: number | null = null;
+      const count = Math.min(v.getUint32(trun.start + 4), fields ? Math.floor((trun.end - p) / (fields * 4)) : 100_000);
       if (f & 1) { cursor = data + v.getInt32(p); p += 4; }
       if (f & 4) { first = v.getUint32(p); p += 4; }
       for (let i = 0; i < count; i++) {
@@ -241,7 +245,7 @@ export async function demuxMp4(blob: Blob): Promise<MediaInfo | null> {
         const timescale = v.getUint32(mdhd.start + (v.getUint8(mdhd.start) === 1 ? 20 : 12)) || 1;
         const t: RawTrack = { id: v.getUint32(tkhd.start + (wide ? 20 : 12)), handler, timescale, rotation, entry: parseEntry(view, stsd), list: new PacketList(), decodeTime: 0, defaults: { duration: 0, size: 0, flags: 0 }, ...parseEdits(view, trak, movieScale, timescale) };
         if (typeof t.entry === 'string') { unsupported.push(t.entry); if (handler === 'soun') unsupportedAudio.push(t.entry); continue; }
-        await readTables(view, stbl, t);
+        await readTables(view, stbl, t, blob.size);
         tracks.set(t.id, t);
       }
       const mvex = child(view, moov, 'mvex');

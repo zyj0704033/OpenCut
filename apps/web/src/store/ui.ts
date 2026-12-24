@@ -13,6 +13,8 @@ export interface UiState {
   /** 时间线缩放：每秒像素 */
   pxPerSecond: number;
   snapping: boolean;
+  /** 改一条字幕的样式或位置时，同步到同一批字幕 */
+  captionSync: boolean;
   /** 收藏与最近使用的资源 ID */
   favorites: string[];
   recents: string[];
@@ -20,7 +22,7 @@ export interface UiState {
 }
 export const uiStore = create<UiState>()(persist((set) => ({
   leftPanel: 'media', inspectorTab: null, sidePanel: null, leftWidth: null, rightWidth: null, timelineHeight: null,
-  pxPerSecond: 60, snapping: true, favorites: [], recents: [],
+  pxPerSecond: 60, snapping: true, captionSync: true, favorites: [], recents: [],
   set: (patch) => set(patch),
 }), {
   name: 'opencut-ui', version: 2,

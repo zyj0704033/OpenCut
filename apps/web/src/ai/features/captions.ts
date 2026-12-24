@@ -1,4 +1,4 @@
-import { call, clipEnd, evenWords, findClip, type CaptionHighlight, type Draft, type MediaSegment, type RawCall, type TextClip, type TextStylePatch } from '@opencut/core';
+import { call, captionDefaults, clipEnd, evenWords, findClip, type CaptionHighlight, type Draft, type MediaSegment, type RawCall, type TextClip, type TextStylePatch } from '@opencut/core';
 import { retimeWords, alignScript } from '../lib/align.ts';
 import { captionWidth, segmentWords, segmentsToWords, tidyCues } from '../lib/segment.ts';
 import { mergeSpans } from '../lib/spans.ts';
@@ -27,7 +27,7 @@ export function captionGroups(draft: Draft, sequenceId: string): CaptionGroup[] 
   for (const c of captionClips(draft, sequenceId)) { const id = c.caption!.groupId; if (map.has(id)) map.get(id)!.push(c); else map.set(id, [c]); }
   return [...map].map(([id, clips]) => ({ id, clips }));
 }
-const DEFAULT_FONT_SIZE = 5.5, DEFAULT_MAX_WIDTH = 0.86;
+const lineWidth = (ctx: FeatureContext): number => { const { fontSize, maxWidth } = captionDefaults(ctx.draft.canvas); return captionWidth(ctx.draft.canvas, fontSize, maxWidth); };
 
 /** 识别时间线上的说话内容，词的时间换算到时间线 */
 export async function timelineWords(ctx: FeatureContext, o: Pick<CaptionOptions, 'clipIds' | 'model' | 'language' | 'onPartial' | 'verbatim'>): Promise<{ words: TimedWord[]; language: string; transcripts: [string, Transcript][] }> {
@@ -65,7 +65,7 @@ function withinContent(ctx: FeatureContext, cues: Cue[]): Cue[] {
 export async function autoCaptions(ctx: FeatureContext, o: CaptionOptions): Promise<FeatureResult> {
   const { words, language, transcripts } = await timelineWords(ctx, o);
   if (!words.length) throw new Notice('没有识别到说话内容');
-  const cues = withinContent(ctx, segmentWords(words, { maxWidth: captionWidth(ctx.draft.canvas, DEFAULT_FONT_SIZE, DEFAULT_MAX_WIDTH) }));
+  const cues = withinContent(ctx, segmentWords(words, { maxWidth: lineWidth(ctx) }));
   return {
     calls: [...transcripts.map(([id, t]) => transcriptCall(ctx.draft.assets[id]!, t)), ...captionCalls(ctx, cues, { language, replace: o.replace, highlight: o.highlight ?? null, presetId: o.presetId })],
     summary: `已生成 ${cues.length} 条字幕`, label: '识别字幕',
@@ -74,7 +74,7 @@ export async function autoCaptions(ctx: FeatureContext, o: CaptionOptions): Prom
 }
 
 export async function matchScript(ctx: FeatureContext, o: Pick<CaptionOptions, 'clipIds' | 'model' | 'language' | 'replace' | 'highlight' | 'onPartial'> & { script: string }): Promise<FeatureResult> {
-  const lines = scriptLines(o.script, captionWidth(ctx.draft.canvas, DEFAULT_FONT_SIZE, DEFAULT_MAX_WIDTH));
+  const lines = scriptLines(o.script, lineWidth(ctx));
   if (!lines.length) throw new Notice('请先输入文稿');
   const { words, language, transcripts } = await timelineWords(ctx, o);
   const { cues, score } = alignScript(lines, words);

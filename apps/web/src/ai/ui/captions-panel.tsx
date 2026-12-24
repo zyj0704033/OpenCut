@@ -3,8 +3,8 @@ import { useState } from 'react';
 import { seekTimeline } from '@/app/seek.ts';
 import { dispatch, editorStore, selectClips, uiStore, useEditor, useSelectedClips } from '@/store';
 import { pickFiles } from '@/app/import.ts';
-import { Button, Checkbox, Empty, Field, IconButton, Segmented, Select, TextArea, toast } from '@/ui';
-import type { CaptionHighlight } from '@opencut/core';
+import { Button, Checkbox, Empty, Field, IconButton, Segmented, Select, TextArea, hexToRgba, toast } from '@/ui';
+import type { CaptionHighlight, TextStyle } from '@opencut/core';
 import { autoCaptions, captionCalls, captionGroups, matchScript } from '../features/captions.ts';
 import { clipsOf, hasSound } from '../features/common.ts';
 import { decodeText, parseSubtitles, SUBTITLE_EXTENSIONS } from '../lib/subtitles.ts';
@@ -16,7 +16,14 @@ import css from './ai.module.css';
 
 const LANGUAGES = [{ value: 'auto', label: '自动识别' }, { value: 'zh', label: '中文' }, { value: 'en', label: '英文' }, { value: 'yue', label: '粤语' }, { value: 'ja', label: '日语' }, { value: 'ko', label: '韩语' }, { value: 'fr', label: '法语' }, { value: 'de', label: '德语' }, { value: 'es', label: '西班牙语' }, { value: 'ru', label: '俄语' }] as const;
 export const HIGHLIGHTS: { value: 'none' | CaptionHighlight['mode']; label: string }[] = [{ value: 'none', label: '无' }, { value: 'color', label: '变色' }, { value: 'fill', label: '填充' }, { value: 'pop', label: '放大' }, { value: 'box', label: '底色' }];
-export const highlightOf = (mode: 'none' | CaptionHighlight['mode']): CaptionHighlight | null => (mode === 'none' ? null : { mode, color: mode === 'box' ? '#ffffff' : '#ffd400', boxColor: '#ff3b5c' });
+const ACCENTS = ['#ffd400', '#ff3b5c', '#22d3ee', '#ffffff'];
+const apart = (a: string, b: string) => { const x = hexToRgba(a), y = hexToRgba(b); return Math.hypot(...[0, 1, 2].map((i) => x[i]! - y[i]!)); };
+/** 高亮颜色取与字幕本身差别明显的一个，黄字幕上不会用黄色高亮 */
+export function highlightOf(mode: 'none' | CaptionHighlight['mode'], style?: Pick<TextStyle, 'color' | 'gradient'>): CaptionHighlight | null {
+  if (mode === 'none') return null;
+  const text = style?.gradient?.stops.map((s) => s.color) ?? [style?.color ?? '#ffffff'], distinct = ACCENTS.find((c) => text.every((t) => apart(c, t) > 150)) ?? ACCENTS[0]!;
+  return mode === 'box' ? { mode, color: '#ffffff', boxColor: '#ff3b5c' } : { mode, color: distinct, boxColor: '#ff3b5c' };
+}
 const TITLES = ['识别字幕', '文稿匹配'] as const;
 
 /** 打开右侧的批量编辑，并定位到这条字幕 */
@@ -42,7 +49,7 @@ export function CaptionsPanel() {
   const draft = useEditor((s) => s.draft), sequenceId = useEditor((s) => s.sequenceId), selected = useSelectedClips();
   const model = aiSettings((s) => s.asrModel), set = aiSettings((s) => s.set), busy = useJobRunning(TITLES);
   const groups = captionGroups(draft, sequenceId), chosen = selected.filter(hasSound(draft));
-  const common = { clipIds: chosen.length ? chosen.map((c) => c.id) : undefined, model, language: language === 'auto' ? null : language, replace, highlight: highlightOf(highlight), onPartial: setHeard };
+  const common = { clipIds: chosen.length ? chosen.map((c) => c.id) : undefined, model, language: language === 'auto' ? null : language, replace, highlight: highlightOf(highlight, replace ? groups[0]?.clips[0]!.text.style : undefined), onPartial: setHeard };
   const start = async () => {
     setHeard([]);
     const result = await (mode === 'script' ? runFeature('文稿匹配', (ctx) => matchScript(ctx, { ...common, script })) : runFeature('识别字幕', (ctx) => autoCaptions(ctx, common)));

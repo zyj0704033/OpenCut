@@ -1,6 +1,5 @@
-import type { Asset, Draft } from '@opencut/core';
+import type { Asset } from '@opencut/core';
 import type { MatteProvider, MatteRequest, MediaFrame } from '@/contracts';
-import { editorStore } from '@/store/editor.ts';
 import { callAi } from './worker/client.ts';
 
 /** 遮罩数据：每像素一个字节的前景不透明度 */
@@ -78,9 +77,9 @@ export class Mattes implements MatteProvider {
   lastError: Error | null = null;
 
   /** 同一素材同一帧的键。帧标识形如「素材@帧序号」时取序号，换会话后仍然一致 */
-  key({ assetId, frame, target }: Pick<MatteRequest, 'assetId' | 'frame' | 'target'>, draft: Draft = editorStore.getState().draft): string {
+  key({ asset, frame, target }: Pick<MatteRequest, 'asset' | 'frame' | 'target'>): string {
     const n = /[@#](\d+)$/.exec(frame.key)?.[1];
-    return `${sourceKey(draft.assets[assetId]) || assetId}|${target}|${n ? n.padStart(7, '0') : frame.key}`;
+    return `${sourceKey(asset)}|${target}|${n ? n.padStart(7, '0') : frame.key}`;
   }
 
   async getMatte(request: MatteRequest): Promise<MediaFrame | null> {

@@ -1,5 +1,5 @@
-import { call, maskTarget, ownMask, ownTransform, resolveClip, targetOnCanvas, type CommandCall, type Mask, type PictureClip, type Transform, type VisualClip } from '@opencut/core';
-import { editorStore } from '@/store';
+import { call, maskTarget, ownMask, ownTransform, resolveClip, targetOnCanvas, type Clip, type CommandCall, type Mask, type PictureClip, type TextClip, type Transform, type VisualClip } from '@opencut/core';
+import { currentSequence, editorStore, uiStore } from '@/store';
 import { tidyAll } from './gesture.ts';
 
 /**
@@ -22,6 +22,17 @@ export function transformCall(clip: VisualClip, patch: Partial<Transform>, atMs:
   const target = clip.follow && targetOnCanvas(committed, sequenceId, clip.follow, atMs, clip.id);
   const own = target ? ownTransform(next, clip.follow!, target, committed.canvas) : next;
   return call('set_properties', { clipIds: [clip.id], atMs, properties: pick(own, linked(patch, Boolean(target)), 'transform') });
+}
+/** 开着「应用整组」时，与这条字幕同一批的其他字幕 */
+export function captionPeers(clip: Clip): TextClip[] {
+  const groupId = clip.type === 'text' ? clip.caption?.groupId : undefined;
+  if (!groupId || !uiStore.getState().captionSync) return [];
+  return currentSequence().tracks.filter((t) => t.type === 'text' && !t.locked).flatMap((t) => t.clips.filter((c): c is TextClip => c.type === 'text' && c.id !== clip.id && c.caption?.groupId === groupId));
+}
+/** 同 transformCall，字幕连同整组一起摆放，避免播放时字幕忽上忽下 */
+export function transformCalls(clip: VisualClip, patch: Partial<Transform>, atMs: number): CommandCall[] {
+  const mine = transformCall(clip, patch, atMs), peers = captionPeers(clip);
+  return peers.length ? [mine, call('set_properties', { clipIds: peers.map((c) => c.id), properties: pick(patch as Transform, Object.keys(patch), 'transform') })] : [mine];
 }
 /** 把画面上的蒙版位置写入片段。shown 为 shownClip 的结果 */
 export function maskCall(clip: PictureClip, shown: PictureClip, maskId: string, patch: Partial<Record<keyof Mask, number>>, atMs: number): CommandCall {

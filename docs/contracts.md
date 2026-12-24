@@ -79,6 +79,10 @@ timeline(C) workspace(D) content 面板(E) ai(F)
 
 **拖动预览**：`preview()` 用 `quick` 试运行，跳过逐片段的完整校验；提交时仍会校验。同一批命令里被搬空的轨道自动清除，只有显式 `add_track` 的空轨道会保留。
 
+**切割与联动**：画面与分离出的声音成对联动。任何切开片段的命令都用 `ops.splitAt`，联动会自动接到右半段上。波纹删除跨过文字、贴纸、滤镜等片段时用 `shortenAcross` 缩短，不切成两段；带逐词时间的字幕只去掉被剪掉的词。
+
+**整组字幕**：同一次生成的字幕共用 `caption.groupId`。`uiStore.captionSync`（默认开）时，样式、位置、缩放、旋转都改整组，用 `captionPeers`、`transformCalls`。
+
 ### 新增资源
 
 1. 在自己拥有的 `catalog/builtin/…` 中登记元数据：`id`（`<类型>_<名字>`，发布后不改）、中文名、一句话描述效果、标签、分类、`params`。
@@ -116,7 +120,9 @@ onUp:   commitPreview();        // 或 cancelPreview()
 | `beginDrag` / `dragStore` | 面板拖出内容；落点读 `dragStore.getState().items`（`dragover` 阶段读不到 dataTransfer） |
 | `importFiles` / `importStore` | 导入本地文件与进度 |
 | `captureFrame(s)` / `captureCover` | 渲染任意时刻为图片 |
-| `createProject` `openProject` `closeProject` `saveNow` | 草稿生命周期；自动保存、关闭前保存已处理 |
+| `createProject` `openProject` `closeProject` `saveNow` | 草稿生命周期，返回是否成功。离开前都会先保存，存不下来时由用户决定；保存失败会自动重试 |
+| `ownership` | 用浏览器锁 `opencut:<草稿ID>` 保证一份草稿只在一个窗口编辑；另一窗口接手时，这边先保存再让出。没有编辑权时不写入；有草稿打开时不清理素材 |
+| `patchRenderOptions` | 预览的临时画法：隐藏片段、对比原图、`settled`（刚加的动画文字先显示入场后的样子） |
 | `window.opencut` | 自动化接口，测试和外部智能体使用 |
 
 界面组件用 `@/ui`（按钮、滑杆、数值框、下拉、取色、菜单、对话框、提示、`ResourceBrowser` 等），颜色尺寸只用 `styles/tokens.css` 中的变量，图标用 `lucide-react`。区域样式用 CSS Modules（`*.module.css`），避免互相影响。
@@ -170,6 +176,8 @@ onUp:   commitPreview();        // 或 cancelPreview()
 
 **文字**（E）：位图只含文字本身及其动画；位置、缩放、旋转、不透明度、混合由 A 处理。`resolution` 要随 `transform.scale` 提高。渲染代码不得依赖 DOM，以便在 Worker 中导出。
 
+**字体**（E）：导入的字体按文件内容取名，不按素材 ID，两个草稿的 `asset_1` 不会混用；画布测量前要先等字体就绪。Worker 会记住某个字体串当时的查找结果，因此字体串末尾带 `fontEpoch()`，有新字体加载后随之变化。
+
 **声音处理顺序**（B）：取样与倒放 → 变速（`preservePitch` 决定是否保持音调）→ 变调 → 降噪 → 响度统一 → 变声 → 增益（`gainAt`：音量关键帧、淡入淡出、外层复合片段）→ 混音与限幅。播放和 `renderAudio` 结果一致。
 
 **变声的余音**：回声、混响在片段结束后继续响完再停（`tailMs`）；结尾淡出到无声的没有余音，超出时间线末尾的部分不导出。
@@ -207,7 +215,7 @@ onUp:   commitPreview();        // 或 cancelPreview()
 
 **画面分析**：防抖与跟踪每次分析独占一个 Worker 和一路解码（`engine/analysis/feed.ts`），取消即终止；算法在 `analysis/lib`，不依赖浏览器，可在 Node 中测试。人脸模型随应用分发，不联网。裁切余量不足时，防抖先放弃压平缓慢漂移，优先消除快速抖动；晃动特别大时只能减轻。
 
-**人脸**：`faces.getFaces` 与 `mattes.getMatte` 用法相同，仅在 `beauty` 有非零项时请求。点位布局见 core 的 `faces.ts`，坐标为素材画面 0..1，用 `sourceToPicture` 换到片段画面。
+**人脸**：`faces.getFaces` 与 `mattes.getMatte` 用法相同，请求里带整个 `asset`，缓存以文件内容而非素材 ID 为键，仅在 `beauty` 有非零项时请求。点位布局见 core 的 `faces.ts`，坐标为素材画面 0..1，用 `sourceToPicture` 换到片段画面。
 
 **仅音频导出**：`format` 为 `AUDIO_FORMATS` 之一时忽略画面参数。`m4a` 只在能编码 AAC 时出现在 `getCapabilities().formats`；不要用 Opus 冒充。
 

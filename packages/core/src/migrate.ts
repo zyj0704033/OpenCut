@@ -1,5 +1,5 @@
 import { checkInvariants } from './commands/normalize.ts';
-import { DraftSchema, SCHEMA_VERSION, type Draft } from './schema/index.ts';
+import { DraftSchema, MAX_NAME, SCHEMA_VERSION, type Draft } from './schema/index.ts';
 import { freeze } from 'immer';
 
 type Json = Record<string, unknown>;
@@ -45,6 +45,8 @@ export function parseDraft(input: unknown): Draft {
     draft = migrate(draft);
     version = draft.schemaVersion as number;
   }
+  // 名称只是标签，过长时截短，不让整个草稿打不开
+  if (typeof draft.name === 'string' && draft.name.length > MAX_NAME) draft = { ...draft, name: draft.name.slice(0, MAX_NAME) };
   const parsed = DraftSchema.safeParse(draft);
   if (!parsed.success) {
     const issue = parsed.error.issues[0]!;
@@ -52,6 +54,21 @@ export function parseDraft(input: unknown): Draft {
   }
   const problem = checkInvariants(parsed.data);
   if (problem) throw new DraftLoadError('invalid', `草稿内容有误：${problem}`);
+  // 手写或由模型生成的草稿可能没有 nextId 或偏小，新 ID 会与已有的撞上
+  parsed.data.nextId = Math.max(parsed.data.nextId, highestId(parsed.data) + 1);
   return freeze(parsed.data, true);
 }
+/** 草稿中所有短 ID（片段、轨道、素材、特效、蒙版、编组等）用到的最大序号 */
+function highestId(value: unknown): number {
+  let highest = 0;
+  const visit = (v: unknown, key: string): void => {
+    if (typeof v === 'string') { const n = /^id$|Id$|From$/.test(key) ? Number(/^[a-z]+_(\d{1,12})$/.exec(v)?.[1] ?? 0) : 0; if (n > highest) highest = n; }
+    else if (Array.isArray(v)) for (const x of v) visit(x, '');
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) if (!SKIP.has(k)) visit(x, k);
+  };
+  visit(value, '');
+  return highest;
+}
+/** 这些字段里没有草稿自己的 ID，且可能很大 */
+const SKIP = new Set(['keyframes', 'words', 'analysis', 'data', 'params', 'text']);
 export const serializeDraft = (draft: Draft, pretty = false): string => JSON.stringify(draft, null, pretty ? 2 : undefined);

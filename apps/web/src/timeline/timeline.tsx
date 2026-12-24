@@ -178,7 +178,7 @@ function Tracks() {
   };
 
   // ---------- 拖入 ----------
-  const over = useRef<{ x: number; y: number; ctrlKey: boolean; metaKey: boolean } | null>(null), ticking = useRef(0);
+  const over = useRef<{ x: number; y: number; ctrlKey: boolean; metaKey: boolean; altKey: boolean } | null>(null), ticking = useRef(0);
   const stop = () => { cancelAnimationFrame(ticking.current); ticking.current = 0; over.current = null; };
   useEffect(() => dragStore.subscribe((s) => { if (!s.items && over.current) { stop(); leaveItems(); } }), []);
   const onDragOver = (e: DragEvent) => {
@@ -187,18 +187,18 @@ function Tracks() {
     e.preventDefault(); e.stopPropagation();
     e.dataTransfer.dropEffect = 'copy';
     const before = over.current;
-    over.current = { x: e.clientX, y: e.clientY, ctrlKey: e.ctrlKey, metaKey: e.metaKey };
-    if (before && before.x === e.clientX && before.y === e.clientY && ticking.current) return;
+    over.current = { x: e.clientX, y: e.clientY, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey };
+    if (before && before.x === e.clientX && before.y === e.clientY && before.altKey === e.altKey && ticking.current) return;
     if (ticking.current) return;
     let last = '';
     const tick = () => {
       const o = over.current;
       if (!o) { ticking.current = 0; return; }
       ticking.current = requestAnimationFrame(tick);
-      const moved = scrollAtEdge(o.x, o.y, true), key = `${o.x},${o.y},${o.ctrlKey}`;
+      const moved = scrollAtEdge(o.x, o.y, true), key = `${o.x},${o.y},${o.ctrlKey},${o.altKey}`;
       if (!moved && key === last) return;
       last = key;
-      const point = { clientX: o.x, clientY: o.y, ctrlKey: o.ctrlKey, metaKey: o.metaKey }, now = dragStore.getState().items;
+      const point = { clientX: o.x, clientY: o.y, ctrlKey: o.ctrlKey, metaKey: o.metaKey, altKey: o.altKey }, now = dragStore.getState().items;
       if (now?.length) dragItems(now, point); else dragFiles(point);
     };
     tick();

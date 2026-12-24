@@ -25,3 +25,5 @@ export const playbackStore = create<PlaybackState>(() => ({ timeMs: 0, playing: 
 /** 时间线播放头：监看素材时 timeMs 是素材时间，时间线上的操作都用这里的值 */
 export const headTime = ({ timeMs, parkedMs } = playbackStore.getState()): number => parkedMs ?? timeMs;
 export const usePlayback = playbackStore;
+/** 画面实际显示的时刻：播放头停在片尾时，显示最后一帧而不是黑屏 */
+export const shownTime = (timeMs: number, durationMs: number): number => Math.min(timeMs, Math.max(0, durationMs - 1));
