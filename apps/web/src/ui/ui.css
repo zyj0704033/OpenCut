@@ -100,6 +100,7 @@
 
 .ui-dialog { padding: 0; border: 0; margin: auto; color: inherit; background: var(--bg-overlay); border-radius: 12px; box-shadow: var(--shadow-pop); max-width: calc(100vw - 40px); max-height: calc(100vh - 40px); overflow: visible; animation: ui-pop 0.16s var(--ease); }
 .ui-dialog[open] { display: flex; flex-direction: column; }
+.ui-dialog:focus { outline: none; }
 .ui-dialog::backdrop { background: rgb(0 0 0 / 0.55); }
 .ui-dialog-head { display: flex; align-items: center; padding: 14px 12px 10px 20px; flex: none; }
 .ui-dialog-head > h2 { flex: 1; margin: 0; font-size: var(--font-l); font-weight: 600; }

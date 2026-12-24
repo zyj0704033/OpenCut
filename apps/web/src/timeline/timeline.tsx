@@ -11,14 +11,14 @@ import { bladeTime, dragFiles, dragItems, dropItems, interacting, keysAt, leaveI
 import { scrollAtEdge } from './drag.ts';
 import { closeGap, gapAt, isMagneticTrack } from './edits.ts';
 import { ClipView } from './clip-view.tsx';
-import { HEAD_W, PAD, fitZoom, layoutRows, rowAt } from './geometry.ts';
+import { HEAD_W, PAD, fitZoom, rowAt } from './geometry.ts';
 import { keyframeMenu, transitionMenu } from './menus.ts';
 import { markZooming } from './media.ts';
 import { PlayheadHandle, Ruler, usePlayheadPosition } from './ruler.tsx';
 import { ScrubBubble } from './scrub.tsx';
 import { Toolbar } from './toolbar.tsx';
 import { TrackRow } from './track-row.tsx';
-import { displayTracks, dom, ghost, isVisible, pending, prefs, reveal, setBubble, setView, syncWindow, timeAt, timeToX, useViewWindow, view, yAt, zoomTo } from './view.ts';
+import { displayTracks, dom, ghost, heightOf, isVisible, pending, prefs, reveal, rowsOf, setBubble, setView, syncWindow, timeAt, timeToX, useViewWindow, view, yAt, zoomTo } from './view.ts';
 import css from './timeline.module.css';
 
 export function Timeline() {
@@ -47,7 +47,9 @@ function Tracks() {
   const live = useEditor((s) => currentSequence(s).tracks), sequenceId = useEditor((s) => s.sequenceId), selectedIds = useEditor((s) => s.selectedClipIds), transition = useEditor((s) => s.selectedTransition);
   const projectId = useEditor((s) => s.projectId);
   const px = useUi((s) => s.pxPerSecond) / 1000, durationMs = useEditor(timelineDuration), playing = usePlayback((s) => s.playing);
-  const { from, to } = useViewWindow(), viewWidth = view((s) => s.viewWidth), drag = view((s) => s.drag), animate = view((s) => s.animate), tool = view((s) => s.tool);
+  const { from, to } = useViewWindow(), viewWidth = view((s) => s.viewWidth), drag = view((s) => s.drag), animate = view((s) => s.animate), tool = view((s) => s.tool), trackDrag = view((s) => s.trackDrag);
+  // 高度改变后重新排布
+  prefs((s) => s.heights); prefs((s) => s.density);
   const scroll = useRef<HTMLDivElement>(null), tracksRef = useRef<HTMLDivElement>(null);
   const tracks = useMemo(() => displayTracks(live, drag), [live, drag]), selected = useMemo(() => new Set(selectedIds), [selectedIds]);
   const total = Math.max(durationMs, useMemo(() => sequenceDuration({ tracks: tracks as typeof live }), [tracks]));
@@ -137,12 +139,12 @@ function Tracks() {
     const box = scroll.current!.getBoundingClientRect();
     if (e.clientX < box.left + HEAD_W || e.clientX > box.left + scroll.current!.clientWidth) { hideHover(); return; }
     const el = e.target as HTMLElement, id = el.closest<HTMLElement>('[data-clip]')?.dataset.clip, y = yAt(e.clientY), ms = timeAt(e.clientX);
-    const row = rowAt(layoutRows(tracks), y), clip = id ? row?.track.clips.find((c) => c.id === id) : undefined;
+    const row = rowAt(rowsOf(tracks), y), clip = id ? row?.track.clips.find((c) => c.id === id) : undefined;
     const cutting = tool === 'blade' && clip && !row!.track.locked;
     blade.current!.style.display = cutting ? 'block' : 'none';
     if (cutting) Object.assign(blade.current!.style, { transform: `translateX(${timeToX(bladeTime(e.clientX, e.ctrlKey || e.metaKey))}px)`, top: `${row!.top}px`, height: `${row!.height}px` });
     const node = el.closest<HTMLElement>('[data-clip]');
-    if (node && node.dataset.type === 'audio') node.style.cursor = tool === 'select' && clip && !el.dataset.part && onVolumeLine(clip, e) ? 'ns-resize' : '';
+    if (node && (node.dataset.type === 'audio' || node.dataset.type === 'video')) node.style.cursor = tool === 'select' && clip && !el.dataset.part && onVolumeLine(clip, e) ? 'ns-resize' : '';
     if (prefs.getState().previewAxis && ms >= 0 && ms <= timelineDuration() && !playbackStore.getState().playing) {
       Object.assign(hover.current!.style, { display: 'block', transform: `translateX(${timeToX(ms)}px)` });
       setBubble({ kind: 'scrub', clientX: e.clientX, timeMs: ms });
@@ -155,7 +157,9 @@ function Tracks() {
     hideHover();
     const el = e.target as HTMLElement, transitionId = el.closest<HTMLElement>('[data-transition]')?.dataset.transition, id = el.closest<HTMLElement>('[data-clip]')?.dataset.clip;
     if (transitionId) { selectTransition(transitionId); openContextMenu(e, transitionMenu(transitionId)); return; }
-    const row = rowAt(layoutRows(live), yAt(e.clientY)), ms = Math.max(0, timeAt(e.clientX));
+    // 画布以外的说明、按钮等不弹时间线菜单
+    if (el.closest('[data-no-menu]')) { e.preventDefault(); return; }
+    const row = rowAt(rowsOf(live), yAt(e.clientY)), ms = Math.max(0, timeAt(e.clientX));
     if (id) {
       const clip = row?.track.clips.find((c) => c.id === id), key = el.closest<HTMLElement>('[data-part="key"]');
       if (clip && key && !row!.track.locked) { const keys = keysAt(clip, Number(key.dataset.ms)); openContextMenu(e, keyframeMenu(clip, keys)); return; }
@@ -217,8 +221,8 @@ function Tracks() {
       <div className={css.canvas} style={{ width: HEAD_W + laneWidth }}>
         <div className={css.top}><div className={css.corner} /><Ruler width={laneWidth} /><div className={css.headLayer}><PlayheadHandle /></div></div>
         <div className={css.body} onPointerDown={(e) => { hideHover(); if (!(e.target as HTMLElement).closest('[data-head]')) onTracksPointerDown(e); }} onDoubleClick={onTracksDoubleClick}>
-          <div ref={tracksRef} className={css.tracks}>
-            {[...tracks].reverse().map((t) => <TrackRow key={t.id} track={t} px={px} from={from} to={to} laneWidth={laneWidth} selected={selected} transition={transition} drag={drag} empty={empty} />)}
+          <div ref={tracksRef} className={css.tracks} data-sorting={trackDrag !== null || undefined}>
+            {[...tracks].reverse().map((t) => <TrackRow key={t.id} track={t} height={heightOf(t)} lifted={trackDrag?.id === t.id} shift={trackDrag ? (trackDrag.id === t.id ? trackDrag.dy : trackDrag.offsets.get(t.id) ?? 0) : 0} px={px} from={from} to={to} laneWidth={laneWidth} selected={selected} transition={transition} drag={drag} empty={empty} />)}
             <div className={css.layer}>
               {drag?.insertY != null && <div className={css.insert} data-testid="insert-line" style={{ top: drag.insertY }} />}
               <div ref={blade} className={css.blade} />

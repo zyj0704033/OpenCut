@@ -1,7 +1,7 @@
-import { ANIMATION_SLOTS, call, catalog, clipEnd, type AnimationSlot, type Clip, type ResourceOf, type VisualClip } from '@opencut/core';
+import { ANIMATION_SLOTS, call, catalog, clipEnd, findClip, replacedAnimations, type AnimationSlot, type Clip, type ResourceOf, type VisualClip } from '@opencut/core';
 import { Play } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { dispatch, editorStore } from '@/store';
+import { dispatch, editorStore, useEditor } from '@/store';
 import { Empty, IconButton, Section, Segmented } from '@/ui';
 import { playRange } from '../player/play-range.ts';
 import { ParamRows, ValueRow } from './rows.tsx';
@@ -23,7 +23,9 @@ export function AnimationTab({ clips }: { clips: readonly Clip[] }) {
   const [slot, setSlot] = useState<AnimationSlot>(() => ANIMATION_SLOTS.find((s) => first.animations[s]) ?? 'in');
   const resources = useMemo(() => catalog.list('animation').filter((r) => r.target === target && r.slot === slot), [target, slot]);
   const ref = first.animations[slot], resource = ref ? (catalog.get(ref.resourceId) as ResourceOf<'animation'> | undefined) : undefined, shortest = Math.min(...clips.map((c) => c.durationMs));
+  const draft = useEditor((s) => s.draft), place = findClip(draft, first.id);
   if (visual.some((c) => (c.type === 'text') !== (target === 'text'))) return <Empty>文字与画面使用不同的动画<br />请分别选择后设置</Empty>;
+  const replaced = place ? replacedAnimations(place.track.clips, place.index) : null;
   const labels: Record<AnimationSlot, string> = { in: '入场', out: '出场', loop: target === 'text' ? '循环' : '组合' };
   const update = (patch: { durationMs?: number; params?: Record<string, never> }) => call('set_animation', { clipIds: ids, slot, resourceId: ref!.resourceId, durationMs: patch.durationMs ?? ref!.durationMs, params: { ...ref!.params, ...patch.params } });
   return (
@@ -32,6 +34,7 @@ export function AnimationTab({ clips }: { clips: readonly Clip[] }) {
       {ref && (
         <Section title={resource?.name ?? '动画'} actions={<IconButton size="s" icon={Play} label="播放预览" onClick={() => previewSlot(first.id, slot)} />}>
           <ValueRow label={slot === 'loop' ? '每次时长' : '动画时长'} value={ref.durationMs} min={100} max={Math.max(200, Math.min(slot === 'loop' ? 10_000 : 5000, shortest))} step={100} origin={Math.min(resource?.defaultDurationMs ?? 500, shortest)} display="ms" calls={(v) => [update({ durationMs: Math.round(v) })]} historyLabel="动画时长" />
+          {slot !== 'loop' && replaced?.[slot] && <p className={css.tip}>{slot === 'in' ? '片段开头' : '片段结尾'}有转场，这个动画暂不播放；删除转场后恢复。</p>}
           <ParamRows defs={resource?.params} params={ref.params} calls={(params) => [update({ params: params as Record<string, never> })]} />
         </Section>
       )}

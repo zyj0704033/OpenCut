@@ -1,9 +1,9 @@
-import { ROOT, clipBox, contains, evaluateClip, hitBox, isVisualClip, isPictureClip, cropFraction, type Box, type Draft, type Point, type Size, type VisualClip } from '@opencut/core';
+import { ROOT, clipBox, contains, hitBox, isVisualClip, isPictureClip, cropFraction, resolveClip, type Box, type Draft, type Point, type Size, type VisualClip } from '@opencut/core';
 import { services } from '@/app/services.ts';
 import { currentSequence, editorStore } from '@/store';
 import type { MaskFrame } from '../lib/gesture.ts';
 
-/** 当前画面上的一个可操作元素；now 为代入关键帧后的片段 */
+/** 当前画面上的一个可操作元素；now 为此刻显示的样子（代入关键帧与跟随） */
 export interface CanvasItem { clip: VisualClip; now: VisualClip; box: Box; locked: boolean }
 
 export function contentSize(draft: Draft, clip: VisualClip): Size {
@@ -19,7 +19,7 @@ export function canvasItems(timeMs: number, state = editorStore.getState()): Can
     if (track.type === 'audio' || track.hidden) continue;
     for (const clip of track.clips) {
       if (!isVisualClip(clip) || clip.disabled || !contains(clip, timeMs)) continue;
-      const now = evaluateClip(clip, timeMs - clip.startMs);
+      const now = resolveClip(state.draft, state.sequenceId, clip, timeMs);
       out.push({ clip, now, box: clipBox(now, state.draft.canvas, contentSize(state.draft, now)), locked: track.locked });
     }
   }

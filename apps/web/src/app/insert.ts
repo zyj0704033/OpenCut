@@ -31,7 +31,8 @@ export function insertCalls(items: readonly InsertItem[], target: InsertTarget =
     ...(target.trackId ? { trackId: target.trackId } : {}), ...(target.newTrackIndex !== undefined ? { newTrackIndex: target.newTrackIndex } : {}),
   };
   const calls: RawCall[] = [];
-  let cursor = place.atMs;
+  // 画面依次排开；声音另排一列，与画面同时开始
+  const cursor = { picture: place.atMs, audio: place.atMs };
   for (const item of items) {
     if (item.kind === 'asset') {
       const asset = draft.assets[item.assetId];
@@ -41,12 +42,11 @@ export function insertCalls(items: readonly InsertItem[], target: InsertTarget =
         if (!ids.length) return '请先选择要套用 LUT 的视频或图片片段';
         calls.push(call('set_color', { clipIds: ids, lut: { assetId: asset.id } }));
       } else if (asset.type === 'font') {
-        const ids = selectedClips().filter((c) => c.type === 'text').map((c) => c.id);
-        if (!ids.length) return '请先选择要套用字体的文字';
-        calls.push(call('set_text_style', { clipIds: ids, style: { fontId: asset.id } }));
+        calls.push(fontCall(asset.id, place, target));
       } else {
-        calls.push(call('add_clip', { ...place, assetId: asset.id, atMs: cursor }));
-        cursor += asset.durationMs || 5000;
+        const lane = asset.type === 'audio' ? 'audio' : 'picture';
+        calls.push(call('add_clip', { ...place, assetId: asset.id, atMs: cursor[lane] }));
+        cursor[lane] += asset.durationMs || 5000;
       }
       continue;
     }
@@ -59,6 +59,11 @@ export function insertCalls(items: readonly InsertItem[], target: InsertTarget =
   return calls;
 }
 
+/** 字体（内置或导入的）：有文字时换字体，否则新建一段用这个字体的文字 */
+function fontCall(fontId: string, place: { sequenceId: string; atMs: number; trackId?: string }, target: InsertTarget): RawCall {
+  const texts = (target.clipId ? currentClips().filter((c) => c.id === target.clipId) : selectedClips()).filter((c) => c.type === 'text').map((c) => c.id);
+  return texts.length ? call('set_text_style', { clipIds: texts, style: { fontId } }) : call('add_text', { ...place, content: '默认文本', style: { fontId } });
+}
 function resourceCalls(r: Resource, place: { sequenceId: string; atMs: number; trackId?: string }, target: InsertTarget): RawCall[] | string {
   const chosen = () => (target.clipId ? currentClips().filter((c) => c.id === target.clipId) : selectedClips());
   switch (r.kind) {
@@ -87,8 +92,7 @@ function resourceCalls(r: Resource, place: { sequenceId: string; atMs: number; t
     }
     case 'textTemplate': return [call('add_text', { ...place, templateId: r.id })];
     case 'font': {
-      const texts = chosen().filter((c) => c.type === 'text').map((c) => c.id);
-      return [texts.length ? call('set_text_style', { clipIds: texts, style: { fontId: r.id } }) : call('add_text', { ...place, content: '默认文本', style: { fontId: r.id } })];
+      return [fontCall(r.id, place, target)];
     }
     case 'music': case 'sfx':
       return [call('add_clip', { ...place, assetId: r.id })];

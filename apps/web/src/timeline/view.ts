@@ -3,11 +3,43 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { useShallow } from 'zustand/react/shallow';
 import { headTime, currentSequence, editorStore, uiStore, timelineDuration } from '@/store';
-import { HEAD_W, PAD, fitZoom, windowFor, zoomRange } from './geometry.ts';
+import { HEAD_W, PAD, clampHeight, fitZoom, layoutRows, rowHeight, windowFor, zoomRange, type Row } from './geometry.ts';
 
 /** 时间线偏好，保存在浏览器，不进草稿 */
-interface Prefs { /** 预览轴：鼠标悬停时显示该处画面 */ previewAxis: boolean }
-export const prefs = create<Prefs>()(persist((): Prefs => ({ previewAxis: true }), { name: 'opencut-timeline', version: 1 }));
+export type Density = 'compact' | 'normal' | 'roomy';
+interface Prefs {
+  /** 预览轴：鼠标悬停时显示该处画面 */
+  previewAxis: boolean;
+  /** 全部轨道的高度档位 */
+  density: Density;
+  /** 单独调过高度的轨道，键为「草稿/轨道」 */
+  heights: Record<string, number>;
+  /** 新手提示走到第几步；null 为已完成或跳过 */
+  coach: number | null;
+}
+export const prefs = create<Prefs>()(persist((): Prefs => ({ previewAxis: true, density: 'normal', heights: {}, coach: 0 }), { name: 'opencut-timeline', version: 1 }));
+
+// ---------- 轨道高度 ----------
+
+const DENSITY: Record<Density, number> = { compact: 0.76, normal: 1, roomy: 1.5 };
+const heightKey = (trackId: string) => `${editorStore.getState().projectId}/${trackId}`;
+export const hasOwnHeight = (trackId: string): boolean => heightKey(trackId) in prefs.getState().heights;
+export function heightOf(track: Pick<Track, 'id' | 'type' | 'main'>): number {
+  const { heights, density } = prefs.getState();
+  return clampHeight(track, heights[heightKey(track.id)] ?? rowHeight(track) * DENSITY[density]);
+}
+/** height 为 null 时恢复档位高度 */
+export function setHeight(track: Pick<Track, 'id' | 'type' | 'main'>, height: number | null): void {
+  const key = heightKey(track.id), { [key]: _old, ...rest } = prefs.getState().heights;
+  // 只保留最近调过的一批，避免随草稿数量无限增长
+  prefs.setState({ heights: Object.fromEntries([...Object.entries(rest).slice(-300), ...(height === null ? [] : [[key, clampHeight(track, height)]])]) });
+}
+/** 换档位时，当前草稿里单独调过的高度一并恢复 */
+export function setDensity(density: Density): void {
+  const prefix = heightKey('');
+  prefs.setState((s) => ({ density, heights: Object.fromEntries(Object.entries(s.heights).filter(([k]) => !k.startsWith(prefix))) }));
+}
+export const rowsOf = (tracks: readonly Track[]): Row[] => layoutRows(tracks, heightOf);
 
 export interface GhostItem { clip: Clip; height: number; /** 相对指针所抓片段左上角 */ dx: number; dy: number }
 /** 拖动进行中的界面状态。rows 冻结为拖动前的轨道，预览造成的轨道增减不会让落点来回跳 */
@@ -25,6 +57,8 @@ export interface DragView {
   /** 资源将直接作用到的片段 */
   targetClipId: string | null;
 }
+/** 正在拖动轨道头换位 */
+export interface TrackDrag { id: string; /** 被拖轨道跟手的偏移 */ dy: number; /** 其他轨道让位的偏移 */ offsets: ReadonlyMap<string, number> }
 export interface ViewState {
   tool: 'select' | 'blade';
   /** 横向渲染窗口（内容像素，0 点为时间线起点左侧留白处） */
@@ -32,12 +66,13 @@ export interface ViewState {
   to: number;
   viewWidth: number;
   drag: DragView | null;
+  trackDrag: TrackDrag | null;
   /** 片段位置变化时使用过渡动画（主轨让位） */
   animate: boolean;
   snapMs: number | null;
   marquee: { left: number; top: number; width: number; height: number } | null;
 }
-export const view = create<ViewState>(() => ({ tool: 'select', from: 0, to: 1920, viewWidth: 1200, drag: null, animate: false, snapMs: null, marquee: null }));
+export const view = create<ViewState>(() => ({ tool: 'select', from: 0, to: 1920, viewWidth: 1200, drag: null, trackDrag: null, animate: false, snapMs: null, marquee: null }));
 export const setView = view.setState;
 
 /** 每帧都变的内容单独存放，避免牵动整条时间线重绘 */

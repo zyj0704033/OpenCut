@@ -29,7 +29,7 @@ export function SpeedTab({ clips }: { clips: readonly Clip[] }) {
       {page === 'constant' && (
         <Section title="常规变速">
           <ValueRow label="倍数" value={Math.round(rates[0]! * 100) / 100} mixed={mixed} min={0.1} max={100} step={0.1} origin={1} scale={speedScale} calls={(rate) => [call('set_speed', { clipIds: ids, rate: Math.min(100, Math.max(0.1, rate)) })]} historyLabel="变速" />
-          <Row label="时长"><span className={css.note}>{seconds(original)} →</span><span className={css.spacer} /><NumberField label="变速后时长" value={first.durationMs} mixed={timed.some((c) => c.durationMs !== first.durationMs)} min={34} max={original * 10} step={100} display="ms" {...duration} /></Row>
+          <Row label="时长"><span className={css.spacer} /><span className={css.note}>原长 {seconds(original)}，变为</span><NumberField label="变速后时长" value={first.durationMs} mixed={timed.some((c) => c.durationMs !== first.durationMs)} min={34} max={original * 10} step={100} display="ms" {...duration} /></Row>
         </Section>
       )}
       {page === 'curve' && <CurvePage clip={first} clips={timed} />}

@@ -3,14 +3,15 @@ import { Check, Download, FileAudio, FileVideo, Film, FolderOpen } from 'lucide-
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { captureCover } from '@/app/capture.ts';
 import { services } from '@/app/services.ts';
-import { MediaError, type ExportCapabilities, type ExportProgress, type ExportResult } from '@/contracts';
+import { AUDIO_FORMATS, MediaError, isAudioFormat, type ExportCapabilities, type AudioFormat, type ExportProgress, type ExportResult } from '@/contracts';
 import { editor, selectedClips } from '@/store';
 import { Button, Dialog, Field, Input, NumberField, Segmented, Select, openDialog, toast } from '@/ui';
 import { downloadBlob } from '../lib/download.ts';
-import { CODECS_FOR, CODEC_LABELS, RESOLUTIONS, estimateBytes, formatBytes, formatDuration, outputSize, planExport, videoBitrate, type BitrateTier, type ExportKind, type ExportPrefs } from '../lib/export-plan.ts';
+import { CODECS_FOR, CODEC_LABELS, DEFAULT_EXPORT, RESOLUTIONS, estimateBytes, formatBytes, formatDuration, outputSize, planExport, videoBitrate, type BitrateTier, type ExportKind, type ExportPrefs } from '../lib/export-plan.ts';
 import { prefsStore, usePrefs } from '../state.ts';
 import css from './topbar.module.css';
 
+const AUDIO_LABELS: Record<AudioFormat, string> = { m4a: 'm4a（AAC，体积小）', mp3: 'mp3（兼容性最好）', wav: 'wav（无损，体积大）' };
 const PHASES: Record<ExportProgress['phase'], string> = { prepare: '正在准备素材', audio: '正在处理声音', video: '正在渲染画面', finalize: '正在写入文件' };
 type Stage = { kind: 'setup' } | { kind: 'running'; progress: ExportProgress; startedAt: number } | { kind: 'done'; result: ExportResult; url: string; tookMs: number };
 let open = false;
@@ -39,7 +40,7 @@ function ExportDialog({ close }: { close(): void }) {
   // 导出以打开对话框时的草稿为准，期间的改动不影响成片
   const [draft] = useState(() => editor.draft), total = sequenceDuration(draft), { canvas } = draft;
   const selection = useMemo(() => { const c = selectedClips(); return c.length ? { startMs: Math.min(...c.map((x) => x.startMs)), endMs: Math.max(...c.map(clipEnd)) } : null; }, []);
-  const prefs = usePrefs((s) => s.exportPrefs), set = (patch: Partial<ExportPrefs>) => prefsStore.setState({ exportPrefs: { ...prefs, ...patch } });
+  const saved = usePrefs((s) => s.exportPrefs), prefs = { ...DEFAULT_EXPORT, ...saved }, set = (patch: Partial<ExportPrefs>) => prefsStore.setState({ exportPrefs: { ...prefs, ...patch } });
   const [name, setName] = useState(draft.name), [caps, setCaps] = useState<ExportCapabilities | null>(null), [part, setPart] = useState<'all' | 'selection'>('all');
   const [lost, setLost] = useState<string[]>([]);
   useEffect(() => { void lostAssets(draft).then(setLost); }, [draft]);
@@ -107,11 +108,11 @@ function ExportDialog({ close }: { close(): void }) {
   }
   const shortSide = Math.min(canvas.width, canvas.height), max = caps?.maxHeight ?? 2160;
   const sizes = [{ value: '0', label: `与画布相同（${canvas.width}×${canvas.height}）` }, ...RESOLUTIONS.filter((r) => r.value !== shortSide && r.value <= max).map((r) => { const s = outputSize(canvas, r.value); return { value: String(r.value), label: `${r.label}（${s.width}×${s.height}）` }; })];
-  const kinds = [{ value: 'video' as ExportKind, label: '视频' }, ...(!caps || caps.formats.includes('gif') ? [{ value: 'gif' as ExportKind, label: 'GIF' }] : []), ...(!caps || caps.formats.includes('mp3') || caps.formats.includes('wav') ? [{ value: 'audio' as ExportKind, label: '仅音频' }] : [])];
-  const kind = kinds.some((k) => k.value === prefs.kind) ? prefs.kind : 'video', formats = (['mp4', 'webm'] as const).filter((f) => !caps || caps.formats.includes(f)), audioFormats = (['mp3', 'wav'] as const).filter((f) => !caps || caps.formats.includes(f));
+  const kinds = [{ value: 'video' as ExportKind, label: '视频' }, ...(!caps || caps.formats.includes('gif') ? [{ value: 'gif' as ExportKind, label: 'GIF' }] : []), ...(!caps || caps.formats.some(isAudioFormat) ? [{ value: 'audio' as ExportKind, label: '仅音频' }] : [])];
+  const kind = kinds.some((k) => k.value === prefs.kind) ? prefs.kind : 'video', formats = (['mp4', 'webm'] as const).filter((f) => !caps || caps.formats.includes(f)), audioFormats = AUDIO_FORMATS.filter((f) => !caps || caps.formats.includes(f)), audio = kind === 'audio';
   const codecs = CODECS_FOR[options.format === 'webm' ? 'webm' : 'mp4'].filter((c) => !caps || caps.videoCodecs.includes(c)), mbps = (tier: Exclude<BitrateTier, 'custom'>) => `${(videoBitrate(options, options.fps, options.videoCodec, tier) / 1e6).toFixed(1)} Mbps`;
   return (
-    <Dialog title="导出" width={720} onClose={close} footer={<><span className={css.summary}><FileVideo size={14} />{formatDuration(durationMs)}<i />约 {formatBytes(size)}</span><Button onClick={close}>取消</Button><Button variant="primary" icon={Download} disabled={!caps} onClick={() => void run()}>导出</Button></>}>
+    <Dialog title="导出" width={720} onClose={close} footer={<><span className={css.summary}>{prefs.kind === 'audio' ? <FileAudio size={14} /> : <FileVideo size={14} />}{formatDuration(durationMs)}<i />约 {formatBytes(size)}</span><Button onClick={close}>取消</Button><Button variant="primary" icon={Download} disabled={!caps} onClick={() => void run()}>导出</Button></>}>
       <div className={css.export}>
         <div className={css.exportCover}>{cover ? <img src={cover} alt="封面" /> : <Film size={28} strokeWidth={1.2} />}</div>
         <div className={css.exportForm}>
@@ -138,8 +139,11 @@ function ExportDialog({ close }: { close(): void }) {
               {durationMs > 15_000 && <p className={css.warn}>GIF 适合十几秒以内的片段，较长的内容文件会很大。</p>}
             </>
           )}
-          {kind === 'audio' && <Field label="格式"><Select label="音频格式" value={options.format as 'mp3'} options={audioFormats.map((value) => ({ value, label: value }))} onChange={(audioFormat) => set({ audioFormat })} /></Field>}
-          {(kind === 'video' || options.format === 'mp3') && <Field label="音质"><Select label="音质" value={String(prefs.audioKbps)} options={[128, 192, 256, 320].map((v) => ({ value: String(v), label: `${v} kbps` }))} onChange={(v) => set({ audioKbps: Number(v) })} /></Field>}
+          {audio && <Field label="格式"><Select label="音频格式" value={options.format as AudioFormat} options={audioFormats.map((value) => ({ value, label: AUDIO_LABELS[value] }))} onChange={(audioFormat) => set({ audioFormat })} /></Field>}
+          {(kind === 'video' || (audio && options.format !== 'wav')) && <Field label="音质"><Select label="音质" value={String(prefs.audioKbps)} options={[128, 192, 256, 320].map((v) => ({ value: String(v), label: `${v} kbps` }))} onChange={(v) => set({ audioKbps: Number(v) })} /></Field>}
+          {audio && <Field label="采样率"><Select label="采样率" value={String(prefs.sampleRate)} options={[{ value: '48000', label: '48 kHz（视频常用）' }, { value: '44100', label: '44.1 kHz（音乐常用）' }]} onChange={(v) => set({ sampleRate: Number(v) as 44100 })} /></Field>}
+          {audio && <Field label="声道"><Segmented label="声道" value={String(prefs.channels)} options={[{ value: '2', label: '立体声' }, { value: '1', label: '单声道' }]} onChange={(v) => set({ channels: Number(v) as 1 })} /></Field>}
+          {kind === 'video' && options.format === 'mp4' && caps?.audioCodecs.mp4 === 'opus' && <p className={css.warn}>这个浏览器不能编码 AAC，MP4 的声音会用 Opus，部分播放器里可能没有声音。换到 Windows 或 Mac 的 Chrome 里导出可避免。</p>}
         </div>
       </div>
     </Dialog>

@@ -1,12 +1,14 @@
-import { call, clipBox, clipEnd, evaluateClip, formatTimecode, isPictureClip, isVisualClip, type Clip, type VisualClip } from '@opencut/core';
-import { Camera, ChevronsLeft, ChevronsRight, Gauge, Grid3x3, Maximize, Play, Repeat, SquareDashed, StepBack, StepForward } from 'lucide-react';
+import { clipBox, clipEnd, formatTimecode, isPictureClip, isVisualClip, type Clip, type VisualClip } from '@opencut/core';
+import { Camera, ChevronsLeft, ChevronsRight, Crosshair, Gauge, Grid3x3, Maximize, Play, Repeat, SquareDashed, StepBack, StepForward } from 'lucide-react';
 import { captureFrame } from '@/app/capture.ts';
 import { services } from '@/app/services.ts';
 import type { ActionDef } from '@/contracts';
 import { dispatchAll, editorStore, playbackStore, selectedClips } from '@/store';
 import { toast } from '@/ui';
 import { downloadBlob } from '../lib/download.ts';
-import { coverFactor, tidyAll } from '../lib/gesture.ts';
+import { coverFactor } from '../lib/gesture.ts';
+import { shownClip, transformCall } from '../lib/place.ts';
+import { canFollow, startTargeting } from '../lib/targets.ts';
 import { prefsStore, sessionStore } from '../state.ts';
 import { markIn, markOut, watchedAsset } from './asset-range.ts';
 import { contentSize } from './canvas-items.ts';
@@ -22,19 +24,19 @@ export function fitClips(clips: readonly VisualClip[], mode: 'contain' | 'cover'
   const { draft } = editorStore.getState(), pictures = clips.filter(isPictureClip);
   if (!pictures.length) return;
   dispatchAll(pictures.map((clip) => {
-    const at = timeWithin(clip), now = evaluateClip(clip, at - clip.startMs);
+    const at = timeWithin(clip), now = shownClip(clip, at);
     const box = clipBox({ ...now, transform: { ...now.transform, scale: 1, x: 0, y: 0, stretchX: 1, stretchY: 1 } }, draft.canvas, contentSize(draft, now));
     const r = (box.rotation * Math.PI) / 180, c = Math.abs(Math.cos(r)), s = Math.abs(Math.sin(r));
     const contain = Math.min(draft.canvas.width / (box.width * c + box.height * s), draft.canvas.height / (box.width * s + box.height * c));
-    return call('set_properties', { clipIds: [clip.id], atMs: at, properties: tidyAll({ 'transform.x': 0, 'transform.y': 0, 'transform.stretchX': 1, 'transform.stretchY': 1, 'transform.scale': mode === 'cover' ? coverFactor(box, draft.canvas) : contain }) });
+    return transformCall(clip, { x: 0, y: 0, stretchX: 1, stretchY: 1, scale: mode === 'cover' ? coverFactor(box, draft.canvas) : contain }, at);
   }), { label: mode === 'cover' ? '填满画布' : '适应画布' });
 }
 function nudge(dx: number, dy: number): void {
   const { canvas } = editorStore.getState().draft, clips = visualSelection();
   if (!clips.length) return;
   dispatchAll(clips.map((clip) => {
-    const at = timeWithin(clip), { transform } = evaluateClip(clip, at - clip.startMs);
-    return call('set_properties', { clipIds: [clip.id], atMs: at, properties: tidyAll({ 'transform.x': transform.x + dx / canvas.width, 'transform.y': transform.y + dy / canvas.height }) });
+    const at = timeWithin(clip), { transform } = shownClip(clip, at);
+    return transformCall(clip, { x: transform.x + dx / canvas.width, y: transform.y + dy / canvas.height }, at);
   }), { mergeKey: 'nudge', label: '微调位置' });
 }
 export async function saveFrame(): Promise<void> {
@@ -77,6 +79,7 @@ export const playerActions: ActionDef[] = [
 
   { id: 'player.fit', title: '适应画布', group: '画布', order: 1, placements: ['clipMenu'], visible: () => selectedClips().some(isPictureClip), run: () => fitClips(visualSelection(), 'contain') },
   { id: 'player.cover', title: '填满画布', group: '画布', order: 2, placements: ['clipMenu'], visible: () => selectedClips().some(isPictureClip), run: () => fitClips(visualSelection(), 'cover') },
+  { id: 'player.track', title: '跟踪画面目标…', icon: Crosshair, group: '画布', order: 2.5, placements: ['clipMenu'], visible: () => { const c = selectedClips(); return c.length === 1 && canFollow(c[0]!); }, run: () => startTargeting(selectedClips()[0]!.id) },
   { id: 'player.nudgeLeft', title: '左移 1 像素', keys: ['Mod+ArrowLeft'], group: '画布', order: 3, enabled: hasVisual, run: () => nudge(-1, 0) },
   { id: 'player.nudgeRight', title: '右移 1 像素', keys: ['Mod+ArrowRight'], group: '画布', order: 4, enabled: hasVisual, run: () => nudge(1, 0) },
   { id: 'player.nudgeUp', title: '上移 1 像素', keys: ['Mod+ArrowUp'], group: '画布', order: 5, enabled: hasVisual, run: () => nudge(0, -1) },

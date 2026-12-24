@@ -5,6 +5,7 @@ import { formatKeys } from '@/app/shortcuts.ts';
 import type { ActionDef } from '@/contracts';
 import { headTime, useEditor, usePlayback, useUi, timelineDuration } from '@/store';
 import { IconButton, Slider } from '@/ui';
+import { Coach } from './coach.tsx';
 import { HEAD_W, zoomRange } from './geometry.ts';
 import { prefs, view, zoomTo } from './view.ts';
 import css from './timeline.module.css';
@@ -30,6 +31,8 @@ export const Toolbar = memo(function Toolbar() {
     <div className={css.toolbar} role="toolbar" aria-label="时间线工具栏">
       {left.map((ids, i) => <Fragment key={i}>{i > 0 && <i className={css.gap} />}{buttons(ids)}</Fragment>)}
       {extra.length > 0 && <><i className={css.gap} />{extra.map((a) => <ActionButton key={a.id} action={a} />)}</>}
+      <span className={css.spacer} />
+      <Coach />
       <span className={css.spacer} />
       {buttons(TOGGLES)}
       <i className={css.gap} />

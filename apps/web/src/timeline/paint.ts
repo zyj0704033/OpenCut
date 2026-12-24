@@ -1,14 +1,18 @@
 import { clipToSourceTime, evaluateGain, evaluateProperty, isTimedClip, type Asset, type Clip, type Draft, type TimedClip } from '@opencut/core';
 import type { Waveform } from '@/contracts';
-import { LABEL_H, WAVE_H, filmTiles, volumeToLevel } from './geometry.ts';
+import { LABEL_H, filmTiles, volumeToLevel, waveHeight } from './geometry.ts';
 import { pictureAt, thumbnail, waveform } from './media.ts';
 
 export interface PaintArea { /** 片段内可见范围，像素 */ from: number; to: number; height: number; pxPerMs: number; /** 正在缩放时只用现成缩略图，停下再补 */ settled: boolean }
 
 /** 视频片段是否显示自带声音的波形 */
 export const showsWave = (clip: Clip, asset: Asset | undefined): boolean => clip.type === 'video' && !clip.audioDetached && clip.freezeMs === null && Boolean(asset?.hasAudio);
-/** 音频片段波形区的上下边界 */
-export const audioArea = (height: number): { top: number; bottom: number } => ({ top: LABEL_H + 1, bottom: height - 2 });
+/** 音量线所在区域的上下边界：音频片段为整个波形区，视频片段为底部波形条；没有可调的声音时为 null */
+export function volumeArea(clip: Clip, asset: Asset | undefined, height: number): { top: number; bottom: number } | null {
+  if (clip.type === 'audio') return { top: LABEL_H + 1, bottom: height - 2 };
+  const wave = showsWave(clip, asset) ? waveHeight(height) : 0;
+  return wave ? { top: height - wave + 2, bottom: height - 2 } : null;
+}
 
 /** 画缩略图条、波形、音量线等。返回 false 表示有素材数据未就绪，稍后应重画 */
 export function paintClip(canvas: HTMLCanvasElement, draft: Draft, clip: Clip, area: PaintArea): boolean {
@@ -22,13 +26,16 @@ export function paintClip(canvas: HTMLCanvasElement, draft: Draft, clip: Clip, a
   const asset = 'assetId' in clip ? draft.assets[clip.assetId] : undefined;
   if (clip.type === 'audio') return paintAudio(g, clip, asset, area);
   if (clip.type !== 'video' && clip.type !== 'image' && clip.type !== 'compound') return true;
-  const wave = showsWave(clip, asset);
-  let ready = paintFilm(g, draft, clip, area, area.height - (wave ? WAVE_H : 0), dpr);
-  if (wave && clip.type === 'video') {
-    const top = area.height - WAVE_H, data = waveform(asset!, area.settled);
+  const strip = volumeArea(clip, asset, area.height);
+  let ready = paintFilm(g, draft, clip, area, strip ? strip.top - 2 : area.height, dpr);
+  if (strip && clip.type === 'video') {
+    const top = strip.top - 2, { wave: data, whole } = waveform(asset!, area.settled);
     g.fillStyle = 'rgb(8 36 40 / 0.92)';
-    g.fillRect(area.from, top, width, WAVE_H);
-    if (data) paintWave(g, clip, data, area, top + 1, area.height, false, clip.audio.muted ? 'rgb(255 255 255 / 0.18)' : '#5fd0c5'); else ready = false;
+    g.fillRect(area.from, top, width, area.height - top);
+    if (data) paintWave(g, clip, data, area, top + 1, area.height, false, clip.audio.muted ? 'rgb(255 255 255 / 0.18)' : '#4fb9af');
+    if (!whole) ready = false;
+    paintFades(g, clip, area, top, area.height);
+    paintVolume(g, clip, strip, area);
   }
   return ready;
 }
@@ -87,22 +94,26 @@ function paintWave(g: CanvasRenderingContext2D, clip: TimedClip, wave: Waveform,
   g.fill();
 }
 
-function paintAudio(g: CanvasRenderingContext2D, clip: Extract<Clip, { type: 'audio' }>, asset: Asset | undefined, area: PaintArea): boolean {
-  const { from, to, height, pxPerMs } = area, { top, bottom } = audioArea(height), data = asset && waveform(asset, area.settled);
-  if (data) paintWave(g, clip, data, area, top, bottom, true, clip.audio.muted ? 'rgb(255 255 255 / 0.22)' : '#7db9f2');
-  const width = clip.durationMs * pxPerMs, fadeIn = clip.audio.fadeInMs * pxPerMs, fadeOut = clip.audio.fadeOutMs * pxPerMs;
-  // 淡入淡出：压暗被削弱的一角
+/** 淡入淡出：压暗被削弱的一角 */
+function paintFades(g: CanvasRenderingContext2D, clip: TimedClip, area: PaintArea, top: number, bottom: number): void {
+  const width = clip.durationMs * area.pxPerMs, fadeIn = clip.audio.fadeInMs * area.pxPerMs, fadeOut = clip.audio.fadeOutMs * area.pxPerMs;
   g.fillStyle = 'rgb(5 14 24 / 0.55)';
-  for (const [edge, inner] of [[0, fadeIn], [width, width - fadeOut]] as const) if (edge !== inner) { g.beginPath(); g.moveTo(edge, LABEL_H); g.lineTo(inner, LABEL_H); g.quadraticCurveTo((edge + inner) / 2, LABEL_H + (bottom - LABEL_H) * 0.15, edge, bottom + 2); g.closePath(); g.fill(); }
-  // 音量线
-  g.strokeStyle = clip.audio.muted ? 'rgb(255 255 255 / 0.3)' : 'rgb(255 255 255 / 0.85)'; g.lineWidth = 1;
+  for (const [edge, inner] of [[0, fadeIn], [width, width - fadeOut]] as const) if (edge !== inner) { g.beginPath(); g.moveTo(edge, top); g.lineTo(inner, top); g.quadraticCurveTo((edge + inner) / 2, top + (bottom - top) * 0.15, edge, bottom); g.closePath(); g.fill(); }
+}
+function paintVolume(g: CanvasRenderingContext2D, clip: TimedClip, zone: { top: number; bottom: number }, { from, to, pxPerMs }: PaintArea): void {
+  const y = (x: number) => volumeLineY(clip, x / pxPerMs, zone);
   g.beginPath();
-  const y = (x: number) => volumeLineY(clip, x / pxPerMs, height);
   if (clip.keyframes['audio.volume']) for (let x = Math.floor(from); x <= to; x += 2) g.lineTo(x, y(x)); else { g.moveTo(from, Math.round(y(0)) + 0.5); g.lineTo(to, Math.round(y(0)) + 0.5); }
-  g.stroke();
-  return Boolean(data) || !asset;
+  // 深色衬底：压在波形上也看得清
+  g.strokeStyle = 'rgb(0 0 0 / 0.45)'; g.lineWidth = 3; g.stroke();
+  g.strokeStyle = clip.audio.muted ? 'rgb(255 255 255 / 0.35)' : 'rgb(255 255 255 / 0.9)'; g.lineWidth = 1; g.stroke();
 }
-export function volumeLineY(clip: Clip, localMs: number, height: number): number {
-  const { top, bottom } = audioArea(height);
-  return isTimedClip(clip) ? bottom - volumeToLevel(evaluateProperty(clip, 'audio.volume', localMs)) * (bottom - top) : bottom;
+function paintAudio(g: CanvasRenderingContext2D, clip: Extract<Clip, { type: 'audio' }>, asset: Asset | undefined, area: PaintArea): boolean {
+  const zone = volumeArea(clip, asset, area.height)!, data = asset && waveform(asset, area.settled);
+  if (data?.wave) paintWave(g, clip, data.wave, area, zone.top, zone.bottom, true, clip.audio.muted ? 'rgb(255 255 255 / 0.22)' : '#7db9f2');
+  paintFades(g, clip, area, LABEL_H, zone.bottom + 2);
+  paintVolume(g, clip, zone, area);
+  return !data || data.whole;
 }
+export const volumeLineY = (clip: Clip, localMs: number, zone: { top: number; bottom: number }): number =>
+  (isTimedClip(clip) ? zone.bottom - volumeToLevel(evaluateProperty(clip, 'audio.volume', localMs)) * (zone.bottom - zone.top) : zone.bottom);

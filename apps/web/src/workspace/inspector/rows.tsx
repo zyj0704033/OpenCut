@@ -33,17 +33,19 @@ export function KeyframeToggle({ clips, paths, label = '' }: { clips: readonly C
       dispatchAll(here.flatMap((c) => paths.flatMap((path) => { const k = frameAt(c, path, timeMs, fps); return k ? [call('remove_keyframes', { clipId: c.id, path, timeMs: k.timeMs })] : []; })), { label: '删除关键帧' });
     } else dispatchAll(here.map((c) => call('add_keyframes', { clipId: c.id, keyframes: paths.map((path) => ({ path, timeMs: Math.min(c.durationMs, Math.round(timeMs - c.startMs)) })) })), { label: '添加关键帧' });
   };
-  const jump = (direction: 1 | -1) => {
-    const now = playbackStore.getState().timeMs - clip.startMs, half = 500 / fps;
-    const times = [...new Set(paths.flatMap((p) => keyframesOf(clip, p)?.map((k) => k.timeMs) ?? []))].filter((t) => t >= 0 && t <= clip.durationMs && (direction > 0 ? t > now + half : t < now - half)).sort((a, b) => a - b);
-    const to = direction > 0 ? times[0] : times[times.length - 1];
-    if (to !== undefined) void services().media.player.seek(clip.startMs + to);
+  /** 播放头某一侧最近的关键帧 */
+  const nearest = (direction: 1 | -1, timeMs: number): number | undefined => {
+    const now = timeMs - clip.startMs, half = 500 / fps;
+    const times = paths.flatMap((p) => keyframesOf(clip, p)?.map((k) => k.timeMs) ?? []).filter((t) => t >= 0 && t <= clip.durationMs && (direction > 0 ? t > now + half : t < now - half));
+    return times.length ? (direction > 0 ? Math.min(...times) : Math.max(...times)) : undefined;
   };
+  const sides = usePlayback((s) => `${nearest(-1, s.timeMs) !== undefined ? 1 : 0}${nearest(1, s.timeMs) !== undefined ? 1 : 0}`).split('').map((v) => v === '1');
+  const jump = (direction: 1 | -1) => { const to = nearest(direction, playbackStore.getState().timeMs); if (to !== undefined) void services().media.player.seek(clip.startMs + to); };
   return (
     <span className={css.keyframe} data-state={state}>
-      {state !== 'none' && <button type="button" className={css.jump} aria-label="上一个关键帧" onClick={() => jump(-1)}><ChevronLeft size={11} /></button>}
+      {state === 'none' ? <i /> : <button type="button" className={css.jump} aria-label="上一个关键帧" title="上一个关键帧" disabled={!sides[0]} onClick={() => jump(-1)}><ChevronLeft size={11} /></button>}
       <Tooltip text={state === 'on' ? '删除此处关键帧' : '在播放头处添加关键帧'}><button type="button" className={css.diamond} aria-label={`${label}关键帧`} aria-pressed={state === 'on'} onClick={toggle}><svg width="11" height="11" viewBox="0 0 11 11"><path d="M5.5 0.9 10.1 5.5 5.5 10.1 0.9 5.5Z" strokeWidth="1.2" stroke="currentColor" strokeLinejoin="round" /></svg></button></Tooltip>
-      {state !== 'none' && <button type="button" className={css.jump} aria-label="下一个关键帧" onClick={() => jump(1)}><ChevronRight size={11} /></button>}
+      {state === 'none' ? <i /> : <button type="button" className={css.jump} aria-label="下一个关键帧" title="下一个关键帧" disabled={!sides[1]} onClick={() => jump(1)}><ChevronRight size={11} /></button>}
     </span>
   );
 }

@@ -32,7 +32,14 @@ export function thumbnail(asset: Asset, ms: number, height: number, request = tr
   for (const x of list) if (usable(x.image) && (!best || Math.abs(x.ms - ms) < Math.abs(best.ms - ms))) best = x;
   return { image: best?.image ?? null, exact: false };
 }
-export function waveform(asset: Asset, request = true): Waveform | null { return request ? services().media.peekWaveform(asset) : null; }
+const analysed = new Set<string>();
+/** 已有的波形。较长的声音边分析边给出前半段，whole 为 false 时稍后还要重画 */
+export function waveform(asset: Asset, request = true): { wave: Waveform | null; whole: boolean } {
+  if (!request) return { wave: null, whole: false };
+  const { media } = services();
+  if (!analysed.has(asset.id)) void media.getWaveform(asset).then((w) => { if (w) analysed.add(asset.id); });
+  return { wave: media.peekWaveform(asset), whole: analysed.has(asset.id) };
+}
 
 // ---------- 绘制调度 ----------
 

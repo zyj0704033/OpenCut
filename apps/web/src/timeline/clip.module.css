@@ -48,6 +48,7 @@
 .anim[data-slot='out'] { background: #ffb547; }
 .anim[data-slot='loop'] { background: repeating-linear-gradient(90deg, #8f8bff 0 6px, transparent 6px 9px); }
 .beats { position: absolute; bottom: 0; height: 8px; pointer-events: none; overflow: visible; }
+.beats:not([data-own]) { opacity: 0.5; }
 .beats > path { stroke: var(--keyframe); stroke-width: 4.5; stroke-linecap: round; fill: none; }
 
 .key { position: absolute; width: 9px; height: 9px; translate: -50% -50%; z-index: 4; cursor: pointer; }

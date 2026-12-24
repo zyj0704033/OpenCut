@@ -6,9 +6,10 @@ export interface UiState {
   leftPanel: string;
   inspectorTab: string | null;
   sidePanel: string | null;
-  leftWidth: number;
-  rightWidth: number;
-  timelineHeight: number;
+  /** 面板尺寸，null 为随窗口大小自动决定；用户拖过分隔条后才记数值 */
+  leftWidth: number | null;
+  rightWidth: number | null;
+  timelineHeight: number | null;
   /** 时间线缩放：每秒像素 */
   pxPerSecond: number;
   snapping: boolean;
@@ -18,10 +19,14 @@ export interface UiState {
   set(patch: Partial<Omit<UiState, 'set'>>): void;
 }
 export const uiStore = create<UiState>()(persist((set) => ({
-  leftPanel: 'media', inspectorTab: null, sidePanel: null, leftWidth: 400, rightWidth: 340, timelineHeight: 330,
+  leftPanel: 'media', inspectorTab: null, sidePanel: null, leftWidth: null, rightWidth: null, timelineHeight: null,
   pxPerSecond: 60, snapping: true, favorites: [], recents: [],
   set: (patch) => set(patch),
-}), { name: 'opencut-ui', version: 1 }));
+}), {
+  name: 'opencut-ui', version: 2,
+  // 第 1 版总会写入尺寸：等于旧默认值的视为没有调过
+  migrate: (old, version) => { const s = old as UiState; return version < 2 ? { ...s, leftWidth: s.leftWidth === 400 ? null : s.leftWidth, rightWidth: s.rightWidth === 340 ? null : s.rightWidth, timelineHeight: s.timelineHeight === 330 ? null : s.timelineHeight } : s; },
+}));
 export const useUi = uiStore;
 
 export function toggleFavorite(id: string): void {

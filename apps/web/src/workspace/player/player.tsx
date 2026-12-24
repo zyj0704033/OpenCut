@@ -1,5 +1,5 @@
 import { formatTimecode, type Asset } from '@opencut/core';
-import { ArrowRightToLine, ArrowLeftToLine, Camera, Eye, Maximize, Minimize, Pause, Play, Plus, Settings2, StepBack, StepForward, Volume1, Volume2, VolumeX, X } from 'lucide-react';
+import { ArrowRightToLine, ArrowLeftToLine, Camera, Check, Eye, Maximize, Minimize, Pause, Play, Plus, Settings2, StepBack, StepForward, Volume1, Volume2, VolumeX, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { dragStore, insertCalls, insertItems } from '@/app/insert.ts';
 import { importFiles } from '@/app/import.ts';
@@ -118,13 +118,20 @@ function AssetBar({ asset, fps }: { asset: Asset; fps: number }) {
   );
 }
 
+const GUIDE = [['导入素材', '视频、照片、音乐都可以'], ['放到时间线', '点素材上的 +，或拖到下方'], ['剪辑并导出', '分割、删减，再加文字和音乐']] as const;
+/** 空草稿时的三步说明，标出现在该做哪一步 */
+function Guide() {
+  const step = useEditor((s) => (Object.values(s.draft.assets).some((a) => ['video', 'image', 'audio'].includes(a.type)) ? 1 : 0));
+  return <ol className={css.guideSteps} data-testid="guide" aria-label="开始剪辑的步骤">{GUIDE.map(([title, text], i) => <li key={title} data-now={i === step || undefined} data-done={i < step || undefined}><i>{i < step ? <Check size={13} strokeWidth={3} /> : i + 1}</i><b>{title}</b><span>{text}</span></li>)}</ol>;
+}
+
 export function Player() {
   const stage = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null);
   const [area, setArea] = useState({ width: 0, height: 0 }), [fullscreen, setFullscreen] = useState(false), [idle, setIdle] = useState(false), [dropping, setDropping] = useState(false);
   const canvas = useEditor((s) => s.draft.canvas), monitor = useEditor((s) => s.monitor), asset = useEditor((s) => (s.monitor.kind === 'asset' ? s.draft.assets[s.monitor.assetId] : undefined));
   const empty = useEditor((s) => s.monitor.kind === 'timeline' && s.draft.tracks.every((t) => !t.clips.length));
   const playing = usePlayback((s) => s.playing), durationMs = usePlayback((s) => s.durationMs), rate = usePlayback((s) => s.rate), buffering = usePlayback((s) => s.buffering), scrubbing = usePlayback((s) => s.scrubMs !== null);
-  const zoom = useSession((s) => s.zoom), pan = useSession((s) => s.pan), grid = usePrefs((s) => s.guideGrid), safe = usePrefs((s) => s.safeArea), smooth = usePrefs((s) => s.smoothPreview);
+  const zoom = useSession((s) => s.zoom), pan = useSession((s) => s.pan), grid = usePrefs((s) => s.guideGrid), safe = usePrefs((s) => s.safeArea), smooth = usePrefs((s) => s.smoothPreview), targeting = useSession((s) => s.targeting !== null);
 
   useEffect(() => {
     const observer = new ResizeObserver(([e]) => setArea({ width: e!.contentRect.width, height: e!.contentRect.height }));
@@ -219,9 +226,9 @@ export function Player() {
         <div ref={host} className={css.canvas} style={{ left: origin.x, top: origin.y, width, height }} />
         {grid && !fullscreen && <div className={css.grid} style={{ left: origin.x, top: origin.y, width, height }} />}
         {safe && !fullscreen && <div className={css.safe} style={{ left: origin.x, top: origin.y, width, height }}><i /><i /></div>}
-        {area.width > 0 && !fullscreen && <div style={scrubbing ? { visibility: 'hidden' } : undefined}><CanvasOverlay origin={origin} scale={scale} area={area} /></div>}
+        {area.width > 0 && !fullscreen && <div style={scrubbing && !targeting ? { visibility: 'hidden' } : undefined}><CanvasOverlay origin={origin} scale={scale} area={area} /></div>}
         {fullscreen && <div className={css.fullHit} onClick={() => controller().toggle()} onDoubleClick={toggleFullscreen} />}
-        {empty && !dropping && <div className={css.hint}>把素材拖到时间线，开始剪辑</div>}
+        {empty && !dropping && !fullscreen && <Guide />}
         {dropping && <div className={css.hint} data-drop>松开添加到时间线</div>}
         {playing && buffering && <span className={css.buffering}><Spinner /></span>}
       </div>

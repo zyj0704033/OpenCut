@@ -5,9 +5,9 @@ import { Button, IconButton, Input } from './basic.tsx';
 /** 模态对话框 */
 export function Dialog({ title, children, footer, width = 440, onClose, dismissible = true }: { title: string; children: ReactNode; footer?: ReactNode; width?: number; onClose(): void; /** false 时禁止点背景和 Esc 关闭，如导出进行中 */ dismissible?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { const el = ref.current!; el.showModal(); return () => el.close(); }, []);
+  useEffect(() => { const el = ref.current!; el.showModal(); /* 没有指定初始焦点时不要落在关闭按钮上 */ if (document.activeElement?.closest('.ui-dialog-head')) el.focus(); return () => el.close(); }, []);
   return (
-    <dialog ref={ref} className="ui-dialog" role="dialog" aria-modal="true" aria-label={title} style={{ width }}
+    <dialog ref={ref} tabIndex={-1} className="ui-dialog" role="dialog" aria-modal="true" aria-label={title} style={{ width }}
       onCancel={(e) => { e.preventDefault(); if (dismissible) onClose(); }} onPointerDown={(e) => { if (dismissible && e.target === ref.current) onClose(); }}>
       <div className="ui-dialog-head"><h2>{title}</h2>{dismissible && <IconButton icon={X} label="关闭" onClick={onClose} />}</div>
       <div className="ui-dialog-body">{children}</div>

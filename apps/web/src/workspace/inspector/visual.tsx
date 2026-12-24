@@ -1,6 +1,6 @@
 import {
-  BLEND_MODES, BLEND_MODE_LABELS, ChromaKeySchema, CutoutSchema, boxBounds, call, catalog, clipBox, evaluateClip, isPictureClip, isVisualClip,
-  type Background, type BlendMode, type Clip, type CommandCall, type Cutout, type Mask, type PictureClip, type VisualClip,
+  BLEND_MODES, BLEND_MODE_LABELS, ChromaKeySchema, CutoutSchema, boxBounds, call, clipBox, isPictureClip, isVisualClip,
+  type Background, type BlendMode, type Clip, type CommandCall, type Cutout, type PictureClip, type VisualClip,
 } from '@opencut/core';
 import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, Crop, Expand, FlipHorizontal2, FlipVertical2, ImagePlus, Maximize, Pipette, RotateCcwSquare, Shrink, type LucideIcon,
@@ -9,15 +9,18 @@ import { useState } from 'react';
 import { importFiles, pickFiles } from '@/app/import.ts';
 import { cancelPreview, dispatch, dispatchAll, editorStore, preview, useEditor } from '@/store';
 import { Button, ColorField, IconButton, NumberField, Section, Segmented, Select, Switch } from '@/ui';
-import { alignDelta, tidyAll, type Align } from '../lib/gesture.ts';
+import { alignDelta, type Align } from '../lib/gesture.ts';
 import { openCrop } from '../player/crop-dialog.tsx';
 import { fitClips, timeWithin } from '../player/actions.ts';
 import { contentSize, isMainClip } from '../player/canvas-items.ts';
 import { sessionStore, useSession, type VisualPage } from '../state.ts';
 import { propertyCalls, resetProperties, setProperties, useLiveEdit } from './edit.ts';
+import { shownClip, transformCall } from '../lib/place.ts';
 import { AssetThumb } from '../media/asset-thumb.tsx';
+import { BeautyPage } from './beauty.tsx';
+import { MaskPage } from './masks.tsx';
+import { FollowSection, StabilizeSection, TargetsSection } from './motion.tsx';
 import { KeyframeToggle, PropertyRow, Row, ValueRow, useProperty } from './rows.tsx';
-import { ResourceGrid } from './resource-grid.tsx';
 import css from './inspector.module.css';
 
 type TabProps = { clips: readonly Clip[] };
@@ -27,8 +30,9 @@ export function VisualTab({ clips }: TabProps) {
   const page = useSession((s) => s.visualPage), pictures = clips.every(isPictureClip) ? (clips as readonly PictureClip[]) : null;
   // 画布背景只对主轨片段有意义
   const onMain = useEditor((s) => s.sequenceId && Boolean(pictures) && clips.every((c) => isMainClip(c.id)));
+  const faces = pictures?.every((c) => c.type !== 'compound') ?? false;
   if (!pictures) return <BasicPage clips={clips as readonly VisualClip[]} />;
-  const pages: { value: VisualPage; label: string }[] = [{ value: 'basic', label: '基础' }, { value: 'cutout', label: '抠像' }, { value: 'mask', label: '蒙版' }, ...(onMain ? [{ value: 'background' as const, label: '背景' }] : [])];
+  const pages: { value: VisualPage; label: string }[] = [{ value: 'basic', label: '基础' }, { value: 'cutout', label: '抠像' }, { value: 'mask', label: '蒙版' }, ...(faces ? [{ value: 'beauty' as const, label: '美颜' }] : []), ...(onMain ? [{ value: 'background' as const, label: '背景' }] : [])];
   const current = pages.some((p) => p.value === page) ? page : 'basic';
   return (
     <>
@@ -36,6 +40,7 @@ export function VisualTab({ clips }: TabProps) {
       {current === 'basic' && <BasicPage clips={pictures} />}
       {current === 'cutout' && <CutoutPage clips={pictures} />}
       {current === 'mask' && <MaskPage clips={pictures} />}
+      {current === 'beauty' && <BeautyPage clips={pictures} />}
       {current === 'background' && <BackgroundPage clips={pictures} />}
     </>
   );
@@ -53,11 +58,11 @@ function BasicPage({ clips }: { clips: readonly VisualClip[] }) {
   const align = (to: Align) => {
     const { draft } = editorStore.getState();
     dispatchAll(clips.map((clip) => {
-      const at = timeWithin(clip), now = evaluateClip(clip, at - clip.startMs), d = alignDelta(boxBounds(clipBox(now, draft.canvas, contentSize(draft, now))), draft.canvas, to);
-      return call('set_properties', { clipIds: [clip.id], atMs: at, properties: tidyAll({ 'transform.x': now.transform.x + d.x / draft.canvas.width, 'transform.y': now.transform.y + d.y / draft.canvas.height }) });
+      const at = timeWithin(clip), now = shownClip(clip, at), d = alignDelta(boxBounds(clipBox(now, draft.canvas, contentSize(draft, now))), draft.canvas, to);
+      return transformCall(clip, { x: now.transform.x + d.x / draft.canvas.width, y: now.transform.y + d.y / draft.canvas.height }, at);
     }), { label: '对齐' });
   };
-  const turn = () => dispatchAll(clips.map((clip) => { const at = timeWithin(clip); return call('set_properties', { clipIds: [clip.id], atMs: at, properties: { 'transform.rotation': evaluateClip(clip, at - clip.startMs).transform.rotation - 90 } }); }), { label: '旋转 90°' });
+  const turn = () => dispatchAll(clips.map((clip) => { const at = timeWithin(clip); return transformCall(clip, { rotation: shownClip(clip, at).transform.rotation - 90 }, at); }), { label: '旋转 90°' });
   const flip = (axis: 'horizontal' | 'vertical') => setProperties(clips, { [`flip.${axis}`]: !('flip' in first && first.flip[axis]) }, axis === 'horizontal' ? '水平翻转' : '垂直翻转');
   const tools: ([LucideIcon, string, () => void, boolean?] | null)[] = [
     ...(clips.every((c) => 'flip' in c) ? [[FlipHorizontal2, '水平翻转', () => flip('horizontal'), 'flip' in first && first.flip.horizontal], [FlipVertical2, '垂直翻转', () => flip('vertical'), 'flip' in first && first.flip.vertical]] as [LucideIcon, string, () => void, boolean][] : []),
@@ -87,6 +92,9 @@ function BasicPage({ clips }: { clips: readonly VisualClip[] }) {
           <Button block icon={Crop} disabled={clips.length > 1} onClick={() => openCrop(first.id)}>裁剪画面</Button>
         </Section>
       )}
+      {clips.length === 1 && <FollowSection clip={first} />}
+      <StabilizeSection clips={clips} />
+      {clips.length === 1 && <TargetsSection clip={first} />}
     </>
   );
 }
@@ -142,32 +150,6 @@ function CutoutPage({ clips }: { clips: readonly PictureClip[] }) {
 function ChromaColor({ clips, value }: { clips: readonly Clip[]; value: string }) {
   const live = useLiveEdit<string>((v) => propertyCalls(clips, { 'chromaKey.color': v }), '抠除颜色');
   return <ColorField label="抠除颜色" value={value} {...live} />;
-}
-
-// ---------- 蒙版 ----------
-
-const MASK_KEYS = ['x', 'y', 'width', 'height', 'rotation', 'feather'] as const;
-function MaskPage({ clips }: { clips: readonly PictureClip[] }) {
-  const clip = clips[0]!, ids = clips.map((c) => c.id), mask: Mask | null = clip.masks[0] ?? null, masked = clips.filter((c) => c.masks.length), resource = mask ? catalog.getOf('mask', mask.resourceId) : undefined;
-  const canvas = useEditor((s) => s.draft.canvas), linear = mask?.resourceId === 'mask_linear', band = mask?.resourceId === 'mask_mirror';
-  return (
-    <>
-      <div className={css.block}><ResourceGrid resources={catalog.list('mask')} activeId={mask?.resourceId ?? null} onPick={(resourceId) => dispatch('set_mask', { clipIds: ids, mask: { resourceId } }, { label: `蒙版：${catalog.get(resourceId)!.name}` })} onNone={() => mask && dispatch('set_mask', { clipIds: ids, mask: null }, { label: '移除蒙版' })} /></div>
-      {mask && (
-        <Section title={`${resource?.name ?? ''}蒙版`} actions={<><button type="button" className={css.textAction} onClick={() => dispatchAll([call('set_mask', { clipIds: masked.map((c) => c.id), mask: null }), call('set_mask', { clipIds: masked.map((c) => c.id), mask: { resourceId: mask.resourceId } })], { label: '重置蒙版' })}>重置</button><KeyframeToggle clips={masked} paths={MASK_KEYS.map((k) => `masks.0.${k}`)} label="蒙版" /></>}>
-          <PropertyRow clips={masked} path="masks.0.x" label="位置 X" range={[-0.5, 0.5]} unit={{ factor: canvas.width, digits: 0 }} />
-          <PropertyRow clips={masked} path="masks.0.y" label="位置 Y" range={[-0.5, 0.5]} unit={{ factor: canvas.height, digits: 0 }} />
-          <PropertyRow clips={masked} path="masks.0.rotation" label="旋转" range={[-180, 180]} />
-          {!linear && !band && <PropertyRow clips={masked} path="masks.0.width" label="宽度" range={[0, 1.5]} />}
-          {!linear && <PropertyRow clips={masked} path="masks.0.height" label={band ? '间距' : '高度'} range={[0, 1.5]} />}
-          <PropertyRow clips={masked} path="masks.0.feather" />
-          {resource?.supportsRoundness && <PropertyRow clips={masked} path="masks.0.roundness" />}
-          <PropertyRow clips={masked} path="masks.0.invert" label="反转" />
-          <p className={css.tip}>也可以直接在画面上拖动蒙版、改大小、旋转和羽化。</p>
-        </Section>
-      )}
-    </>
-  );
 }
 
 // ---------- 背景 ----------

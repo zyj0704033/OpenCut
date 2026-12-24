@@ -1,16 +1,19 @@
-import { call, isPictureClip, snapBox, type CommandCall, type Guide, type Point, type Size, type VisualClip } from '@opencut/core';
+import { call, isPictureClip, snapBox, type CommandCall, type Guide, type Point, type Size, type Transform, type VisualClip } from '@opencut/core';
 import { RotateCw } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { actionsFor } from '@/app/registry.ts';
 import { services } from '@/app/services.ts';
+import { isMac } from '@/app/shortcuts.ts';
 import { clearSelection, editorStore, enterCompound, playbackStore, selectClips, uiStore, useEditor, usePlayback, useUi } from '@/store';
 import { actionItems, openContextMenu } from '@/ui';
 import { startDrag } from '../lib/drag.ts';
-import { normalizeDegrees, rotateTo, scaleFactor, sideFactor, tidy, tidyAll, type Side } from '../lib/gesture.ts';
+import { normalizeDegrees, rotateTo, scaleFactor, sideFactor, tidy, type Side } from '../lib/gesture.ts';
+import { transformCall } from '../lib/place.ts';
 import { sessionStore, useSession } from '../state.ts';
 import { canvasItems, hitItem, type CanvasItem } from './canvas-items.ts';
 import { ColorPickLayer } from './color-pick.tsx';
-import { MaskHandles } from './mask-handles.tsx';
+import { MaskLayer } from './mask-handles.tsx';
+import { FollowMark, TargetLayer } from './target-layer.tsx';
 import { TextEditor } from './text-editor.tsx';
 import css from './player.module.css';
 
@@ -37,7 +40,7 @@ export function CanvasOverlay({ origin, scale, area }: { origin: Point; scale: n
   const root = useRef<HTMLDivElement>(null);
   const playing = usePlayback((s) => s.playing), timeMs = usePlayback((s) => (s.playing ? 0 : s.timeMs));
   const draft = useEditor((s) => s.draft), sequenceId = useEditor((s) => s.sequenceId), monitor = useEditor((s) => s.monitor), selectedIds = useEditor((s) => s.selectedClipIds);
-  const freeScale = useSession((s) => s.freeScale), editingId = useSession((s) => s.editingTextId), pick = useSession((s) => s.colorPick);
+  const freeScale = useSession((s) => s.freeScale), editingId = useSession((s) => s.editingTextId), pick = useSession((s) => s.colorPick), targeting = useSession((s) => s.targeting);
   const maskPage = useSession((s) => s.visualPage === 'mask'), tab = useUi((s) => s.inspectorTab);
   const [hover, setHover] = useState<string | null>(null), [feedback, setFeedback] = useState<Feedback | null>(null);
   const [fonts, setFonts] = useState(0);
@@ -50,7 +53,7 @@ export function CanvasOverlay({ origin, scale, area }: { origin: Point; scale: n
   const single = selectedIds.length === 1 && selected[0] && !selected[0].locked ? selected[0] : null;
   const maskItem = maskPage && (tab === 'visual' || (tab === null && single?.clip.type !== 'text')) && single && isPictureClip(single.now) && single.now.masks[0] ? single : null;
 
-  const set = (clip: VisualClip, properties: Record<string, number>): CommandCall => call('set_properties', { clipIds: [clip.id], atMs: timeMs, properties: tidyAll(properties) });
+  const set = (clip: VisualClip, patch: Partial<Transform>): CommandCall => transformCall(clip, patch, timeMs);
   const clearFeedback = () => setFeedback(null);
 
   const beginMove = (e: React.PointerEvent, group: CanvasItem[], primary: CanvasItem, click?: () => void) => {
@@ -65,7 +68,7 @@ export function CanvasOverlay({ origin, scale, area }: { origin: Point; scale: n
         if (!(m.shiftKey && dy === 0)) dy += snap.dy;
         const x = primary.now.transform.x * canvas.width + dx, y = primary.now.transform.y * canvas.height + dy;
         setFeedback({ guides: snap.guides, text: `X ${signed(x)}  Y ${signed(y)}`, at: { x: start.x + m.x / scale, y: start.y + m.y / scale } });
-        return group.map((i) => set(i.clip, { 'transform.x': clampTo(i.now.transform.x + dx / canvas.width, -10, 10), 'transform.y': clampTo(i.now.transform.y + dy / canvas.height, -10, 10) }));
+        return group.map((i) => set(i.clip, { x: clampTo(i.now.transform.x + dx / canvas.width, -10, 10), y: clampTo(i.now.transform.y + dy / canvas.height, -10, 10) }));
       },
     });
   };
@@ -78,7 +81,7 @@ export function CanvasOverlay({ origin, scale, area }: { origin: Point; scale: n
         const to = { x: from.x + m.x / scale, y: from.y + m.y / scale }, r = scaleFactor(item.box, from, to, canvas, m.metaKey ? 0 : SNAP_PX / scale);
         const next = clampTo(item.now.transform.scale * r.factor, 0.01, 50);
         setFeedback({ guides: r.guides, text: `${Math.round(next * 100)}%`, at: to });
-        return [set(item.clip, { 'transform.scale': next })];
+        return [set(item.clip, { scale: next })];
       },
     });
   };
@@ -96,7 +99,7 @@ export function CanvasOverlay({ origin, scale, area }: { origin: Point; scale: n
         }
         const key = horizontal ? 'stretchX' : 'stretchY', next = clampTo(t[key] * k, 0.01, 50);
         setFeedback({ guides: [], text: `${horizontal ? '宽' : '高'} ${Math.round(next * t.scale * 100)}%`, at: to });
-        return [set(item.clip, { [`transform.${key}`]: next })];
+        return [set(item.clip, { [key]: next })];
       },
     });
   };
@@ -108,13 +111,14 @@ export function CanvasOverlay({ origin, scale, area }: { origin: Point; scale: n
       move(m) {
         const to = { x: from.x + m.x / scale, y: from.y + m.y / scale }, next = rotateTo(item.now.transform.rotation, center, from, to, m.shiftKey);
         setFeedback({ guides: [], text: `${normalizeDegrees(next)}°`, at: to });
-        return [set(item.clip, { 'transform.rotation': next })];
+        return [set(item.clip, { rotation: next })];
       },
     });
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
-    if (e.button !== 0) return;
+    // Mac 上 Ctrl+点按等于右键
+    if (e.button !== 0 || (isMac && e.ctrlKey)) return;
     if (playbackStore.getState().playing) { services().media.player.pause(); return; }
     if (editorStore.getState().monitor.kind !== 'timeline') return;
     const p = toCanvas(e), top = hitItem(items, p), multi = e.shiftKey || e.metaKey || e.ctrlKey;
@@ -150,6 +154,7 @@ export function CanvasOverlay({ origin, scale, area }: { origin: Point; scale: n
     const seen = (d: number) => { const x = cx - Math.sin(r) * d, y = cy + Math.cos(r) * d; return x > 14 && y > 14 && x < area.width - 14 && y < area.height - 14; };
     return ([half + 22, -half - 22, half - 22, 22 - half].find(seen) ?? half + 22) + half;
   };
+  if (targeting) return <TargetLayer origin={origin} scale={scale} area={area} targeting={targeting} timeMs={timeMs} />;
   if (pick) return <ColorPickLayer origin={origin} width={canvas.width * scale} height={canvas.height * scale} pick={pick} />;
   const text = single?.now.type === 'text' ? single.now : null;
   const sides: Side[] = single ? (text ? (text.text.template ? [] : text.text.style.direction === 'vertical' ? ['top', 'bottom'] : ['left', 'right']) : freeScale || Math.abs(single.now.transform.stretchX - single.now.transform.stretchY) > 1e-6 ? ['left', 'right', 'top', 'bottom'] : []) : [];
@@ -159,6 +164,7 @@ export function CanvasOverlay({ origin, scale, area }: { origin: Point; scale: n
       style={{ cursor: hover ? 'move' : undefined }}>
       {hovered && <div className={css.hoverBox} style={place(hovered)} />}
       {selected.filter((i) => i !== editing).map((i) => <div key={i.clip.id} className={css.selectBox} data-testid="selection-box" data-dim={maskItem ? true : undefined} data-locked={i.locked || undefined} style={place(i)} />)}
+      {single?.clip.follow && !editing && <FollowMark item={single} origin={origin} scale={scale} timeMs={timeMs} />}
       {single && !maskItem && !editing && (
         <div className={css.handles} style={place(single)} data-small={Math.min(single.box.width, single.box.height) * scale < 28 || undefined}>
           {([['nw', 45], ['ne', 135], ['se', 45], ['sw', 135]] as const).map(([corner, angle]) => <span key={corner} className={css.corner} data-corner={corner} style={{ cursor: resizeCursor(angle + single.box.rotation) }} onPointerDown={(e) => beginScale(e, single)} />)}
@@ -166,7 +172,7 @@ export function CanvasOverlay({ origin, scale, area }: { origin: Point; scale: n
           <span className={css.rotate} style={{ top: rotateAt(single) }} data-testid="rotate-handle" onPointerDown={(e) => beginRotate(e, single)} onDoubleClick={(e) => { e.stopPropagation(); }}><RotateCw size={12} strokeWidth={2.4} /></span>
         </div>
       )}
-      {maskItem && <MaskHandles item={maskItem} origin={origin} scale={scale} toCanvas={toCanvas} timeMs={timeMs} onFeedback={setFeedback} />}
+      {maskItem && <MaskLayer item={maskItem} origin={origin} scale={scale} toCanvas={toCanvas} timeMs={timeMs} onFeedback={setFeedback} />}
       {editing && editing.now.type === 'text' && <TextEditor key={editing.clip.id} item={editing} origin={origin} scale={scale} />}
       {feedback && (
         <>

@@ -38,7 +38,7 @@ describe('工程文件', () => {
 describe('导出参数', () => {
   const canvas = { ...createDraft({ id: 'd' }).canvas, width: 1920, height: 1080, fps: 30 };
   const all = { formats: ['mp4', 'webm', 'gif', 'mp3', 'wav'] as const, videoCodecs: ['h264', 'vp9'] as const, maxHeight: 2160 };
-  const caps = { formats: [...all.formats], videoCodecs: [...all.videoCodecs], maxHeight: 2160 };
+  const caps = { formats: [...all.formats], videoCodecs: [...all.videoCodecs], maxHeight: 2160, audioCodecs: { mp4: 'aac' as const, webm: 'opus' as const } };
   it('缺省跟随画布', () => {
     expect(planExport(DEFAULT_EXPORT, canvas, 'a', caps)).toMatchObject({ format: 'mp4', width: 1920, height: 1080, fps: 30, videoCodec: 'h264', videoBitrate: 10e6 });
   });
@@ -49,6 +49,12 @@ describe('导出参数', () => {
   });
   it('音频与 GIF', () => {
     expect(planExport({ ...DEFAULT_EXPORT, kind: 'audio' }, canvas, 'a', { ...caps, formats: ['mp4', 'wav'] }).format).toBe('wav');
+    // m4a 不可用时退到 mp3；采样率与声道只在仅音频时给出
+    const audio = { ...DEFAULT_EXPORT, kind: 'audio' as const, audioFormat: 'm4a' as const, sampleRate: 44100 as const, channels: 1 as const };
+    expect(planExport(audio, canvas, 'a', caps)).toMatchObject({ format: 'mp3', audioSampleRate: 44100, audioChannels: 1 });
+    expect(planExport(audio, canvas, 'a', { ...caps, formats: ['mp4', 'm4a', 'mp3', 'wav'] }).format).toBe('m4a');
+    expect(estimateBytes(planExport({ ...audio, audioFormat: 'wav' }, canvas, 'a', caps), 1000)).toBe(88_200);
+    expect(planExport(DEFAULT_EXPORT, canvas, 'a', caps).audioSampleRate).toBeUndefined();
     expect(planExport({ ...DEFAULT_EXPORT, kind: 'gif' }, canvas, 'a', caps)).toMatchObject({ format: 'gif', width: 640, height: 360, fps: 15 });
   });
   it('大小与时长显示', () => {

@@ -1,7 +1,7 @@
 import { DraftEditor, call, createDraft, type Draft, type Track } from '@opencut/core';
 import { describe, expect, it } from 'vitest';
 import {
-  ROW_GAP, filmStep, filmTiles, fitZoom, insertionY, layoutRows, levelToVolume, magnetIndex, resolveDrop, rowsHeight, rulerScale, shortDuration, tickLabel, tickMs, visibleClips, volumeToLevel, windowFor, zoomRange,
+  ROW_GAP, clampHeight, filmStep, filmTiles, fitZoom, insertionY, layoutRows, levelToVolume, magnetIndex, reorderTracks, resolveDrop, rowsHeight, rulerScale, shortDuration, signedDuration, tickLabel, tickMs, visibleClips, volumeToLevel, waveHeight, windowFor, zoomRange,
 } from '../../src/timeline/geometry.ts';
 
 const asset = { type: 'image' as const, name: 'a.png', source: { kind: 'url' as const, url: 'a' }, width: 100, height: 100 };
@@ -23,7 +23,7 @@ describe('轨道落点', () => {
 
   it('自上而下：文字、画中画、主轨、音频', () => {
     expect(rows.map((r) => r.track.id)).toEqual([text.id, overlay.id, main.id, audio.id]);
-    expect(rowsHeight(rows)).toBe(28 + 56 + 68 + 50 + ROW_GAP * 3);
+    expect(rowsHeight(rows)).toBe(28 + 56 + 72 + 50 + ROW_GAP * 3);
   });
   it('指针在能放的轨道上即落在该轨道', () => {
     expect(resolveDrop(rows, middle(main.id), 'video')).toEqual({ kind: 'track', trackId: main.id, main: true });
@@ -41,6 +41,29 @@ describe('轨道落点', () => {
     expect(resolveDrop(rows, middle(audio.id), 'video')).toEqual({ kind: 'track', trackId: main.id, main: true });
     const y = resolveDrop(rows, middle(overlay.id), 'text');
     expect(y).toEqual({ kind: 'track', trackId: text.id, main: false });
+  });
+  it('拖动轨道头换位：越过邻居中线才换，其余轨道让出正好一行', () => {
+    const top = (id: string) => rows.find((r) => r.track.id === id)!.top;
+    expect(reorderTracks(rows, text.id, 20)).toEqual({ index: draft.tracks.indexOf(text), offsets: new Map() });
+    // 文字（28）下移越过画中画（56）的中线
+    const moved = reorderTracks(rows, text.id, 34);
+    expect(moved.index).toBe(draft.tracks.indexOf(overlay));
+    expect(moved.offsets.get(overlay.id)).toBe(-(28 + ROW_GAP)); expect(moved.offsets.get(text.id)).toBe(56 + ROW_GAP);
+    expect(moved.offsets.has(main.id)).toBe(false);
+    // 往下再远也不会越过主轨
+    expect(reorderTracks(rows, text.id, 900).index).toBe(draft.tracks.indexOf(main) + 1);
+    expect(reorderTracks(rows, overlay.id, -40).index).toBe(draft.tracks.indexOf(text));
+    // 与命令的结果一致
+    const editor = new DraftEditor(draft), r = editor.dispatch('move_track', { trackId: text.id, index: moved.index });
+    expect(r.ok).toBe(true);
+    expect(layoutRows(editor.draft.tracks).find((x) => x.track.id === text.id)!.top).toBe(top(text.id) + moved.offsets.get(text.id)!);
+  });
+  it('轨道高度有上下限，波形条随高度变化', () => {
+    expect([clampHeight(main, 10), clampHeight(main, 999), clampHeight(text, 5), clampHeight(audio, 60.4)]).toEqual([38, 220, 22, 60]);
+    expect(waveHeight(40)).toBe(0); expect(waveHeight(72)).toBe(19); expect(waveHeight(220)).toBe(59);
+  });
+  it('变化量：一秒内按帧显示', () => {
+    expect([signedDuration(100, 30), signedDuration(-967, 30), signedDuration(0, 30), signedDuration(-2500, 30)]).toEqual(['+3 帧', '-29 帧', '+0 帧', '-2.5s']);
   });
   it('锁定的轨道不接收内容', () => {
     const locked = layoutRows(draft.tracks.map((t) => (t.id === text.id ? { ...t, locked: true } : t)));

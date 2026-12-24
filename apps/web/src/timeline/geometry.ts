@@ -2,21 +2,29 @@ import { clipEnd, clipToSourceTime, frameToMs, sourceToClipTime, trackTypeForCli
 
 /** 轨道头宽度、时间 0 点左侧留白、轨道间距、标尺高度（像素） */
 export const HEAD_W = 124, PAD = 16, ROW_GAP = 4, RULER_H = 26;
-/** 片段标题栏高度；视频片段底部波形条高度 */
-export const LABEL_H = 17, WAVE_H = 15;
+/** 片段标题栏高度 */
+export const LABEL_H = 17;
 
+// ---------- 轨道高度 ----------
+
+type RowKind = Pick<Track, 'type' | 'main'>;
 const HEIGHTS: Partial<Record<TrackType, number>> = { video: 56, audio: 50 };
-export const rowHeight = (track: Pick<Track, 'type' | 'main'>): number => (track.main ? 68 : HEIGHTS[track.type] ?? 28);
+export const rowHeight = (track: RowKind): number => (track.main ? 72 : HEIGHTS[track.type] ?? 28);
+/** 可调范围。视频轨矮到放不下波形时只显示缩略图 */
+export const heightRange = (track: RowKind): [number, number] => (track.type === 'video' ? [38, 220] : track.type === 'audio' ? [32, 180] : [22, 72]);
+export const clampHeight = (track: RowKind, height: number): number => { const [min, max] = heightRange(track); return Math.round(Math.min(max, Math.max(min, height))); };
+/** 视频片段底部波形条高度，随轨道增高；轨道很矮时为 0 */
+export const waveHeight = (height: number): number => (height < 48 ? 0 : Math.min(72, Math.round(height * 0.27)));
 
 // ---------- 轨道布局与落点 ----------
 
 export interface Row { track: Track; /** 在 tracks 数组中的下标（从下往上） */ index: number; top: number; height: number }
 
 /** 自上而下的轨道行。top 相对轨道区顶部 */
-export function layoutRows(tracks: readonly Track[]): Row[] {
+export function layoutRows(tracks: readonly Track[], heightOf: (track: Track) => number = rowHeight): Row[] {
   let top = 0;
   return tracks.map((track, index) => ({ track, index })).reverse().map(({ track, index }) => {
-    const row = { track, index, top, height: rowHeight(track) };
+    const row = { track, index, top, height: heightOf(track) };
     top += row.height + ROW_GAP;
     return row;
   });
@@ -81,6 +89,19 @@ export function magnetIndex(clips: readonly Clip[], moving: ReadonlySet<string>,
   return index;
 }
 
+export interface Reorder { /** move_track 的目标下标 */ index: number; /** 每条轨道为让位应偏移的像素；被拖轨道为其最终落点的偏移 */ offsets: ReadonlyMap<string, number> }
+/** 拖动轨道头 dy 像素后的次序。音频轨只在主轨下方、其余只在主轨上方换位 */
+export function reorderTracks(rows: readonly Row[], trackId: string, dy: number): Reorder {
+  const row = rows.find((r) => r.track.id === trackId)!, audio = row.track.type === 'audio';
+  const group = rows.filter((r) => !r.track.main && (r.track.type === 'audio') === audio), others = group.filter((r) => r !== row), first = rows.indexOf(group[0]!);
+  // 前沿越过邻居中线才换位
+  const position = others.filter((r) => r.top + r.height / 2 < (r.top < row.top ? row.top : row.top + row.height) + dy).length;
+  const next = [...others.slice(0, position), row, ...others.slice(position)], offsets = new Map<string, number>();
+  let top = rows[first]!.top;
+  for (const r of next) { if (r.top !== top) offsets.set(r.track.id, top - r.top); top += r.height + ROW_GAP; }
+  return { index: rows.length - 1 - (first + position), offsets };
+}
+
 // ---------- 可见范围 ----------
 
 /** 按开始时间有序的片段中，与 [fromMs, toMs] 相交的部分 */
@@ -135,6 +156,12 @@ export function shortDuration(ms: number): string {
   if (s < 60) return `${(Math.round(s * 10) / 10).toFixed(1)}s`;
   const rest = Math.floor(s % 60);
   return s < 3600 ? `${Math.floor(s / 60)}:${String(rest).padStart(2, '0')}` : `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(rest).padStart(2, '0')}`;
+}
+
+/** 拖动提示中的变化量：一秒以内用帧数，便于逐帧对准 */
+export function signedDuration(ms: number, fps: number): string {
+  const frames = Math.round((Math.abs(ms) * fps) / 1000), sign = ms < 0 && frames ? '-' : '+';
+  return frames < Math.round(fps) ? `${sign}${frames} 帧` : `${sign}${shortDuration(Math.abs(ms))}`;
 }
 
 // ---------- 音量线 ----------

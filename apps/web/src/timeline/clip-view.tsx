@@ -1,17 +1,17 @@
-import { CLIP_LABELS, averageRate, catalog, isPictureClip, isTimedClip, isVisualClip, type Asset, type Clip, type Draft } from '@opencut/core';
+import { CLIP_LABELS, averageRate, catalog, isPictureClip, isTimedClip, isVisualClip, type Asset, type AudioClip, type Clip, type Draft } from '@opencut/core';
 import { Blend, EyeOff, Layers, Link2, Rewind, Rotate3d, SlidersHorizontal, Smile, Snowflake, Sparkles, SunMedium, Type, VolumeX, type LucideIcon } from 'lucide-react';
 import { memo, useCallback, useLayoutEffect, useRef } from 'react';
 import { editorStore, useEditor } from '@/store';
 import { LABEL_H, PAD, shortDuration } from './geometry.ts';
 import { awaitMedia, drawSoon, forget, zooming } from './media.ts';
-import { paintClip, showsWave, volumeLineY } from './paint.ts';
-import { Beats } from './beats-view.tsx';
+import { paintClip, volumeArea, volumeLineY } from './paint.ts';
+import { Beats, beatsOf } from './beats-view.tsx';
 import css from './clip.module.css';
 
 const ICONS: Partial<Record<Clip['type'], LucideIcon>> = { text: Type, sticker: Smile, effect: Sparkles, filter: SunMedium, adjustment: SlidersHorizontal, compound: Layers };
 
 export function clipTitle(clip: Clip, draft: Draft = editorStore.getState().draft): string {
-  if (clip.type === 'text') return clip.text.content.replace(/\s+/g, ' ').trim() || '空文本';
+  if (clip.type === 'text') return (clip.text.template?.slots.join(' ') ?? clip.text.content).replace(/\s+/g, ' ').trim() || '空文本';
   if (clip.name) return clip.name;
   if ('assetId' in clip) return draft.assets[clip.assetId]?.name ?? '素材丢失';
   if ('resourceId' in clip) return catalog.get(clip.resourceId)?.name ?? CLIP_LABELS[clip.type];
@@ -111,17 +111,18 @@ function Extras({ clip, px, height, width, from, to, selected }: Pick<ClipViewPr
   const visual = isVisualClip(clip) ? clip.animations : null;
   const squeeze = visual ? Math.min(1, clip.durationMs / Math.max(1, (visual.in?.durationMs ?? 0) + (visual.out?.durationMs ?? 0))) : 1;
   const inW = (visual?.in?.durationMs ?? 0) * squeeze * px, outW = (visual?.out?.durationMs ?? 0) * squeeze * px;
-  const block = isPictureClip(clip), base = showsWave(clip, asset) ? 16 : 1;
-  const beats = clip.type === 'audio' && clip.beatsMs.length ? clip : null;
+  const zone = volumeArea(clip, asset, height), block = isPictureClip(clip), base = zone && block ? height - zone.top + 3 : 1;
+  const beats = clip.type === 'audio' ? beatsOf(clip, asset) : [];
   return (
     <>
       {inW > 1 && <i className={css.anim} data-slot="in" style={{ left: 0, width: inW, bottom: base }} />}
       {visual?.loop && width - inW - outW > 1 && <i className={css.anim} data-slot="loop" style={{ left: inW, width: width - inW - outW, bottom: base }} />}
       {outW > 1 && <i className={css.anim} data-slot="out" style={{ right: 0, width: outW, bottom: base }} />}
-      {beats && <Beats clip={beats} px={px} from={from} to={to} />}
+      {beats.length > 0 && <Beats clip={clip as AudioClip} beats={beats} px={px} from={from} to={to} />}
       {times.slice(0, 240).map((t) => {
-        const onLine = clip.type === 'audio' && clip.keyframes['audio.volume']?.some((k) => k.timeMs === t);
-        const top = onLine ? volumeLineY(clip, t, height) : block ? (LABEL_H + height - base) / 2 : height / 2;
+        // 只有音量关键帧时画在音量线上；同一时刻还有画面关键帧则画在画面中部
+        const onLine = zone && clip.keyframes['audio.volume']?.some((k) => k.timeMs === t) && Object.entries(clip.keyframes).every(([path, list]) => path === 'audio.volume' || !list.some((k) => k.timeMs === t));
+        const top = onLine ? volumeLineY(clip, t, zone) : block ? (LABEL_H + height - base) / 2 : height / 2;
         return <i key={t} className={css.key} data-part="key" data-ms={t} data-active={selected || undefined} data-picked={chosen.includes(t) || undefined} style={{ left: t * px, top }} />;
       })}
     </>

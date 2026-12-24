@@ -104,7 +104,7 @@ export function Home() {
           </div>
         )}
       </div>
-      {dropping && <div className={css.drop}><span>松开开始剪辑</span></div>}
+      {dropping && <div className={css.drop}><span>松开开始剪辑<small>视频、照片、音乐会放进一个新草稿</small></span></div>}
     </main>
   );
 }

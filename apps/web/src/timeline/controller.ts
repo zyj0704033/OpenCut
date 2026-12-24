@@ -1,21 +1,20 @@
 import {
-  CLIP_LABELS, alignToFrame, call, clipEnd, collectSnapPoints, contains, formatTimecode, isPictureClip, isTimedClip, nearestSnap, snapRange, catalog,
+  CLIP_LABELS, alignToFrame, call, clipBeats, clipEnd, collectSnapPoints, contains, formatTimecode, isPictureClip, isTimedClip, nearestSnap, snapRange, catalog,
   type Clip, type RawCall, type Resource, type SnapPoint, type Track,
 } from '@opencut/core';
 import { seekTimeline } from '@/app/seek.ts';
 import { insertCalls, insertItems, type InsertItem, type InsertTarget } from '@/app/insert.ts';
 import { isMac } from '@/app/shortcuts.ts';
 import {
-  cancelPreview, clearSelection, commitPreview, currentSequence, editorStore, enterCompound, headTime, preview, selectClips, selectKeyframes, selectTransition, uiStore,
+  cancelPreview, clearSelection, commitPreview, currentSequence, dispatch, editorStore, enterCompound, headTime, preview, selectClips, selectKeyframes, selectTransition, uiStore,
   type KeyframeRef,
 } from '@/store';
-import { drags, startDrag, type DragPoint } from './drag.ts';
-import { audioArea } from './paint.ts';
-import { dropType, insertionY, layoutRows, levelToVolume, magnetIndex, resolveDrop, rowAt, shortDuration, volumeToLevel, type DropTarget, type Row } from './geometry.ts';
+import { drags, startDrag, type DragHandlers, type DragPoint } from './drag.ts';
+import { dropType, insertionY, levelToVolume, magnetIndex, reorderTracks, resolveDrop, rowAt, shortDuration, signedDuration, volumeToLevel, type DropTarget, type Row } from './geometry.ts';
 import { isMagneticTrack, split } from './edits.ts';
 import { pictureAt } from './media.ts';
-import { volumeLineY } from './paint.ts';
-import { committedTracks, ghost, pxPerMs, setBubble, setView, timeAt, timeToX, view, yAt } from './view.ts';
+import { volumeArea, volumeLineY } from './paint.ts';
+import { committedTracks, dom, ghost, heightOf, pxPerMs, rowsOf, setBubble, setHeight, setView, timeAt, timeToX, view, yAt } from './view.ts';
 import { clipTitle } from './clip-view.tsx';
 
 type Press = { clientX: number; clientY: number; button: number; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; altKey: boolean; target: EventTarget | null };
@@ -23,7 +22,17 @@ type Press = { clientX: number; clientY: number; button: number; shiftKey: boole
 const SNAP_PX = 8;
 const fps = () => editorStore.getState().draft.canvas.fps;
 /** 按住 Ctrl/⌘ 拖动时临时反转吸附开关 */
-const snapsFor = (exclude: Iterable<string>, playhead = true): SnapPoint[] => collectSnapPoints(editorStore.getState().committed, { sequenceId: editorStore.getState().sequenceId, excludeClipIds: exclude, ...(playhead ? { playheadMs: headTime() } : {}) });
+function snapsFor(exclude: Iterable<string>, playhead = true): SnapPoint[] {
+  const { committed, sequenceId } = editorStore.getState(), skip = new Set(exclude);
+  const points = collectSnapPoints(committed, { sequenceId, excludeClipIds: skip, ...(playhead ? { playheadMs: headTime() } : {}) });
+  // 配乐自带的节拍：还没踩点也能吸附；拍子挤在一起时不吸，否则处处都粘手
+  for (const track of committedTracks()) for (const c of track.clips) {
+    if (c.type !== 'audio' || c.beatsMs.length || skip.has(c.id)) continue;
+    const beats = clipBeats(committed, c);
+    if (beats.length > 1 && ((beats.at(-1)! - beats[0]!) / (beats.length - 1)) * pxPerMs() >= SNAP_PX * 5) points.push(...beats.map((ms): SnapPoint => ({ ms, kind: 'beat', id: c.id })));
+  }
+  return points;
+}
 const snapping = (p: Pick<DragPoint, 'mod'>) => uiStore.getState().snapping !== p.mod;
 
 let settleTimer = 0;
@@ -54,7 +63,7 @@ export function onTracksPointerDown(e: Press & { preventDefault(): void }): void
   if (part === 'start' || part === 'end') { startTrim(e, track, clip, part); return; }
   if (part === 'fadeIn' || part === 'fadeOut') { startFade(e, clip, part); return; }
   if (part === 'key') { startKeys(e, clip, Number(el.closest<HTMLElement>('[data-ms]')!.dataset.ms)); return; }
-  if (onVolumeLine(clip, e)) { startVolume(e, clip); return; }
+  if (onVolumeLine(clip, e)) { startVolume(e, track, clip); return; }
   startMove(e, track, clip);
 }
 
@@ -104,7 +113,7 @@ export function startScrub(e: Press): void {
 
 function startMarquee(e: Press, clickClip?: string): void {
   const add = e.shiftKey || e.ctrlKey || e.metaKey, before = add ? editorStore.getState().selectedClipIds : [];
-  const x0 = timeAt(e.clientX), y0 = yAt(e.clientY), rows = layoutRows(committedTracks()).filter((r) => !r.track.locked);
+  const x0 = timeAt(e.clientX), y0 = yAt(e.clientY), rows = rowsOf(committedTracks()).filter((r) => !r.track.locked);
   let last = '';
   startDrag(e, {
     threshold: 4, autoScroll: 'both',
@@ -130,10 +139,11 @@ function startMarquee(e: Press, clickClip?: string): void {
 
 const trackIdFor = (t: DropTarget) => (t.kind === 'new' ? 'new' : t.main ? 'main' : t.trackId);
 
-function startMove(e: Press, track: Track, clip: Clip): void {
+const startMove = (e: Press, track: Track, clip: Clip): void => { startDrag(e, moveHandlers(e, track, clip)); };
+function moveHandlers(e: Press, track: Track, clip: Clip): DragHandlers {
   const modifier = e.shiftKey || e.ctrlKey || e.metaKey, was = editorStore.getState().selectedClipIds.includes(clip.id);
   if (!was) selectClips([clip.id], modifier ? 'toggle' : 'replace');
-  const rows = committedTracks(), layout = layoutRows(rows), locked = new Set(rows.filter((t) => t.locked).flatMap((t) => t.clips.map((c) => c.id)));
+  const rows = committedTracks(), layout = rowsOf(rows), locked = new Set(rows.filter((t) => t.locked).flatMap((t) => t.clips.map((c) => c.id)));
   const chosen = editorStore.getState().selectedClipIds.filter((id) => !locked.has(id)), ids = new Set(chosen.includes(clip.id) ? chosen : [clip.id]);
   // 复制与移动都按「轨道顺序、开始时间」排列，与 duplicate_clips 的返回顺序一致
   const moving = rows.flatMap((t) => t.clips.filter((c) => ids.has(c.id)).map((c) => ({ clip: c, track: t })));
@@ -161,7 +171,7 @@ function startMove(e: Press, track: Track, clip: Clip): void {
   };
 
   let copying = false, fresh: string[] = [];
-  startDrag(e, {
+  return {
     cursor: 'grabbing', autoScroll: 'both',
     onStart: () => setView({ animate: true }),
     onMove(p) {
@@ -188,10 +198,10 @@ function startMove(e: Press, track: Track, clip: Clip): void {
       if (modifier) { if (was) selectClips([clip.id], 'toggle'); return; }
       if (editorStore.getState().selectedClipIds.length > 1 || editorStore.getState().selectedTransition) selectClips([clip.id]);
     },
-  });
+  };
 }
 const moved = (id: string): Clip | undefined => currentSequence().tracks.flatMap((t) => t.clips).find((c) => c.id === id);
-const signed = (ms: number) => `${ms < 0 ? '-' : '+'}${shortDuration(Math.abs(ms))}`;
+const signed = (ms: number) => signedDuration(ms, fps());
 
 // ---------- 裁剪 ----------
 
@@ -241,17 +251,24 @@ function startFade(e: Press, clip: Clip, part: 'fadeIn' | 'fadeOut'): void {
   });
 }
 
-/** 指针是否压在音频片段的音量线上 */
+/** 指针所在片段的音量线区域，换算到片段内坐标 */
+function volumeZone(clip: Clip, clientY: number): { top: number; bottom: number; y: number } | null {
+  const row = rowAt(rowsOf(currentSequence().tracks), yAt(clientY)), asset = 'assetId' in clip ? editorStore.getState().draft.assets[clip.assetId] : undefined;
+  const zone = row?.track.clips.some((c) => c.id === clip.id) ? volumeArea(clip, asset, row.height) : null;
+  return zone && { ...zone, y: yAt(clientY) - row!.top };
+}
+/** 指针是否压在音量线上（音频片段，或视频片段底部的波形条） */
 export function onVolumeLine(clip: Clip, e: { clientX: number; clientY: number }): boolean {
-  if (clip.type !== 'audio' || clip.durationMs * pxPerMs() < 24) return false;
-  const row = rowAt(layoutRows(currentSequence().tracks), yAt(e.clientY));
-  if (!row?.track.clips.some((c) => c.id === clip.id)) return false;
-  return Math.abs(yAt(e.clientY) - row.top - volumeLineY(clip, timeAt(e.clientX) - clip.startMs, row.height)) <= 4;
+  if ((clip.type !== 'audio' && clip.type !== 'video') || clip.durationMs * pxPerMs() < 24) return false;
+  const zone = volumeZone(clip, e.clientY);
+  return zone !== null && zone.y >= zone.top - 2 && Math.abs(zone.y - volumeLineY(clip, timeAt(e.clientX) - clip.startMs, zone)) <= (clip.type === 'audio' ? 4 : 3);
 }
 const decibels = (gain: number) => (gain <= 0.001 ? '静音' : `${gain >= 1 ? '+' : ''}${(20 * Math.log10(gain)).toFixed(1)} dB`);
-function startVolume(e: Press, clip: Clip): void {
+/** 波形条只有十几像素高：按至少这么多像素换算，指针每动一像素音量变化不至于太大 */
+const VOLUME_SPAN = 48;
+function startVolume(e: Press, track: Track, clip: Clip): void {
   if (!isTimedClip(clip)) return;
-  const area = audioArea(rowAt(layoutRows(currentSequence().tracks), yAt(e.clientY))!.height), span = area.bottom - area.top;
+  const zone = volumeZone(clip, e.clientY)!, span = Math.max(VOLUME_SPAN, zone.bottom - zone.top);
   selectClips([clip.id]);
   const frames = clip.keyframes['audio.volume'], shifted = (gain: number, p: DragPoint) => {
     const raw = levelToVolume(Math.min(1, Math.max(0, volumeToLevel(gain) - p.dy / span)));
@@ -259,7 +276,9 @@ function startVolume(e: Press, clip: Clip): void {
     return Math.abs(20 * Math.log10(Math.max(raw, 1e-3))) < 0.8 ? 1 : Math.round(raw * 1000) / 1000;
   };
   startDrag(e, {
-    threshold: 2, cursor: 'ns-resize',
+    threshold: 3, cursor: 'ns-resize',
+    // 横着拖说明想移动片段，不是调音量
+    onStart: (p) => { if (Math.abs(p.dx) > Math.abs(p.dy) * 1.2) return moveHandlers(e, track, clip); },
     onMove(p) {
       preview([frames ? call('update_keyframes', { clipId: clip.id, keyframes: frames.map((k) => ({ path: 'audio.volume', timeMs: k.timeMs, value: shifted(k.value, p) })) })
         : call('set_properties', { clipIds: [clip.id], properties: { 'audio.volume': shifted(clip.audio.volume, p) } })]);
@@ -277,16 +296,18 @@ function startKeys(e: Press, clip: Clip, ms: number): void {
   const keys = already ? old.filter((k) => k.clipId === clip.id) : add ? [...old.filter((k) => k.clipId === clip.id), ...own] : own;
   if (!editorStore.getState().selectedClipIds.includes(clip.id)) selectClips([clip.id]);
   selectKeyframes(keys);
-  const row = rowAt(layoutRows(currentSequence().tracks), yAt(e.clientY)), area = audioArea(row?.height ?? 50);
+  const zone = volumeZone(clip, e.clientY), span = zone && Math.max(VOLUME_SPAN, zone.bottom - zone.top);
   const points = snapsFor([]), low = Math.min(...keys.map((k) => k.timeMs)), high = Math.max(...keys.map((k) => k.timeMs));
   let shift = 0;
   startDrag(e, {
     cursor: 'grabbing',
     onMove(p) {
-      const at = clip.startMs + ms + p.dx / pxPerMs(), hit = snapping(p) ? nearestSnap(at, points, 6 / pxPerMs()) : null;
+      // 主要在上下拖时只改数值，时间不跟着抖
+      const dx = span && Math.abs(p.dx) < 6 && Math.abs(p.dy) > Math.abs(p.dx) ? 0 : p.dx;
+      const at = clip.startMs + ms + dx / pxPerMs(), hit = dx && snapping(p) ? nearestSnap(at, points, 6 / pxPerMs()) : null;
       shift = alignToFrame(hit?.ms ?? Math.max(0, at), fps()) - clip.startMs - ms;
       shift = Math.min(clip.durationMs - high, Math.max(-low, shift));
-      const volume = (k: KeyframeRef) => clip.type === 'audio' && k.path === 'audio.volume' && Math.abs(p.dy) > 3 ? { value: levelToVolume(Math.min(1, Math.max(0, volumeToLevel(clip.keyframes[k.path]!.find((f) => f.timeMs === k.timeMs)!.value) - p.dy / (area.bottom - area.top)))) } : {};
+      const volume = (k: KeyframeRef) => span && k.path === 'audio.volume' && Math.abs(p.dy) > 3 ? { value: levelToVolume(Math.min(1, Math.max(0, volumeToLevel(clip.keyframes[k.path]!.find((f) => f.timeMs === k.timeMs)!.value) - p.dy / span))) } : {};
       const r = preview([call('update_keyframes', { clipId: clip.id, keyframes: keys.map((k) => ({ path: k.path, timeMs: k.timeMs, toMs: k.timeMs + shift, ...volume(k) })) })]);
       if (r.ok) selectKeyframes(keys.map((k) => ({ ...k, timeMs: k.timeMs + shift })));
       setView({ snapMs: hit?.ms ?? null });
@@ -319,25 +340,65 @@ function startTransition(e: Press, clipId: string, part: string | undefined): vo
   });
 }
 
+// ---------- 轨道头：换位与调高 ----------
+
+export function onHeadPointerDown(e: Press, track: Track): void {
+  const el = e.target as HTMLElement;
+  if (e.button !== 0 || (isMac && e.ctrlKey) || el.closest('button')) return;
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  if (el.closest('[data-part=resize]')) { startResize(e, track); return; }
+  const rows = rowsOf(currentSequence().tracks), row = rows.find((r) => r.track.id === track.id)!, reach = rows.filter((r) => !r.track.main && (r.track.type === 'audio') === (track.type === 'audio')), scrolled = dom.scroll?.scrollTop ?? 0;
+  if (track.main || track.locked || reach.length < 2) {
+    startDrag(e, { cursor: 'not-allowed', onMove: (p) => setBubble({ kind: 'info', clientX: p.clientX, title: track.main ? '主轨的位置固定' : track.locked ? '轨道已锁定，不能移动' : track.type === 'audio' ? '只有一条音频轨，无需排序' : '主轨上方只有这一条轨道', warn: true }), onEnd: finish, onCancel: finish });
+    return;
+  }
+  // 限制在可换位的范围内，不会拖到主轨另一侧
+  const low = reach[0]!.top - row.top, high = reach.at(-1)!.top + reach.at(-1)!.height - row.top - row.height;
+  let index = row.index, dy = 0;
+  startDrag(e, {
+    cursor: 'grabbing', autoScroll: 'y',
+    onMove(p) {
+      dy = Math.min(high, Math.max(low, p.dy + (dom.scroll?.scrollTop ?? 0) - scrolled));
+      const next = reorderTracks(rows, track.id, dy);
+      index = next.index;
+      setView({ trackDrag: { id: track.id, dy, offsets: next.offsets } });
+    },
+    onEnd() {
+      const target = reorderTracks(rows, track.id, dy).offsets.get(track.id) ?? 0;
+      setView({ trackDrag: null });
+      if (index !== row.index) dispatch('move_track', { trackId: track.id, index }, { label: '调整轨道顺序' });
+      finish();
+      // 从松手处滑到落点
+      requestAnimationFrame(() => dom.tracks?.querySelector(`[data-row="${track.id}"]`)?.animate([{ translate: `0 ${dy - target}px` }, { translate: '0 0' }], { duration: 160, easing: 'cubic-bezier(0.2, 0.7, 0.3, 1)' }));
+    },
+    onCancel() { setView({ trackDrag: null }); finish(); },
+  });
+}
+function startResize(e: Press, track: Track): void {
+  // 轨道整体居中时，加高的一半会向上长；换算后底边才跟得住指针
+  const from = heightOf(track), free = Math.max(0, 2 * ((dom.tracks?.offsetTop ?? 14) - 14)), grown = (dy: number) => (dy <= free / 2 ? (free ? 2 * dy : dy) : dy + free / 2);
+  startDrag(e, { threshold: 1, cursor: 'ns-resize', onMove: (p) => setHeight(track, from + grown(p.dy)), onEnd: finish, onCancel() { setHeight(track, from); finish(); } });
+}
+
 // ---------- 从面板或桌面拖入 ----------
 
 const needsClip = new Set<Resource['kind']>(['animation', 'mask', 'voiceEffect', 'speedCurve']);
 /** 资源拖到时间线某处的含义：作用于指针下的片段，还是新建片段 */
 function dropPlan(item: InsertItem, clientX: number, clientY: number, free: boolean): { target: InsertTarget; targetClipId: string | null; snap: SnapPoint | null } {
-  const rows = layoutRows(committedTracks()), y = yAt(clientY), at = Math.max(0, timeAt(clientX)), row = rowAt(rows, y);
+  const rows = rowsOf(committedTracks()), y = yAt(clientY), at = Math.max(0, timeAt(clientX)), row = rowAt(rows, y);
   const under = row?.track.locked ? undefined : row?.track.clips.find((c) => contains(c, at));
-  const { draft } = editorStore.getState(), resource = item.kind === 'resource' ? catalog.get(item.resourceId) : undefined, asset = item.kind === 'asset' ? draft.assets[item.assetId] : undefined;
+  const { draft } = editorStore.getState(), resource = item.kind === 'resource' ? catalog.get(item.resourceId) : undefined, asset = item.kind === 'asset' ? draft.assets[item.assetId] : undefined, font = resource?.kind === 'font' || asset?.type === 'font';
   if (resource?.kind === 'transition') {
     const cut = nearestCut(rows, row, at);
     return { target: { atMs: Math.round(at), ...(cut ? { clipId: cut.id } : {}) }, targetClipId: cut?.id ?? null, snap: null };
   }
-  const applies = resource ? needsClip.has(resource.kind) || (under && isPictureClip(under) && (resource.kind === 'filter' || resource.kind === 'effect')) || (under?.type === 'text' && (resource.kind === 'textStyle' || resource.kind === 'font')) : asset?.type === 'lut' || asset?.type === 'font';
+  const applies = resource ? needsClip.has(resource.kind) || (under && isPictureClip(under) && (resource.kind === 'filter' || resource.kind === 'effect')) || (under?.type === 'text' && (resource.kind === 'textStyle' || font)) : asset?.type === 'lut' || (font && under?.type === 'text');
   if (applies) return { target: { clipId: under?.id ?? 'none' }, targetClipId: under?.id ?? null, snap: null };
-  const type = resource ? ({ music: 'audio', sfx: 'audio', sticker: 'sticker', filter: 'filter', effect: 'effect' } as const)[resource.kind as 'music'] ?? 'text' : asset?.type === 'audio' ? 'audio' : 'video';
+  const type = resource ? ({ music: 'audio', sfx: 'audio', sticker: 'sticker', filter: 'filter', effect: 'effect' } as const)[resource.kind as 'music'] ?? 'text' : font ? 'text' : asset?.type === 'audio' ? 'audio' : 'video';
   const where = resolveDrop(rows, y, type), magnet = where.kind === 'track' && where.main && isMagneticTrack(rows.find((r) => r.track.main)!.track);
   const snap = !magnet && free ? nearestSnap(at, snapsFor([]), SNAP_PX / pxPerMs()) : null;
   return {
-    target: { atMs: Math.round(snap?.ms ?? at), ...(where.kind === 'new' ? { trackId: 'new', newTrackIndex: where.index } : { trackId: where.main ? 'main' : where.trackId }), ...(resource?.kind === 'textStyle' || resource?.kind === 'font' ? { clipId: 'none' } : {}) },
+    target: { atMs: Math.round(snap?.ms ?? at), ...(where.kind === 'new' ? { trackId: 'new', newTrackIndex: where.index } : { trackId: where.main ? 'main' : where.trackId }), ...(resource?.kind === 'textStyle' || font ? { clipId: 'none' } : {}) },
     targetClipId: null, snap,
   };
 }
@@ -360,7 +421,7 @@ export function dragItems(items: readonly InsertItem[], e: { clientX: number; cl
   const created = r.ok ? live.find((t) => !rows.some((x) => x.id === t.id)) : undefined;
   setView({
     animate: true, snapMs: snap?.ms ?? null,
-    drag: { kind: 'drop', rows, ids: new Set(fresh), pinned: null, insertY: created ? insertionY(layoutRows(rows), live, created.id) : null, floating: false, targetClipId },
+    drag: { kind: 'drop', rows, ids: new Set(fresh), pinned: null, insertY: created ? insertionY(rowsOf(rows), live, created.id) : null, floating: false, targetClipId },
   });
   const on = targetClipId ? rows.flatMap((t) => t.clips).find((c) => c.id === targetClipId) : undefined, first = fresh.length ? moved(fresh[0]!) : undefined;
   setBubble(!r.ok ? { kind: 'info', clientX: e.clientX, title: r.error.message, warn: true }

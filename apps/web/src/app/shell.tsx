@@ -1,23 +1,24 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import { useUi } from '@/store';
 import { ErrorBoundary } from './error-boundary.tsx';
+import { LIMITS, clamp, layoutFor } from './layout.ts';
 import { getPanels, getSidePanels, region } from './registry.ts';
 import './shell.css';
 
 /** 分隔条：拖动调整尺寸，双击恢复默认 */
-function Splitter({ axis, value, onChange, direction, reset }: { axis: 'x' | 'y'; value: number; onChange(v: number): void; direction: 1 | -1; reset: number }) {
+function Splitter({ axis, value, onChange, direction, label }: { axis: 'x' | 'y'; value: number; onChange(v: number | null): void; direction: 1 | -1; label: string }) {
   const start = useRef<{ at: number; value: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const pos = (e: React.PointerEvent) => (axis === 'x' ? e.clientX : e.clientY);
   return (
-    <div className="shell-split" role="separator" aria-orientation={axis === 'x' ? 'vertical' : 'horizontal'} data-axis={axis} data-dragging={dragging || undefined}
+    <div className="shell-split" role="separator" aria-label={label} title="拖动调整大小，双击恢复默认" aria-orientation={axis === 'x' ? 'vertical' : 'horizontal'} data-axis={axis} data-dragging={dragging || undefined}
       onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); start.current = { at: pos(e), value }; setDragging(true); }}
       onPointerMove={(e) => { if (start.current) onChange(start.current.value + (pos(e) - start.current.at) * direction); }}
       onPointerUp={() => { start.current = null; setDragging(false); }} onPointerCancel={() => { start.current = null; setDragging(false); }}
-      onDoubleClick={() => onChange(reset)} />
+      onDoubleClick={() => onChange(null)} />
   );
 }
-const clamp = (v: number, min: number, max: number) => Math.min(Math.max(min, max), Math.max(min, v));
+const onResize = (listener: () => void) => { window.addEventListener('resize', listener); return () => window.removeEventListener('resize', listener); };
 
 function LeftPanel() {
   const active = useUi((s) => s.leftPanel), set = useUi((s) => s.set);
@@ -38,21 +39,22 @@ export function EditorShell() {
   const ui = useUi();
   const TopBar = region('topBar'), Player = region('player'), Inspector = region('inspector'), Timeline = region('timeline');
   const side = getSidePanels().find((p) => p.id === ui.sidePanel);
-  const available = window.innerWidth - (side?.width ?? 0);
+  const width = useSyncExternalStore(onResize, () => window.innerWidth) - (side ? side.width + 4 : 0), height = useSyncExternalStore(onResize, () => window.innerHeight);
+  const { left, right, timeline } = layoutFor({ width, height }, ui);
   return (
     <div className="shell">
       <ErrorBoundary name="顶栏"><TopBar /></ErrorBoundary>
       <div className="shell-row">
         <div className="shell-body">
           <div className="shell-upper">
-            <section className="shell-panel" aria-label="资源面板" style={{ width: ui.leftWidth, flex: 'none' }}><LeftPanel /></section>
-            <Splitter axis="x" direction={1} value={ui.leftWidth} reset={400} onChange={(v) => ui.set({ leftWidth: clamp(v, 280, available - ui.rightWidth - 320) })} />
+            <section className="shell-panel" aria-label="资源面板" style={{ width: left, flex: 'none' }}><LeftPanel /></section>
+            <Splitter axis="x" label="资源面板宽度" direction={1} value={left} onChange={(v) => ui.set({ leftWidth: v && clamp(v, LIMITS.left, width - 16 - right - LIMITS.player) })} />
             <section className="shell-panel" aria-label="播放器" style={{ flex: 1 }}><ErrorBoundary name="播放器"><Player /></ErrorBoundary></section>
-            <Splitter axis="x" direction={-1} value={ui.rightWidth} reset={340} onChange={(v) => ui.set({ rightWidth: clamp(v, 280, available - ui.leftWidth - 320) })} />
-            <section className="shell-panel" aria-label="属性面板" style={{ width: ui.rightWidth, flex: 'none' }}><ErrorBoundary name="属性面板"><Inspector /></ErrorBoundary></section>
+            <Splitter axis="x" label="属性面板宽度" direction={-1} value={right} onChange={(v) => ui.set({ rightWidth: v && clamp(v, LIMITS.right, width - 16 - left - LIMITS.player) })} />
+            <section className="shell-panel" aria-label="属性面板" style={{ width: right, flex: 'none' }}><ErrorBoundary name="属性面板"><Inspector /></ErrorBoundary></section>
           </div>
-          <Splitter axis="y" direction={-1} value={ui.timelineHeight} reset={330} onChange={(v) => ui.set({ timelineHeight: clamp(v, 160, window.innerHeight - 300) })} />
-          <section className="shell-panel" aria-label="时间线" style={{ height: ui.timelineHeight, flex: 'none' }}><ErrorBoundary name="时间线"><Timeline /></ErrorBoundary></section>
+          <Splitter axis="y" label="时间线高度" direction={-1} value={timeline} onChange={(v) => ui.set({ timelineHeight: v && clamp(v, LIMITS.timeline, height - 52 - LIMITS.upper) })} />
+          <section className="shell-panel" aria-label="时间线" style={{ height: timeline, flex: 'none' }}><ErrorBoundary name="时间线"><Timeline /></ErrorBoundary></section>
         </div>
         {side && <section className="shell-panel" aria-label={side.title} style={{ width: side.width, flex: 'none' }}><ErrorBoundary name={side.title}><side.component /></ErrorBoundary></section>}
       </div>
