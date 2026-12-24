@@ -48,6 +48,23 @@ node packages/cli/examples/cut-by-transcript.mjs 访谈.opencut 价格 优惠
 # 留下 2 句，20.0 秒 → 5.5 秒
 ```
 
+## 用脚本修改
+
+批量或需要计算的修改，写一段 TypeScript 比 JSON 命令更短也更准：
+
+```bash
+npx opencut run demo.json 脚本.ts --label 标重点     # 草稿文件
+npx opencut live run 脚本.ts --draft draft_xxx      # 网页里打开着的草稿
+npx opencut api splitClips                          # 函数的参数和返回值
+```
+
+- 全局有 `d`（草稿）和 `args`（`--args` 传入的参数）。剪辑函数由命令定义生成，与 JSON 命令一一对应，名称改为驼峰写法。
+- 脚本在草稿副本上运行，成功后一次提交，对应一步撤销。期间用户改过草稿，就用最新内容重跑。
+- 脚本在单独的受限进程里运行：没有网络、模块和环境变量，不能写文件或启动程序，超过 30 秒会被停止。这用来防止误操作，不能当作运行恶意代码的安全边界。
+- 需要编辑器提示类型时，在脚本开头写 `declare const d: import('<仓库目录>/packages/cli/src/script/api.ts').ScriptDraft;`。
+
+MCP 默认提供 `run_script` 与 `script_api`；加 `--edit tools` 换回 JSON 命令方式，`--edit both` 两者都给。
+
 ## MCP
 
 ```bash

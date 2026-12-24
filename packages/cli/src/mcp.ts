@@ -50,13 +50,14 @@ const RUN_SCRIPT = `运行一段 TypeScript 来修改草稿，一次脚本对应
 代码直接写语句，全局有 d（草稿）和 args；没有 import、网络和文件。常用：
 d.clips('main' | 'text' | 'audio' | …) → {id, startMs, endMs, durationMs, content, …}[]；d.selected；d.speech() → {text, startMs, endMs, words}[]；d.beats()；d.nearestBeat(ms)；d.durationMs
 d.addText({content, atMs, durationMs, style: {fontSize, color}, y}) → {clipId}；d.setText({clipId, content})；d.setTextStyle({clipIds, style: {color}})；d.addCaptions({captions: [{startMs, endMs, text}]})
-d.splitClips({atMs, clipIds})；d.deleteRanges({ranges: [{startMs, endMs}]})；d.setProperties({clipIds, properties: {'transform.scale': 1.1}})
+d.splitClips({atMs, clipIds}) → {splits: {leftId, rightId}[]}；d.deleteRanges({ranges: [{startMs, endMs}]})；d.setProperties({clipIds, properties: {'transform.scale': 1.1}})
 其余函数和完整参数用 script_api 查询。return 或 console.log 的内容会返回，可用来先查数据再决定。
+修改之后时间会变（如剪掉一段、对齐到帧），要用 d.speech()、d.clips() 重新读取，不要沿用先前算好的时间。
 例：for (const l of d.speech().filter((l) => l.text.includes('价格'))) d.addText({ content: l.text, atMs: l.startMs, durationMs: l.endMs - l.startMs });`;
 /** 写脚本时，读取和修改都在代码里完成，对应的工具不再需要 */
 const COVERED = new Set(['apply_edits', 'describe_commands', 'get_clip', 'get_asset', 'list_properties']);
 
-export function listTools(mode: EditMode = 'tools'): Tool[] {
+export function listTools(mode: EditMode = 'code'): Tool[] {
   const all = allTools();
   if (mode === 'tools') return all;
   const read = { readOnlyHint: true, openWorldHint: false };
@@ -95,7 +96,7 @@ function realPath(path: string): string {
 }
 
 export function createServer(root: string, options: { port?: number; mode?: EditMode } = {}): Server {
-  const { mode = 'tools', ...connection } = options, base = resolve(root), live = createLiveClient({ agent: () => server.getClientVersion()?.name ?? 'agent', ...connection });
+  const { mode = 'code', ...connection } = options, base = resolve(root), live = createLiveClient({ agent: () => server.getClientVersion()?.name ?? 'agent', ...connection });
   /** 只允许访问工作目录内的草稿 */
   const locate = (file: unknown): string => {
     if (typeof file !== 'string' || !file) throw new FileError('缺少 file 参数');

@@ -76,10 +76,19 @@ d.speech(): {text, startMs, endMs, clipId, words: {text, startMs, endMs}[]}[]   
 d.beats(): number[]; d.nearestBeat(ms): number   // 音乐节拍
 d.search(text, kind?, limit?): {id, name, kind, description}[]   // 滤镜、转场、配乐等资源
 console.log(…) 与 return 的值会返回给你`;
+const NEW_CLIP = '{clipId, trackId}';
+/** 返回值，供脚本接着使用。没列出的函数没有值得使用的返回值 */
+const RETURNS: Partial<Record<CommandName, string>> = {
+  add_clip: NEW_CLIP, add_text: NEW_CLIP, add_sticker: NEW_CLIP, add_effect_clip: NEW_CLIP, add_filter_clip: NEW_CLIP, add_adjustment_clip: NEW_CLIP,
+  split_clips: '{splits: {leftId, rightId}[]}', trim_clip: '{startMs, endMs, limited}', delete_clips: '{deletedClipIds}', delete_ranges: '{removedMs}', duplicate_clips: '{clipIds}',
+  replace_clip_asset: '{durationMs}', freeze_frame: '{freezeClipId, rightClipId}', create_compound: '{clipId, compoundId}', dissolve_compound: '{clipIds}', set_beats: '{atMs: number[]}',
+  add_captions: '{captionGroupId, trackId, clipIds}', merge_captions: '{clipId}', add_asset: '{assetId}', add_track: '{trackId}', add_marker: '{markerId}',
+};
+export const returnsOf = (name: string): string | undefined => RETURNS[name as CommandName];
 /** 给模型看的函数说明。不给名称时列出读取方法和全部剪辑函数的简介，给名称时返回完整签名 */
 export function describeApi(names?: readonly string[]): string {
   const all = commands();
   if (!names?.length) return `${READS}\n\n// 剪辑函数：都只接受一个对象参数，立即生效并返回结果（新建的片段返回 clipId）。完整参数用 names 查询\n${all.map((t) => `d.${camel(t.name)} — ${/^[^。]*/.exec(t.description)![0]}`).join('\n')}`;
   const wanted = names.map((n) => snake(n.replace(/^d\./, ''))), found = all.filter((t) => wanted.includes(t.name)), missing = names.filter((_, i) => !found.some((t) => t.name === wanted[i]));
-  return [...found.map((t) => `d.${camel(t.name)}${signature(t).slice(t.name.length)}`.replace(/^(d\.\w+)\((.*)\) — /s, '$1({$2}) — ')), ...(missing.length ? [`没有这些函数：${missing.join('、')}`] : [])].join('\n\n');
+  return [...found.map((t) => `d.${camel(t.name)}${signature(t).slice(t.name.length)}`.replace(/^(d\.\w+)\((.*)\) — /s, (_, f: string, p: string) => `${f}({${p}})${returnsOf(t.name) ? ` → ${returnsOf(t.name)}` : ''} — `)), ...(missing.length ? [`没有这些函数：${missing.join('、')}`] : [])].join('\n\n');
 }

@@ -2,7 +2,7 @@ import { diffDrafts, findClip, formatSeconds, sequenceDuration, type Canvas, typ
 import { FREE_TOOLS, taskIdOf, type LiveCall, type LiveReply } from '../../../../../packages/cli/src/live/protocol.ts';
 import { importFiles } from '@/app/import.ts';
 import { openDrafts } from '@/app/ownership.ts';
-import { createProject, openProject } from '@/app/projects.ts';
+import { createProject, openProject, saveNow } from '@/app/projects.ts';
 import { seekTimeline } from '@/app/seek.ts';
 import { services } from '@/app/services.ts';
 import { cancelPreview, editor, editorStore, headTime, selectClips } from '@/store';
@@ -63,6 +63,8 @@ async function execute({ session, tool, args, files, draft: locked }: LiveCall, 
     case 'list_browser_drafts': return ok((await services().projects.list()).map((p) => ({ draftId: p.id, name: p.name, duration: formatSeconds(p.durationMs), size: `${p.width}x${p.height}`, updatedAt: new Date(p.updatedAtMs).toLocaleString(), ...(p.id === projectId ? { open: true } : {}) })));
     case 'open_draft': {
       const id = String(args.draftId ?? '');
+      // 刚关掉的窗口要过一会儿才释放草稿
+      for (let i = 0; i < 8 && id !== projectId && (await openDrafts()).has(id); i++) await new Promise((r) => { setTimeout(r, 300); });
       if (id !== projectId && (await openDrafts()).has(id)) return fail('这份草稿正在另一个窗口里编辑', '请用户切到那个窗口后再试');
       if (id !== projectId && !(await openProject(id))) return fail('没能打开这份草稿', '用 list_browser_drafts 查看可用的 draftId');
       break;
@@ -176,7 +178,12 @@ export async function handleCall(call: LiveCall): Promise<Outcome> {
     const title = call.tool === 'run_smart_tool' ? toolTitle(String(call.args.name)) : TITLES[call.tool] ?? toolTitle(call.tool), activity = beginActivity(call.agent, title);
     // 开始时打开着哪份，智能体之后就锁定哪份
     const bind = FREE_TOOLS.includes(call.tool) ? null : editorStore.getState().projectId;
-    const done = execute(call, activity, new AbortController().signal).then((r) => (bind && !call.draft ? { bind, ...r } : r)).catch((e: unknown): Outcome => {
+    const before = editor.draft;
+    const done = execute(call, activity, new AbortController().signal).then(async (r) => {
+      // 用户多半在看终端，这个页面在后台：浏览器会放慢后台页面的计时器，等自动保存可能要一分钟，因此改完立即保存
+      if (editor.draft !== before) await saveNow();
+      return bind && !call.draft ? { bind, ...r } : r;
+    }).catch((e: unknown): Outcome => {
       if (!isAbort(e) && !(e instanceof Notice)) console.warn(call.tool, e);
       return fail(isAbort(e) ? '用户取消了这一步' : e instanceof Error ? e.message : String(e));
     });

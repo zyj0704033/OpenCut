@@ -12,7 +12,8 @@ OpenCut 是在浏览器里运行的多轨视频剪辑器。用户让你**剪视�
 npx opencut live                     # 连接状态与全部操作
 npx opencut live state --draft draft_xxx   # 时间线、选中的片段、播放头
 npx opencut search 复古 --kind filter  # 查资源 ID
-npx opencut tools add_text           # 查某条命令的参数；不带名称时列出全部命令
+npx opencut api addText setTextStyle  # 脚本函数的参数和返回值；不带名称时列出全部
+npx opencut live run 脚本.ts --draft draft_xxx --label 加标题   # 用脚本修改，- 表示从标准输入读取
 echo '{"label":"加标题","commands":[{"name":"add_text","params":{"content":"你好","atMs":0,"durationMs":2000}}]}' | npx opencut live apply - --draft draft_xxx
 npx opencut live view_frames '{"timesMs":[500]}' --draft draft_xxx   # 返回图片路径，打开它检查效果
 npx opencut live undo --draft draft_xxx                # 撤销自己最近一次修改
@@ -25,7 +26,14 @@ npx opencut live export_video '{"path":"/绝对路径/成片.mp4"}' --draft draf
 - **只改一份草稿**：用户给出了草稿编号就用它；没有给出时，先运行不带 `--draft` 的 `npx opencut live state`，取得他正在看的草稿编号，之后每条命令都带上（用 MCP 时，先带着 `draftId` 调用 `get_editor_state`，之后会自动锁定）。提示这份草稿没有打开时，停下来告诉用户，不要改别的草稿，也不要自行打开。只有用户明确要求时才换草稿。
 - 提示没有运行时：在本仓库里后台运行 `npm start`，再用 Chrome 打开它给出的地址。沙箱禁止访问本机端口时，请用户允许，或改用 MCP。
 - 先看再改：用户说「这段」「这里」指选中的片段或播放头处。ID、时间和资源名都从查询结果里取，不要猜。
-- 相关的修改放进一次 `apply`，并写清 `label`，用户会看到。后面的命令可用 `"$0.clipId"` 引用同批第 0 条命令的结果。一条出错则整批不生效，按 `path` 和 `hint` 改正后重试。
+- **用 TypeScript 脚本修改**（`live run`，或 MCP 的 `run_script`）。脚本里全局有 `d`，读取和修改都在它上面，整段脚本对应一步撤销，出错则什么都不改，按给出的行号改正后重跑。批量、需要计算或按文稿、节拍定位的修改，用循环和判断一次做完，不要自己心算时间点。修改之后时间会变，要重新读 `d.speech()`、`d.clips()`。
+
+  ```ts
+  for (const l of d.speech().filter((l) => l.text.includes('价格'))) {
+    d.addText({ content: '重点', atMs: d.nearestBeat(l.startMs), durationMs: 1000 });
+  }
+  ```
+- 只改一两处时也可以用 `live apply` 提交 JSON 命令（参数用 `npx opencut tools 命令名` 查询）。写清 `label`，用户会看到。后面的命令可用 `"$0.clipId"` 引用同批第 0 条命令的结果。一条出错则整批不生效，按 `path` 和 `hint` 改正后重试。
 - 用户也在同时编辑。提示时间线有变化时，核对最新内容再提交。
 - 返回 `"status":"running"` 时，用 `wait_task` 和给出的 `taskId` 继续等。首次识别字幕要下载模型，可能要几分钟。
 - 分工：要分析声音和画面的事交给智能工具，如识别语音、清理口误、降噪、防抖、跟踪、调色；需要理解内容的事由你判断，如哪段精彩、哪句跑题、标题怎么写。

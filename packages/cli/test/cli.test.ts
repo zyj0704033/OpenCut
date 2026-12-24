@@ -132,7 +132,7 @@ describe('文档中的示例', () => {
 
 describe('MCP 服务', () => {
   const connect = async () => {
-    const [a, b] = InMemoryTransport.createLinkedPair(), server = createServer(dir), client = new Client({ name: 'test', version: '1' });
+    const [a, b] = InMemoryTransport.createLinkedPair(), server = createServer(dir, { mode: 'tools' }), client = new Client({ name: 'test', version: '1' });
     await Promise.all([server.connect(a), client.connect(b)]);
     const call = async (name: string, args: Record<string, unknown> = {}) => { const r = await client.callTool({ name, arguments: args }), text = (r.content as { text: string }[])[0]!.text; return { error: Boolean(r.isError), text, get json() { return JSON.parse(text); } }; };
     return { client, call };

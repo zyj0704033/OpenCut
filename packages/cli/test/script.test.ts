@@ -91,11 +91,26 @@ describe('剪辑脚本', () => {
     expect(editor.draft.tracks.flatMap((t) => t.clips).find((c) => c.type === 'text')!.startMs).toBe(1000);
     expect(editor.history.entries.map((e) => e.label)).toEqual([expect.any(String), '标价格']);
   }, 30_000);
+  it('说明里的返回值与实际一致', async () => {
+    const r = await run(`
+      const out = {};
+      out.splitClips = d.splitClips({ atMs: 3000 }); out.addText = d.addText({ content: 'a', atMs: 0 }); out.addTrack = d.addTrack({ type: 'text' }); out.addMarker = d.addMarker({ timeMs: 5 });
+      out.duplicateClips = d.duplicateClips({ clipIds: [out.addText.clipId] }); out.addCaptions = d.addCaptions({ captions: [{ startMs: 0, endMs: 500, text: 'x' }, { startMs: 500, endMs: 900, text: 'y' }] });
+      out.mergeCaptions = d.mergeCaptions({ clipIds: out.addCaptions.clipIds }); out.deleteRanges = d.deleteRanges({ ranges: [{ startMs: 0, endMs: 100 }] }); out.deleteClips = d.deleteClips({ clipIds: [out.addText.clipId] });
+      out.addClip = d.addClip({ assetId: 'music_sunny_ukulele' }); out.setBeats = d.setBeats({ clipId: out.addClip.clipId }); out.addSticker = d.addSticker({ resourceId: d.search('', 'sticker', 1)[0].id, atMs: 0 });
+      return JSON.stringify(Object.fromEntries(Object.entries(out).map(([k, v]) => [k, Object.keys(v)])));`);
+    if (!r.ok) throw new Error(JSON.stringify(r.error));
+    for (const [name, keys] of Object.entries(JSON.parse(r.returned!) as Record<string, string[]>)) {
+      const documented = describeApi([name]).match(/→ \{([^\n]*?)\} —/)?.[1];
+      for (const key of documented!.replace(/\{.*\}/, '').match(/\w+/g)!.filter((k) => k !== 'number')) expect(keys, name).toContain(key);
+    }
+  }, 30_000);
   it('每条剪辑命令都有对应函数；三种方式给出的工具不同', () => {
     const count = getToolDefinitions().filter((t) => t.kind === 'command').length;
     expect(describeApi().match(/^d\.\w+ — /gm)).toHaveLength(count);
     expect(describeApi(['d.splitClips', 'nope'])).toMatch(/d\.splitClips\(\{[\s\S]*atMs[\s\S]*没有这些函数：nope/);
     const names = (m: 'code' | 'tools' | 'both') => listTools(m).map((t) => t.name);
+    expect(listTools().map((t) => t.name)).toContain('run_script');
     expect(names('tools')).not.toContain('run_script');
     expect(names('code')).toEqual(expect.arrayContaining(['run_script', 'script_api', 'view_frames', 'undo']));
     expect(names('code')).not.toContain('apply_edits');

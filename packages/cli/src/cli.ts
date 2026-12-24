@@ -40,7 +40,7 @@ const HELP = `opencut：用与界面相同的命令编辑 OpenCut 草稿
   opencut diff <旧.json> <新.json>                                 列出两份草稿的差异
   opencut validate <草稿.json>                                    检查草稿能否打开
   opencut mcp [--root 目录]                                       启动 MCP 服务（标准输入输出）
-      [--edit code|tools|both]                                    修改方式：写脚本、JSON 命令或两者都给
+      [--edit code|tools|both]                                    修改方式：写脚本（默认）、JSON 命令或两者都给
   opencut proxy --target https://api.example.com [--port 8790]    为不允许浏览器直连的模型服务做本地转发
 
 选项

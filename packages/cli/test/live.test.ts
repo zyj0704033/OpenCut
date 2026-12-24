@@ -94,6 +94,16 @@ it('耗时操作先回复进展；页面中途关闭时立即说明', async () =
   expect((await client().call('close')).content).toContain('关闭或刷新');
 });
 
+it('窗口刚好关掉时，打开草稿自动换到还开着的窗口；修改则不会重试', async () => {
+  const now = Date.now(), closing = (c: LiveCall, ws: WebSocket) => { if (c.tool !== 'x') ws.terminate(); return null; };
+  await page('b');
+  await page('a', closing, { activeAtMs: now + 9000 });
+  expect((await client().call('open_draft', { draftId: 'a' })).content).toBe('b:open_draft');
+  const again = await page('a', closing, { activeAtMs: now + 9000 });
+  expect((await client('a').call('apply_edits')).content).toContain('关闭或刷新');
+  expect(again.calls).toHaveLength(1);
+});
+
 it('素材经服务传给页面，成片写回本机，不覆盖已有文件', async () => {
   const source = join(dir, '片段.mp4'), target = join(dir, 'out.mp4');
   await writeFile(source, 'video-bytes');
