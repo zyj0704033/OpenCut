@@ -33,7 +33,7 @@ export function DraftInspector() {
   return (
     <>
       <Section title="草稿参数">
-        <button type="button" className={css.cover} onClick={() => openCoverEditor()} aria-label="设置封面">{cover.url ? <img src={cover.url} alt="封面" /> : cover.busy ? <Spinner /> : <ImageIcon size={24} strokeWidth={1.3} />}<span>设置封面</span></button>
+        <button type="button" className={css.cover} onClick={() => openCoverEditor()} aria-label="设置封面">{cover.url ? <img src={cover.url} alt="封面" /> : cover.busy ? <Spinner /> : <ImageIcon size={24} strokeWidth={1.3} />}<em>设置封面</em></button>
         <Row label="草稿名称"><Input key={draft.name} aria-label="草稿名" defaultValue={draft.name} onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== draft.name) dispatch('rename_project', { name: v }); else e.target.value = draft.name; }} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} /></Row>
         <Row label="画布比例"><Select label="比例" value={canvas.ratio} options={RATIO_LIST.map((value) => ({ value, label: RATIO_HINTS[value] ? `${RATIO_LABELS[value]}（${RATIO_HINTS[value]}）` : RATIO_LABELS[value] }))} onChange={(v) => void applyRatio(v)} /></Row>
         <Row label="分辨率"><Select label="分辨率" value={resolutions.some((r) => Number(r.value) === short) ? String(short) : null} placeholder={`${canvas.width}×${canvas.height}`} options={resolutions} onChange={(v) => dispatch('set_canvas', { ratio: canvas.ratio, ...canvasSizeForAspect(canvas.width / canvas.height, Number(v)) }, { label: '修改分辨率' })} /></Row>

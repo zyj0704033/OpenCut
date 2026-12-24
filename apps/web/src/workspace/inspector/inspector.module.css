@@ -107,7 +107,7 @@
 .facts dd { margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
 .cover { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--radius-m); background: #000; overflow: hidden; display: grid; place-items: center; color: var(--text-3); }
 .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-.cover > span { position: absolute; inset: auto 0 0; padding: 14px 10px 8px; background: linear-gradient(transparent, rgb(0 0 0 / 0.75)); color: #fff; text-align: left; font-size: var(--font-xs); }
+.cover > em { font-style: normal; position: absolute; inset: auto 0 0; padding: 14px 10px 8px; background: linear-gradient(transparent, rgb(0 0 0 / 0.75)); color: #fff; text-align: left; font-size: var(--font-xs); }
 .cover:hover { box-shadow: 0 0 0 1px var(--accent); }
 .kf { padding: 10px 14px 12px; border-bottom: 1px solid var(--line); background: rgb(255 216 77 / 0.05); display: flex; flex-direction: column; gap: 8px; }
 .kfHead { display: flex; align-items: center; gap: 6px; font-weight: 500; }

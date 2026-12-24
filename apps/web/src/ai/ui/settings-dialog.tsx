@@ -23,8 +23,12 @@ function SettingsDialog({ onClose }: { onClose(): void }) {
     try {
       const list = await (await createProvider(c)).listModels(AbortSignal.timeout(20_000));
       setModels(list);
-      setState({ kind: 'ok', text: list.length ? `连接成功，有 ${list.length} 个可用模型` : '连接成功' });
-      if (list.length && !c.model) setC({ ...c, model: list[0]! });
+      // 预设的模型名可能已更新换代：没改过又不在列表里时，换成名字最接近的
+      const stale = list.length > 0 && !list.includes(c.model) && (!c.model || c.model === preset.model);
+      const near = (name: string) => c.model.split(/[-:/.]/).filter((part) => part && name.includes(part)).length;
+      const model = stale ? list.reduce((best, m) => (near(m) > near(best) ? m : best)) : c.model;
+      if (stale) setC({ ...c, model });
+      setState({ kind: 'ok', text: !list.length ? '连接成功' : stale && c.model ? `连接成功，已改用 ${model}` : `连接成功，有 ${list.length} 个可用模型` });
     } catch (e) { setState({ kind: 'error', text: e instanceof Error && e.name === 'TimeoutError' ? '连接超时' : e instanceof Error ? e.message : String(e) }); }
   };
   const save = () => {

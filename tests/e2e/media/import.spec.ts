@@ -74,6 +74,9 @@ test('缩略图与波形；刷新后素材、画面、波形仍在；文件丢�
   await app.seek(1000);
   const lost = await page.evaluate(async (id) => { const { services, draft } = window.opencut, asset = draft().assets[id]!; return [await services().media.getThumbnail(asset, 0, 60), await services().media.decodeAudio(asset), (await services().media.renderAudio(draft(), { toMs: 200 })).channels[0]!.every((v) => v === 0)]; }, video!);
   expect(lost).toEqual([null, null, true]);
+  await page.getByRole('button', { name: '导出', exact: true }).first().click();
+  await expect(page.getByRole('dialog', { name: '导出' }).getByRole('alert')).toContainText('有 1 个素材的文件找不到了，导出后对应位置会是空白：counter.mov');
+  await page.keyboard.press('Escape');
   // 重新导入同一文件后自动恢复
   await app.importFixtures('counter.mov');
   await page.waitForTimeout(1800);

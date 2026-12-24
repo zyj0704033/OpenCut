@@ -1,4 +1,4 @@
-import { FPS_OPTIONS, clipEnd, sequenceDuration } from '@opencut/core';
+import { FPS_OPTIONS, clipEnd, sequenceDuration, type Draft } from '@opencut/core';
 import { Check, Download, FileAudio, FileVideo, Film, FolderOpen } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { captureCover } from '@/app/capture.ts';
@@ -22,6 +22,12 @@ export function openExport(): void {
   services().media.player.pause();
   openDialog((close) => <ExportDialog close={() => { open = false; close(); }} />);
 }
+/** 时间线上用到、但本机已找不到文件的素材 */
+async function lostAssets(draft: Draft): Promise<string[]> {
+  const used = new Set([draft.tracks, ...Object.values(draft.compounds).map((c) => c.tracks)].flat().flatMap((t) => t.clips).flatMap((c) => ('assetId' in c ? [c.assetId] : []))), { files } = services();
+  const found = await Promise.all([...used].map(async (id) => { const a = draft.assets[id]; return a?.source.kind === 'file' && !(await files.get(a).catch(() => null)) ? a.name : null; }));
+  return found.filter((name) => name !== null);
+}
 type SaveHandle = { createWritable(): Promise<{ write(b: Blob): Promise<void>; close(): Promise<void> }>; name: string };
 type SavePicker = (o: { suggestedName: string }) => Promise<SaveHandle>;
 
@@ -35,6 +41,8 @@ function ExportDialog({ close }: { close(): void }) {
   const selection = useMemo(() => { const c = selectedClips(); return c.length ? { startMs: Math.min(...c.map((x) => x.startMs)), endMs: Math.max(...c.map(clipEnd)) } : null; }, []);
   const prefs = usePrefs((s) => s.exportPrefs), set = (patch: Partial<ExportPrefs>) => prefsStore.setState({ exportPrefs: { ...prefs, ...patch } });
   const [name, setName] = useState(draft.name), [caps, setCaps] = useState<ExportCapabilities | null>(null), [part, setPart] = useState<'all' | 'selection'>('all');
+  const [lost, setLost] = useState<string[]>([]);
+  useEffect(() => { void lostAssets(draft).then(setLost); }, [draft]);
   const [cover, setCover] = useState<string | null>(null), [stage, setStage] = useState<Stage>({ kind: 'setup' }), abort = useRef<AbortController>(null), title = useRef(document.title);
   useEffect(() => { void services().media.exporter.getCapabilities().then(setCaps); void captureCover(draft, 360).then((b) => { if (b) setCover(URL.createObjectURL(b)); }, () => undefined); }, [draft]);
   useEffect(() => () => { if (cover) URL.revokeObjectURL(cover); }, [cover]);
@@ -107,6 +115,7 @@ function ExportDialog({ close }: { close(): void }) {
       <div className={css.export}>
         <div className={css.exportCover}>{cover ? <img src={cover} alt="封面" /> : <Film size={28} strokeWidth={1.2} />}</div>
         <div className={css.exportForm}>
+          {lost.length > 0 && <p className={css.warn} role="alert">{`有 ${lost.length} 个素材的文件找不到了，导出后对应位置会是空白：${lost.slice(0, 3).join('、')}${lost.length > 3 ? ' 等' : ''}。可在媒体面板重新链接后再导出`}</p>}
           <Segmented label="导出类型" value={kind} options={kinds} onChange={(v) => set({ kind: v })} />
           <Field label="标题"><Input aria-label="导出文件名" value={name} onChange={(e) => setName(e.target.value)} /></Field>
           {selection && <Field label="范围"><Segmented label="导出范围" value={part} options={[{ value: 'all', label: '全部' }, { value: 'selection', label: '所选片段' }]} onChange={(v) => setPart(v)} /></Field>}
