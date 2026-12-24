@@ -126,3 +126,39 @@ test('不同帧率导出、取消导出、空时间线', async ({ app, page }, i
   expect(cancelled.name).toBe('AbortError');
   expect(cancelled.left).toBeLessThanOrEqual(0);
 });
+
+test('片段很多时每一段都有画面：导出与逐段定位都正确，同屏二十层也不缺', async ({ app, page }, info) => {
+  test.setTimeout(400_000);
+  await app.newProject();
+  const [asset] = await app.importFixtures('counter.mov');
+  // 20 段，每段 4 帧，取自素材不同位置
+  const starts = Array.from({ length: 20 }, (_, i) => ((i * 7) % 40) * 100), length = 4 * FRAME;
+  await app.run(...starts.map((sourceStartMs) => call('add_clip', { assetId: asset!, trackId: 'main', sourceStartMs, durationMs: Math.round(length) })));
+  const clips = (await app.draft()).tracks.find((t) => t.main)!.clips;
+  expect(clips).toHaveLength(20);
+  // 播放器依次停在每一段：画面下方的帧号条与素材时刻一致
+  const read = () => page.evaluate(() => {
+    const source = document.querySelector<HTMLCanvasElement>('[data-testid=preview-canvas]')!, c = new OffscreenCanvas(12, 1), g = c.getContext('2d')!;
+    g.drawImage(source, 0, source.height * 0.935, source.width, source.height * 0.03, 0, 0, 12, 1);
+    return [...g.getImageData(0, 0, 12, 1).data].filter((_, i) => i % 4 === 1).reduce((n, v, k) => (v > 128 ? n | (1 << k) : n), 0);
+  });
+  for (const [i, c] of clips.entries()) {
+    await page.evaluate((t) => window.opencut.services().media.player.seek(t), c.startMs + 2);
+    expect(Math.abs((await read()) - Math.round(starts[i]! / FRAME)), `定位到第 ${i + 1} 段`).toBeLessThanOrEqual(1);
+  }
+  const { path } = await exportFile(app, info), codes = (await readFrames(path)).map((f) => f.code);
+  for (const [i, c] of clips.entries()) expect(Math.abs(codes[Math.round(c.startMs / FRAME)]! - Math.round(starts[i]! / FRAME)), `导出的第 ${i + 1} 段`).toBeLessThanOrEqual(1);
+
+  // 同屏 20 层：4×5 排开，每格都要有画面
+  await app.newProject();
+  const [again] = await app.importFixtures('counter.mov');
+  await app.run(...starts.map((sourceStartMs) => call('add_clip', { assetId: again!, trackId: 'new', atMs: 0, sourceStartMs, durationMs: 1000 })));
+  const layers = (await app.draft()).tracks.flatMap((t) => t.clips);
+  await app.run(...layers.map((c, i) => call('set_properties', { clipIds: [c.id], properties: { 'transform.scale': 0.2, 'transform.x': ((i % 5) - 2) * 0.2, 'transform.y': (Math.floor(i / 5) - 1.5) * 0.25 } })));
+  const lit = await page.evaluate(async () => {
+    const image = await createImageBitmap(await window.opencut.capture(40, 360)), c = new OffscreenCanvas(image.width, image.height), g = c.getContext('2d')!;
+    g.drawImage(image, 0, 0);
+    return Array.from({ length: 20 }, (_, i) => { const x = image.width * (0.5 + ((i % 5) - 2) * 0.2), y = image.height * (0.5 + (Math.floor(i / 5) - 1.5) * 0.25), { data } = g.getImageData(x - 40, y - 20, 80, 40); let sum = 0; for (let k = 0; k < data.length; k += 4) sum += data[k]! + data[k + 1]! + data[k + 2]!; return sum / data.length; });
+  });
+  expect(lit.filter((v) => v < 30)).toEqual([]);
+});

@@ -4,9 +4,9 @@ import { frameAt, type ImageSet } from './images.ts';
 import type { MediaLibrary } from './library.ts';
 import { VideoStream, type VideoIndex } from './stream.ts';
 
-/** 同时保持的解码器数量；超出时关闭最久未用的 */
-const MAX_STREAMS = 12;
-interface Entry { key: string; index: VideoIndex | null; stream: VideoStream | null; opening: Promise<void>; opened: boolean; used: number; closed: boolean; queue: Promise<unknown> }
+/** 同时保持的解码器数量；超出时关闭最久未用的。正在取帧或刚用过的不关，同屏图层再多也各有一路 */
+const MAX_STREAMS = 12, KEEP_MS = 500;
+interface Entry { key: string; index: VideoIndex | null; stream: VideoStream | null; opening: Promise<void>; opened: boolean; used: number; busy: number; closed: boolean; queue: Promise<unknown> }
 export interface FrameSourceOptions {
   /** 正放时提前解码的帧数 */
   ahead?: number;
@@ -21,7 +21,6 @@ export class MediaFrameSource implements FrameSource {
   useProxy: boolean;
   private readonly streams = new Map<string, Entry>();
   private readonly images = new Map<string, ImageSet | null>();
-  private tick = 0;
   private disposed = false;
   constructor(library: MediaLibrary, options: FrameSourceOptions = {}) { this.library = library; this.ahead = options.ahead ?? 6; this.useProxy = options.proxy ?? false; }
 
@@ -30,7 +29,7 @@ export class MediaFrameSource implements FrameSource {
     let e = this.streams.get(id);
     if (e && e.key !== key) { this.close(id); e = undefined; }
     if (!e) {
-      const created: Entry = { key, index: null, stream: null, opened: false, used: 0, closed: false, queue: Promise.resolve(), opening: Promise.resolve() };
+      const created: Entry = { key, index: null, stream: null, opened: false, used: 0, busy: 0, closed: false, queue: Promise.resolve(), opening: Promise.resolve() };
       const open = (index: VideoIndex | null) => { created.opened = true; if (index && !created.closed) { created.index = index; created.stream = new VideoStream(index, { ahead: this.ahead }); } };
       if (proxy) open(proxy); else created.opening = this.library.video(asset).then((index) => {
         open(index);
@@ -40,12 +39,12 @@ export class MediaFrameSource implements FrameSource {
       this.streams.set(id, (e = created));
       this.limit();
     }
-    e.used = ++this.tick;
+    e.used = performance.now();
     return e;
   }
   private limit(): void {
     if (this.streams.size <= MAX_STREAMS) return;
-    const oldest = [...this.streams].filter(([, e]) => this.tick - e.used > 4).sort((a, b) => a[1].used - b[1].used);
+    const now = performance.now(), oldest = [...this.streams].filter(([, e]) => !e.busy && e.used && now - e.used > KEEP_MS).sort((x, y) => x[1].used - y[1].used);
     for (const [id] of oldest.slice(0, this.streams.size - MAX_STREAMS)) this.close(id);
   }
   private wrap(e: Entry, request: FrameRequest, got: { frame: VideoFrame; rank: number } | null): MediaFrame | null {
@@ -65,12 +64,15 @@ export class MediaFrameSource implements FrameSource {
       if (request.asset.type === 'image') return this.still(request, await this.image(request));
       if (request.asset.type !== 'video') return null;
       const e = this.entry(request);
-      await e.opening;
-      if (!e.stream) return null;
-      // 同一路上的请求依次完成，前一次的帧在下一次开始前有效
-      const job = e.queue.then(() => e.stream!.get(request.sourceMs));
-      e.queue = job.catch(() => null);
-      return this.wrap(e, request, await job);
+      e.busy++;
+      try {
+        await e.opening;
+        if (!e.stream) return null;
+        // 同一路上的请求依次完成，前一次的帧在下一次开始前有效
+        const job = e.queue.then(() => e.stream!.get(request.sourceMs));
+        e.queue = job.catch(() => null);
+        return this.wrap(e, request, await job);
+      } finally { e.busy--; e.used = performance.now(); }
     } catch (error) { console.warn('取帧失败', request.asset.name, error); return null; }
   }
   peekFrame(request: FrameRequest): MediaFrame | null {
