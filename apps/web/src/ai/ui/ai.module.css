@@ -249,3 +249,17 @@
 .voices > div > button:last-child:disabled { opacity: 0.4; }
 .speechNote { flex: none; margin: 0; padding: 8px 14px; color: var(--text-3); font-size: var(--font-s); }
 .speechNote > button { color: var(--accent); }
+
+/* 本地 Agent */
+.liveSwitch { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border-radius: var(--radius-l); background: var(--bg-raised); cursor: pointer; }
+.liveSwitch > span { display: flex; flex-direction: column; gap: 3px; }
+.liveSwitch strong { font-weight: 600; }
+.liveSwitch small { color: var(--text-3); line-height: 1.5; }
+.live { display: flex; flex-direction: column; gap: 6px; padding: 0 2px 4px; }
+.live .step > button { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--accent); }
+.guide { display: flex; flex-direction: column; gap: 8px; }
+.guide h3 { margin: 8px 0 0; font-size: inherit; font-weight: 600; }
+.guide h4 { margin: 4px 0 0; font-size: var(--font-xs); font-weight: 400; color: var(--text-3); }
+.guide p { margin: 0; color: var(--text-2); line-height: 1.6; }
+.copyBox { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; padding: 10px; border-radius: var(--radius-m); background: var(--bg-raised); }
+.copyBox code { align-self: stretch; font-size: var(--font-xs); line-height: 1.6; color: var(--text-2); overflow-wrap: anywhere; user-select: text; }

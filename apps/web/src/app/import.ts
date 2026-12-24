@@ -1,4 +1,4 @@
-import { call, type RawCall } from '@opencut/core';
+import { call, type RawCall, type RunResult } from '@opencut/core';
 import { create } from 'zustand';
 import { MediaError } from '@/contracts';
 import { dispatchAll, editor } from '@/store';
@@ -11,7 +11,7 @@ export const importStore = create<{ tasks: ImportTask[] }>(() => ({ tasks: [] })
 let nextTask = 1;
 
 /** 导入本地文件到素材库并登记到草稿。返回素材 ID（顺序与文件一致，失败的跳过）。所有入口（选择文件、拖入、粘贴）共用。 */
-export async function importFiles(files: readonly File[], options: { folder?: string } = {}): Promise<string[]> {
+export async function importFiles(files: readonly File[], options: { folder?: string; /** 登记素材的方式，缺省作为用户的一步操作 */ run?(calls: RawCall[], label: string): RunResult; /** 自行处理失败原因，不弹提示 */ onFailures?(reasons: string[]): void } = {}): Promise<string[]> {
   const projectId = editor.draft.id;
   const { media, files: store } = services();
   const calls: (RawCall | null)[] = [];
@@ -34,10 +34,11 @@ export async function importFiles(files: readonly File[], options: { folder?: st
       importStore.setState((s) => ({ tasks: s.tasks.filter((t) => t.id !== id) }));
     }
   }
-  if (failures.length) toast.error(failures.length === 1 ? failures[0]! : `${failures.length} 个文件导入失败\n${failures.join('\n')}`);
+  if (failures.length && options.onFailures) options.onFailures(failures);
+  else if (failures.length) toast.error(failures.length === 1 ? failures[0]! : `${failures.length} 个文件导入失败\n${failures.join('\n')}`);
   const valid = calls.filter((c) => c !== null);
   if (!valid.length || editor.draft.id !== projectId) return [];
-  const r = dispatchAll(valid, { label: valid.length > 1 ? `导入 ${valid.length} 个素材` : '导入素材' });
+  const label = valid.length > 1 ? `导入 ${valid.length} 个素材` : '导入素材', r = options.run?.(valid, label) ?? dispatchAll(valid, { label });
   return r.ok ? r.results.map((x) => (x as { assetId: string }).assetId) : [];
 }
 

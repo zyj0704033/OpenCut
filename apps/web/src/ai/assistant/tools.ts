@@ -26,7 +26,7 @@ export function toolSpecs(): ToolSpec[] {
     { name: 'view_frames', description: '渲染时间线若干时刻的画面并看图，内容包含你已做的修改。', inputSchema: jsonSchema(ViewFrames) },
     { name: 'view_asset', description: '把一段原始素材按时间铺成一张标有时刻的缩略图拼图，用来快速了解素材内容、挑选可用的部分。时刻为素材时间，可用于 sourceStartMs。', inputSchema: jsonSchema(ViewAsset) },
     { name: 'update_plan', description: '向用户展示分步计划及进度。需要三步以上的任务，动手前先列出步骤；每完成一步就更新一次状态，每次都给出全部步骤。简单修改不要用。', inputSchema: jsonSchema(Plan) },
-    ...smartTools.map((t) => ({ name: t.name, description: t.description, inputSchema: jsonSchema(t.params) })),
+    ...smartToolSpecs(),
   ];
   return specs;
 }
@@ -40,8 +40,8 @@ export function toolTitle(name: string): string {
 }
 
 export interface ToolContext {
-  /** 助手的工作副本：修改先作用于它，不影响用户的草稿 */
-  scratch: DraftEditor;
+  /** 工具读写的草稿：网页助手用工作副本，修改先进方案；本地智能体直接用打开着的草稿 */
+  scratch: Pick<DraftEditor, 'draft' | 'run'>;
   sequenceId: string;
   signal: AbortSignal;
   /** 每成功一批就登记，供生成方案与实时预览 */
@@ -51,13 +51,20 @@ export interface ToolContext {
 }
 export interface ToolRun { outcome: ToolOutcome; /** 界面上显示的一句话 */ note: string }
 
+export const smartToolSpecs = (): ToolSpec[] => smartTools.map((t) => ({ name: t.name, description: t.description, inputSchema: jsonSchema(t.params) }));
 export const base64 = async (b: Blob): Promise<string> => { const bytes = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); };
 const LIMIT = 24_000;
 const text = (v: unknown): string => { const s = typeof v === 'string' ? v : JSON.stringify(v); return s.length > LIMIT ? `${s.slice(0, LIMIT)}\n…（内容过长已截断，请缩小查询范围）` : s; };
 
 /** 在工作副本上执行一个智能工具；助手调用和一键流程共用 */
 export async function applySmartTool(smart: SmartTool, params: unknown, ctx: ToolContext): Promise<{ result: FeatureResult; error?: CommandIssue }> {
-  const result = (await runJob(smart.title, (job) => smart.run({ draft: ctx.scratch.draft, sequenceId: ctx.sequenceId, job, onStep: ctx.onStep }, params), { signal: ctx.signal, silent: true }))!;
+  const result = (await runJob(smart.title, async (job) => {
+    // 处理期间草稿有改动就按最新内容重算：识别等耗时结果有缓存，重算很快
+    for (let attempt = 0; ; attempt++) {
+      const { draft } = ctx.scratch, r = await smart.run({ draft, sequenceId: ctx.sequenceId, job, onStep: ctx.onStep }, params);
+      if (ctx.scratch.draft === draft || attempt >= 2) return r;
+    }
+  }, { signal: ctx.signal, silent: true }))!;
   if (!result.calls.length) return { result };
   const r = ctx.scratch.run(result.calls, { origin: 'ai', label: result.label });
   if (!r.ok) return { result, error: r.error };

@@ -82,7 +82,7 @@ Installed by npm, not copied into this repository. Main runtime packages:
 
 | Package | License |
 | --- | --- |
-| React, Zustand, Immer, Zod, gifenc, ONNX Runtime Web, MCP SDK | MIT |
+| React, Zustand, Immer, Zod, gifenc, ONNX Runtime Web, MCP SDK, ws | MIT |
 | Transformers.js, Anthropic SDK, @jitsi/rnnoise-wasm | Apache-2.0 |
 | RNNoise (inside rnnoise-wasm) | BSD-3-Clause |
 | Lucide, idb | ISC |

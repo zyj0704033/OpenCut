@@ -9,6 +9,7 @@ import { smartTools } from '../features/index.ts';
 import { retry, applyProposal, assistantStore, discardProposal, resetChat, revertProposal, send, showPreview, stop, type ChatItem, type Proposal } from '../assistant/store.ts';
 import { aiSettings, isConnected } from '../settings.ts';
 import { InlineJob } from './job-indicator.tsx';
+import { LiveTab } from './live-tab.tsx';
 import { Markdown } from './markdown.tsx';
 import { openAiSettings } from './settings-dialog.tsx';
 import { ToolsTab } from './tools-tab.tsx';
@@ -22,14 +23,14 @@ export function AssistantPanel() {
   return (
     <div className={css.panel}>
       <div className={css.head}>
-        <Tabs value={tab} tabs={[{ id: 'chat', title: 'AI 助手' }, { id: 'tools', title: '智能工具' }]} onChange={(t) => panelStore.setState({ tab: t })} />
+        <Tabs value={tab} tabs={[{ id: 'chat', title: 'AI 助手' }, { id: 'tools', title: '智能工具' }, { id: 'live', title: '本地 Agent' }]} onChange={(t) => panelStore.setState({ tab: t })} />
         <div>
           {tab === 'chat' && hasChat && <IconButton icon={SquarePen} label="新对话" size="s" onClick={resetChat} />}
           <IconButton icon={Settings2} label="AI 设置" size="s" onClick={openAiSettings} />
           <IconButton icon={X} label="关闭" size="s" onClick={() => uiStore.getState().set({ sidePanel: null })} />
         </div>
       </div>
-      {tab === 'chat' ? <Chat /> : speechClip ? <SpeechEditor key={speechClip} clipId={speechClip} /> : <ToolsTab />}
+      {tab === 'chat' ? <Chat /> : tab === 'live' ? <LiveTab /> : speechClip ? <SpeechEditor key={speechClip} clipId={speechClip} /> : <ToolsTab />}
     </div>
   );
 }

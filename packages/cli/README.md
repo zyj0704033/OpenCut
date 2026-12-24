@@ -1,6 +1,21 @@
 # @opencut/cli
 
-用与界面相同的命令编辑 OpenCut 草稿，供脚本和外部智能体使用。草稿可以是 JSON，也可以是界面「导出工程」得到的 `.opencut` 文件（只改其中的草稿，素材原样保留），改完在界面里导入即可继续编辑。
+用与界面相同的命令编辑 OpenCut 草稿，供脚本和外部智能体使用。有两种用法：直接操作网页里打开着的草稿，或编辑草稿文件。
+
+## 操作打开着的网页
+
+`npm start` 启动的本机服务同时连着网页和智能体，修改由网页执行，因此两边始终是同一份草稿。用法见 [AGENTS.md](../../AGENTS.md)，也可以运行 `npx opencut live` 查看。
+
+- 每次提交是一步可撤销的历史，标记为 AI 所做。智能体只能撤销自己的修改。
+- 用户在智能体查看之后又改过时间线时，提交会被拦下一次，并告诉它变了什么。
+- 超过约 40 秒的操作返回 `taskId`，用 `wait_task` 继续等。
+- 开着多个窗口时，先找这个会话编辑过的草稿，其次是用户最近在看的窗口；同时运行多个服务时用 `--port` 指定。
+- 用户可以在「AI 助手 → 本地 Agent」里随时暂停。
+- 服务只监听本机。地址和口令写在 `~/.opencut/`（可用环境变量 `OPENCUT_HOME` 更改），只有当前系统用户能读；其他网站的请求会被拒绝。
+
+## 编辑草稿文件
+
+草稿可以是 JSON，也可以是界面「导出工程」得到的 `.opencut` 文件（只改其中的草稿，素材原样保留），改完在界面里导入即可继续编辑。
 
 ```bash
 npx opencut new demo.json --ratio 9:16
@@ -34,15 +49,22 @@ node packages/cli/examples/cut-by-transcript.mjs 访谈.opencut 价格 优惠
 
 ## MCP
 
-在支持 MCP 的客户端中添加（`--root` 限定可访问的目录）：
-
-```json
-{ "mcpServers": { "opencut": { "command": "npx", "args": ["--prefix", "<仓库目录>", "opencut", "mcp", "--root", "<草稿目录>"] } } }
+```bash
+claude mcp add --scope user opencut -- node "<仓库目录>/packages/cli/src/main.ts" mcp
+codex mcp add opencut -- node "<仓库目录>/packages/cli/src/main.ts" mcp
 ```
 
-工具：`list_drafts`、`create_draft`、`get_timeline`、`get_transcript`、`get_clip`、`search_resources`、`describe_commands`、`apply_edits`、`undo`、`validate_draft` 等。
+其他客户端：
 
-一次典型的过程，以「把访谈.opencut 剪成只讲价格的部分，加个标题」为例：
+```json
+{ "mcpServers": { "opencut": { "command": "node", "args": ["<仓库目录>/packages/cli/src/main.ts", "mcp", "--root", "<草稿目录>"] } } }
+```
+
+`--root` 限定可访问的草稿文件目录，缺省为启动时所在的目录；导入素材和导出成片的路径不受它限制，但只接受媒体文件，导出不会覆盖已有文件。
+
+工具：`get_editor_state`、`get_timeline`、`get_transcript`、`get_clip`、`search_resources`、`describe_commands`、`apply_edits`、`undo`、`view_frames`、`list_smart_tools`、`run_smart_tool`、`wait_task`、`import_media`、`export_video` 等。前面几个读写草稿的工具不给 `file` 时操作网页，给出时操作文件。
+
+编辑草稿文件的典型过程，以「把访谈.opencut 剪成只讲价格的部分，加个标题」为例：
 
 | 调用 | 参数 | 得到 |
 | --- | --- | --- |
@@ -51,7 +73,7 @@ node packages/cli/examples/cut-by-transcript.mjs 访谈.opencut 价格 优惠
 | `apply_edits` | `{"file":"访谈.opencut","label":"只讲价格","commands":[{"name":"delete_ranges","params":{"ranges":[{"startMs":0,"endMs":6880}]}},{"name":"add_text","params":{"templateId":"template_clean","templateSlots":["价格篇",""],"atMs":0,"durationMs":2500}}]}` | 逐条结果与变化说明；有一条出错则全部不生效，并指出错在哪、怎么改 |
 | `get_timeline` | `{"file":"访谈.opencut"}` | 改完的时间线，用来核对 |
 
-需要看画面或听声音的能力（识别字幕、智能抠像、跟踪、防抖、卡点混剪等）依赖浏览器，只在界面内的 AI 助手里提供。
+需要看画面或听声音的能力（识别字幕、智能抠像、跟踪、防抖、卡点混剪等）依赖浏览器，只能对网页里打开着的草稿使用。
 
 ## 本地转发
 

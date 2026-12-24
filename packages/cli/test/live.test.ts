@@ -1,0 +1,129 @@
+import { createServer, request as httpRequest, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { WebSocket } from 'ws';
+import { main } from '../src/cli.ts';
+import { createLiveClient, filesFor } from '../src/live/client.ts';
+import { createLiveHub, type LiveHub } from '../src/live/hub.ts';
+import type { LiveCall, LiveEndpoint, LiveReply, ToPage } from '../src/live/protocol.ts';
+
+let dir: string, server: Server, hub: LiveHub, port: number;
+const open: WebSocket[] = [];
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'opencut-live-'));
+  process.env.OPENCUT_HOME = join(dir, 'home');
+  hub = createLiveHub({ root: '/repo', overdueMs: 60 });
+  server = createServer((req, res) => { if (!hub.handle(req, res)) res.writeHead(404).end(); });
+  hub.attach(server);
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  port = (server.address() as AddressInfo).port;
+});
+afterEach(async () => { for (const s of open.splice(0)) s.terminate(); hub.close(); server.closeAllConnections(); await new Promise((ok) => server.close(ok)); delete process.env.OPENCUT_HOME; await rm(dir, { recursive: true, force: true }); });
+
+/** 模拟一个打开着的页面 */
+async function page(projectId: string | null, answer: (c: LiveCall, ws: WebSocket) => Partial<LiveReply> | null = (c) => ({ content: `${projectId}:${c.tool}` }), state: object = {}): Promise<{ ws: WebSocket; calls: LiveCall[]; overdue: string[] }> {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/api/live/socket`, { origin: `http://127.0.0.1:${port}` }), calls: LiveCall[] = [], overdue: string[] = [];
+  open.push(ws);
+  ws.on('message', (d) => {
+    const m = JSON.parse(String(d)) as ToPage;
+    if (m.type === 'overdue') { overdue.push(m.id); ws.send(JSON.stringify({ type: 'reply', id: m.id, reply: { content: 'running', isError: false, projectId } })); }
+    if (m.type !== 'call') return;
+    calls.push(m.call);
+    const r = answer(m.call, ws);
+    if (r) ws.send(JSON.stringify({ type: 'reply', id: m.call.id, reply: { content: '', isError: false, projectId, ...r } }));
+  });
+  await new Promise((ok, bad) => { ws.once('open', ok); ws.once('error', bad); });
+  ws.send(JSON.stringify({ type: 'state', state: { projectId, name: `稿 ${projectId}`, enabled: true, activeAtMs: Date.now(), ...state } }));
+  await new Promise((ok) => setTimeout(ok, 30));
+  return { ws, calls, overdue };
+}
+const client = (session = 's') => createLiveClient({ agent: () => 'claude-code', session, port });
+
+it('没有服务、没有页面、用户暂停时说明该怎么做', async () => {
+  expect(JSON.parse((await client().call('get_editor_state')).content).error.hint).toContain(`localhost:${port}`);
+  await page('a', undefined, { enabled: false });
+  expect((await client().call('get_editor_state')).content).toContain('暂停');
+  await expect(createLiveClient({ agent: () => 'x', port: 1 }).call('undo')).rejects.toThrow('npm start');
+});
+
+it('选用户最近在看的窗口，同一会话之后跟着原来的草稿', async () => {
+  const now = Date.now();
+  await page(null, undefined, { activeAtMs: now + 9000 });
+  await page('a', undefined, { activeAtMs: now + 100 });
+  await page('b', undefined, { activeAtMs: now + 50 });
+  expect((await client().call('x')).content).toBe('a:x');
+  const c = await page('c', undefined, { activeAtMs: now + 5000 });
+  expect((await client().call('x')).content).toBe('a:x');
+  expect((await client('other').call('x')).content).toBe('c:x');
+  expect((await client('other').call('x')).content).toBe('c:x');
+  expect(c.calls.map((x) => x.expect)).toEqual([null, 'c']);
+});
+
+it('耗时操作先回复进展；页面中途关闭时立即说明', async () => {
+  const p = await page('a', (c, ws) => { if (c.tool === 'close') ws.terminate(); return null; });
+  expect((await client().call('slow')).content).toBe('running');
+  expect(p.overdue).toHaveLength(1);
+  expect((await client().call('close')).content).toContain('关闭或刷新');
+});
+
+it('素材经服务传给页面，成片写回本机，不覆盖已有文件', async () => {
+  const source = join(dir, '片段.mp4'), target = join(dir, 'out.mp4');
+  await writeFile(source, 'video-bytes');
+  let id = '';
+  const base = () => `http://127.0.0.1:${port}/api/live/file/${id}`;
+  await page('a', (c) => { id = c.files[0]!.id; return { content: c.files[0]!.name }; });
+  const args = { paths: ['片段.mp4'] };
+  expect((await client().call('import_media', args, filesFor('import_media', args, dir))).content).toBe('片段.mp4');
+  expect((await fetch(base(), { headers: { origin: 'https://evil.example' } })).status).toBe(403);
+  const got = await fetch(base());
+  expect([got.headers.get('content-type'), await got.text()]).toEqual(['video/mp4', 'video-bytes']);
+  expect((await fetch(base())).status, '只能取一次').toBe(404);
+
+  await client().call('export_video', {}, { write: target });
+  expect((await fetch(base(), { method: 'PUT', body: 'movie' })).status).toBe(200);
+  expect(await readFile(target, 'utf8')).toBe('movie');
+  expect((await client().call('export_video', {}, { write: target })).content).toContain('文件已存在');
+  expect((await client().call('import_media', {}, { read: [join(dir, 'none.mp4')] })).content).toContain('文件不存在');
+  expect(() => filesFor('import_media', { paths: ['/etc/passwd'] }, dir)).toThrow('不支持');
+  expect(() => filesFor('export_video', { path: 'a.sh' }, dir)).toThrow('.mp4');
+  expect((await readdir(dir)).some((f) => f.endsWith('.part'))).toBe(false);
+});
+
+it('其他网站、没有口令的程序和冒充本机的域名都连不上', async () => {
+  const p = await page('a'), url = `http://127.0.0.1:${port}/api/live/`, file = join(dir, 'home', `live-${port}.json`);
+  const { token } = JSON.parse(await readFile(file, 'utf8')) as LiveEndpoint, body = JSON.stringify({ session: 's', agent: 'x', tool: 'undo', args: {} });
+  if (process.platform !== 'win32') expect((await stat(file)).mode & 0o777).toBe(0o600);
+  const status = async (headers: Record<string, string>) => (await fetch(`${url}call`, { method: 'POST', headers, body })).status;
+  expect(await status({})).toBe(403);
+  expect(await status({ authorization: 'Bearer nope' })).toBe(403);
+  expect(await status({ authorization: `Bearer ${token}`, origin: 'https://evil.example' })).toBe(403);
+  const spoofed = await new Promise<number>((ok) => { httpRequest({ port, host: '127.0.0.1', path: '/api/live/status', headers: { host: 'evil.example', authorization: `Bearer ${token}` } }, (r) => { r.resume(); ok(r.statusCode!); }).end(); });
+  expect(spoofed).toBe(403);
+  expect(p.calls).toHaveLength(0);
+  expect(await status({ authorization: `Bearer ${token}` })).toBe(200);
+  for (const origin of ['https://evil.example', undefined]) await expect(new Promise((ok, bad) => { const ws = new WebSocket(`${url.replace('http', 'ws')}socket`, origin ? { origin } : {}); ws.once('open', ok); ws.once('error', bad); })).rejects.toThrow('403');
+});
+
+it('命令行操作页面；停掉的服务会被清理', async () => {
+  const p = await page('a', (c) => (c.tool === 'view_frames' ? { content: '一帧', images: [{ mediaType: 'image/jpeg', base64: Buffer.from('jpg').toString('base64') }] } : c.tool === 'undo' ? { content: '不行', isError: true } : { content: 'ok' }));
+  const cli = async (args: string[], stdin = '') => { let out = '', err = ''; const code = await main([...args, '--port', String(port)], { out: (s) => { out += s; }, err: (s) => { err += s; }, stdin: async () => stdin }); return { code, out, err }; };
+  expect((await cli(['live'])).out).toContain('正在编辑「稿 a」');
+  expect((await cli(['live', 'apply', '-', '--label', '标题'], '[{"name":"add_text","params":{}}]')).out).toBe('ok');
+  expect(p.calls[0]).toMatchObject({ tool: 'apply_edits', args: { label: '标题', commands: [{ name: 'add_text' }] } });
+  const shot = /图片：(.+)$/.exec((await cli(['live', 'view_frames', '{"timesMs":[0]}'])).out)![1]!;
+  expect(await readFile(shot, 'utf8')).toBe('jpg');
+  await rm(join(shot, '..'), { recursive: true });
+  expect(await cli(['live', 'undo'])).toMatchObject({ code: 1, err: '不行' });
+  const gone = createServer();
+  await new Promise<void>((ok) => gone.listen(0, '127.0.0.1', ok));
+  const dead = (gone.address() as AddressInfo).port;
+  await new Promise((ok) => gone.close(ok));
+  await writeFile(join(dir, 'home', `live-${dead}.json`), JSON.stringify({ port: dead, token: 'x', pid: 1 }));
+  expect(await main(['live', '--port', String(dead)], { out: () => undefined, err: () => undefined, stdin: async () => '' })).toBe(1);
+  expect(await readdir(join(dir, 'home'))).toEqual([`live-${port}.json`]);
+  hub.close();
+  expect(await readdir(join(dir, 'home'))).toEqual([]);
+});

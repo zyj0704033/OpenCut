@@ -64,7 +64,8 @@ Open <http://localhost:8700> in Chrome and try the demo project 《一日》 on 
 The interface, the built-in assistant and external agents all use the same commands on a readable JSON draft.
 
 - **Assistant**: add your own API key (DeepSeek, Claude, OpenAI, Qwen, Kimi, local Ollama or any compatible endpoint) and describe the edit. It shows a plan you can preview; one step undoes it. Results depend on the model.
-- **Command line and MCP server**: let agents such as Claude Code edit drafts directly. See [packages/cli](packages/cli/README.md) (in Chinese).
+- **Your own agent (Claude Code, Codex, ...)**: no API key needed. Keep the OpenCut page open, go to 「AI 助手 → 本地 Agent」 (AI assistant → Local agent), copy the prompt there and send it to your agent. Its edits appear in the open timeline right away, it sees the edits you make by hand, and every step can be undone. It can also look at frames, import media, add captions and export. The same page has one-line commands to install the MCP server.
+- **Draft files**: the command line can also edit draft files without a browser. See [packages/cli](packages/cli/README.md) (in Chinese).
 
 ## Good to know
 

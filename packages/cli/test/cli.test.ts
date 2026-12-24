@@ -142,7 +142,9 @@ describe('MCP 服务', () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(['get_timeline', 'get_transcript', 'apply_edits', 'describe_commands', 'undo', 'search_resources']));
     expect(tools.every((t) => t.inputSchema.type === 'object')).toBe(true);
-    expect(tools.find((t) => t.name === 'get_timeline')!.inputSchema.required).toEqual(['file']);
+    expect(tools.find((t) => t.name === 'get_timeline')!.inputSchema.properties).toHaveProperty('file');
+    expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(['get_editor_state', 'view_frames', 'run_smart_tool', 'import_media']));
+    expect(new Set(tools.map((t) => t.name)).size).toBe(tools.length);
     expect(client.getInstructions()).toContain('毫秒');
 
     expect((await call('create_draft', { file: 'a.json', ratio: '16:9' })).text).toContain('1920x1080');
@@ -209,9 +211,11 @@ describe('应用自带的同源转发', () => {
   /** 起一个假的模型服务和带转发的应用服务 */
   const setup = async () => {
     const seen: { url?: string | undefined; headers: Record<string, unknown>; body: string }[] = [];
-    const upstream = createHttp((q, r) => { void (async () => { let body = ''; for await (const c of q) body += String(c); seen.push({ url: q.url, headers: q.headers, body }); if (q.url === '/busy') { r.writeHead(429, { 'retry-after': '3', 'content-type': 'application/json' }).end('{}'); return; } if (q.url === '/jump') { r.writeHead(302, { location: 'http://evil.example/' }).end(); return; } r.writeHead(200, { 'content-type': 'text/event-stream', 'set-cookie': 'a=1' }); r.write('data: 1\n\n'); setTimeout(() => (q.url === '/cut' ? r.destroy() : r.end('data: 2\n\n')), 30); })(); });
+    // 第二段等测试读到第一段之后才发出，不依赖机器快慢
+    let sendRest: () => void = () => undefined;
+    const upstream = createHttp((q, r) => { void (async () => { let body = ''; for await (const c of q) body += String(c); seen.push({ url: q.url, headers: q.headers, body }); if (q.url === '/busy') { r.writeHead(429, { 'retry-after': '3', 'content-type': 'application/json' }).end('{}'); return; } if (q.url === '/jump') { r.writeHead(302, { location: 'http://evil.example/' }).end(); return; } r.writeHead(200, { 'content-type': 'text/event-stream', 'set-cookie': 'a=1' }); r.write('data: 1\n\n'); sendRest = () => r.end('data: 2\n\n'); if (!q.url!.startsWith('/v1/chat')) setTimeout(() => (q.url === '/cut' ? r.destroy() : sendRest()), 30); })(); });
     const target = `127.0.0.1:${await listen(upstream)}`, proxy = createAiProxy([`http://${target}`, 'http://127.0.0.1:1']), app = createHttp((q, r) => { if (!proxy(q, r)) r.end('app'); }), port = await listen(app), base = `http://127.0.0.1:${port}`;
-    return { seen, base, port, api: `${base}/api/ai/http/${target}`, close: () => { upstream.closeAllConnections(); upstream.close(); app.closeAllConnections(); app.close(); } };
+    return { seen, sendRest: () => sendRest(), base, port, api: `${base}/api/ai/http/${target}`, close: () => { upstream.closeAllConnections(); upstream.close(); app.closeAllConnections(); app.close(); } };
   };
   /** fetch 不允许自定 Host，用底层请求 */
   const raw = (port: number, path: string, headers: Record<string, string>, method = 'GET') => new Promise<number>((ok, bad) => { httpRequest({ host: '127.0.0.1', port, path, method, headers }, (r) => { r.resume(); ok(r.statusCode!); }).on('error', bad).end(); });
@@ -223,6 +227,7 @@ describe('应用自带的同源转发', () => {
       const r = await fetch(`${s.api}/v1/chat?x=1`, { method: 'POST', headers: { origin: s.base, authorization: 'Bearer k', cookie: 'secret=1' }, body: '{"a":1}' }), reader = r.body!.getReader();
       // 第一段先到，不等全部生成完
       expect(new TextDecoder().decode((await reader.read()).value)).toBe('data: 1\n\n');
+      s.sendRest();
       expect(new TextDecoder().decode((await reader.read()).value)).toBe('data: 2\n\n');
       expect(r.headers.get('set-cookie')).toBeNull();
       expect(s.seen[0]).toMatchObject({ url: '/v1/chat?x=1', body: '{"a":1}', headers: { authorization: 'Bearer k' } });

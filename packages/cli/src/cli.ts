@@ -1,14 +1,24 @@
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import { CommandError, RESOURCE_KINDS, catalog, diffDrafts, getToolDefinitions, type ResourceKind } from '@opencut/core';
 import { FileError, applyToFile, newDraft, parseCalls, query, readDraft, summary, undoFile } from './draft-file.ts';
+import { LiveError, callerName, createLiveClient, filesFor, liveStatus } from './live/client.ts';
+import { LIVE_TOOLS } from './live/tools.ts';
 import { createProxy } from './proxy.ts';
 
 const HELP = `opencut：用与界面相同的命令编辑 OpenCut 草稿
-草稿可以是 JSON，也可以是界面导出的 .opencut 工程文件（素材原样保留）
 
-用法
+直接操作网页里打开着的草稿（改动立刻显示，用户可撤销）
+  opencut live                                                    查看连接状态与全部操作
+  opencut live state                                              时间线、选中的片段、播放头
+  opencut live apply <命令.json | -> [--label 说明] [--dry-run]     原子执行一组命令
+  opencut live undo                                               撤销自己最近一次修改
+  opencut live <操作名> [参数 JSON]                                 其他操作，如 view_frames、run_smart_tool
+
+操作草稿文件：JSON，或界面导出的 .opencut 工程文件（素材原样保留）
   opencut new <草稿.json> [--name 名称] [--ratio 9:16] [--fps 30]   新建草稿
   opencut inspect <草稿.json> [--from 毫秒] [--to 毫秒] [--sequence ID] [--transcript]
                                                                   紧凑的文本时间线
@@ -25,6 +35,7 @@ const HELP = `opencut：用与界面相同的命令编辑 OpenCut 草稿
 
 选项
   --json    输出 JSON，便于程序读取
+  --port    开着多个 OpenCut 服务时，指定 live 连接哪一个
 
 示例
   echo '[{"name":"add_text","params":{"content":"你好","atMs":0}}]' | opencut apply demo.json -
@@ -88,7 +99,8 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
       case 'undo': { const label = await undoFile(need(0, '草稿路径')); if (label === null) throw new FileError('没有可以撤销的修改'); show({ ok: true, undone: label }, `已撤销：${label}`); return 0; }
       case 'diff': { const changes = diffDrafts(await readDraft(need(0, '旧草稿')), await readDraft(need(1, '新草稿'))); show(changes, changes.map((c) => c.text).join('\n') || '没有差异'); return 0; }
       case 'validate': { const d = await readDraft(need(0, '草稿路径')); show({ ok: true, id: d.id, schemaVersion: d.schemaVersion }, `有效：${d.name}（格式版本 ${d.schemaVersion}）`); return 0; }
-      case 'mcp': { const { serveStdio } = await import('./mcp.ts'); await serveStdio(v.root ?? process.cwd()); await new Promise<void>((done) => process.stdin.once('close', done)); return 0; }
+      case 'live': return await live();
+      case 'mcp': { const { serveStdio } = await import('./mcp.ts'), port = number('port'); await serveStdio(v.root ?? process.cwd(), port ? { port } : {}); await new Promise<void>((done) => process.stdin.once('close', done)); return 0; }
       case 'proxy': {
         if (!v.target) throw new UsageError('缺少 --target');
         const port = number('port') ?? 8790, server = createProxy(v.target);
@@ -102,8 +114,39 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
   } catch (e) {
     if (e instanceof UsageError) { io.err(`${e.message}。运行 opencut --help 查看用法`); return 2; }
     if (e instanceof CommandError) { fail(e.toJSON()); return 1; }
-    if (e instanceof FileError || e instanceof SyntaxError || (e instanceof Error && 'code' in e)) { fail({ message: e instanceof SyntaxError ? `JSON 格式有误：${e.message}` : e.message }); return 1; }
+    if (e instanceof FileError || e instanceof LiveError || e instanceof SyntaxError || (e instanceof Error && 'code' in e)) { fail({ message: e instanceof SyntaxError ? `JSON 格式有误：${e.message}` : e.message }); return 1; }
     throw e;
+  }
+  async function live(): Promise<number> {
+    const [action, input] = rest, port = number('port');
+    if (!action) {
+      const status = await liveStatus(port), queries = getToolDefinitions().filter((t) => t.kind === 'query' && t.name !== 'search_resources');
+      if (!status) throw new LiveError('OpenCut 没有在运行。先运行 npm start（保持运行），再用 Chrome 打开它给出的地址');
+      show(status, [
+        status.pages.length ? `已连接 ${status.url}` : `服务在运行，但没有打开着的页面。请用 Chrome 打开 ${status.url}`,
+        ...status.pages.map((p) => `  ${p.projectId ? `正在编辑「${p.name}」（${p.projectId}）` : '停在首页'}${p.enabled ? '' : '，用户暂停了本地 Agent 编辑'}`),
+        '\n操作（参数为 JSON，时间为毫秒）', '  state、apply、undo 见 opencut --help',
+        '  create_draft  新建草稿并在网页里打开。参数：name、ratio（如 9:16）、fps',
+        ...LIVE_TOOLS.map((t) => `  ${t.name}  ${t.description}参数：${Object.keys(t.inputSchema.properties ?? {}).join('、') || '无'}`),
+        ...queries.map((t) => `  ${t.name}  ${t.description}`),
+        '\n剪辑命令与参数用 opencut tools [命令名] 查看，资源 ID 用 opencut search 查找',
+      ].join('\n'));
+      return 0;
+    }
+    const agent = callerName(), client = createLiveClient({ agent: () => agent, session: `cli:${agent}`, port });
+    let tool = action === 'state' ? 'get_editor_state' : action, args: Record<string, unknown> = {};
+    if (action === 'apply') {
+      const source = need(1, '命令文件（或 - 表示标准输入）');
+      const { calls, label } = parseCalls(source === '-' ? await io.stdin() : await readFile(source, 'utf8').catch(() => { throw new FileError(`文件不存在：${source}`); })), title = v.label ?? label;
+      tool = 'apply_edits';
+      args = { commands: calls, ...(title ? { label: title } : {}), ...(v['dry-run'] ? { dryRun: true } : {}) };
+    } else if (input) args = JSON.parse(input === '-' ? await io.stdin() : input) as Record<string, unknown>;
+    const r = await client.call(tool, args, filesFor(tool, args, process.cwd()));
+    // 图片存成文件，智能体用自己的看图工具打开
+    const dir = r.images?.length ? await mkdtemp(join(tmpdir(), 'opencut-')) : '';
+    const images = await Promise.all((r.images ?? []).map(async (x, i) => { const path = join(dir, `${i + 1}.${x.mediaType === 'image/png' ? 'png' : 'jpg'}`); await writeFile(path, Buffer.from(x.base64, 'base64')); return path; }));
+    (r.isError ? io.err : io.out)([r.content, ...images.map((p) => `图片：${p}`)].join('\n'));
+    return r.isError ? 1 : 0;
   }
   function fail(error: { message: string; path?: string; hint?: string | undefined; code?: string }): void {
     if (v.json) io.out(JSON.stringify({ ok: false, error }, null, 2));

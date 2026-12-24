@@ -11,6 +11,8 @@ AI 工具调用 ┼─> 命令层（校验、原子执行、撤销）─> 草稿
 脚本 / CLI ─┘
 ```
 
+本机的智能体（Claude Code、Codex 等）经由应用自己的服务器操作打开着的页面：智能体 ─HTTP→ `packages/cli/src/live/hub.ts` ─WebSocket→ `apps/web/src/ai/live/`。命令始终在页面里执行，服务器不保存草稿，因此没有两份内容需要合并。
+
 1. 草稿是唯一事实来源。纯 JSON，不含界面状态、二进制和 DOM 对象。
 2. 所有编辑都是命令。界面没有私有的修改途径，因此界面能做的 AI 都能做。
 3. 核心层 `packages/core` 不依赖浏览器，可在 Node 中运行，供 AI 和测试直接使用。

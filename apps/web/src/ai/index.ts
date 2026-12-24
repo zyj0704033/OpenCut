@@ -5,6 +5,7 @@ import { installCutoutPrebuild } from './cutout-prebuild.ts';
 import { faces } from './faces.ts';
 import { hasSound } from './features/common.ts';
 import { isFootage } from './features/picture.ts';
+import { installLive } from './live/connection.ts';
 import { mattes } from './matte.ts';
 import { runSmartTool } from './run.ts';
 import { tracker } from './tracker.ts';
@@ -14,6 +15,7 @@ import { CaptionEditor, isCaption } from './ui/caption-editor.tsx';
 import { CaptionsPanel } from './ui/captions-panel.tsx';
 import { JobIndicator } from './ui/job-indicator.tsx';
 import { PANEL_ID, togglePanel } from './ui/panel-store.ts';
+import { LiveChip } from './ui/live-tab.tsx';
 import { openSpeechEditor } from './ui/speech-editor.tsx';
 import { openVoiceover } from './ui/voiceover-dialog.tsx';
 
@@ -31,6 +33,7 @@ export function register(app: AppRegistry): void {
   app.panel({ id: 'captions', title: '字幕', icon: Captions, order: 70, component: CaptionsPanel });
   app.inspectorTab({ id: 'captions', title: '字幕', order: 5, appliesTo: (clips) => clips.every(isCaption), component: CaptionEditor });
   app.sidePanel({ id: PANEL_ID, title: 'AI 助手', icon: Sparkles, width: 340, component: AssistantPanel });
+  app.topBarItem({ id: 'ai.live', order: 0, component: LiveChip });
   app.topBarItem({ id: 'ai.jobs', order: 1, component: JobIndicator });
   app.topBarItem({ id: 'ai.assistant', order: 2, component: AssistantButton });
   app.actions([
@@ -42,4 +45,5 @@ export function register(app: AppRegistry): void {
     { id: 'ai.voiceover', title: '文本朗读', icon: Mic, group: '智能', order: 6, placements: ['clipMenu'], visible: () => texts().length > 0, run: () => openVoiceover(ids(texts())) },
   ]);
   installCutoutPrebuild();
+  installLive();
 }

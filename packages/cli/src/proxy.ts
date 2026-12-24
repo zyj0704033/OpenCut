@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { isLocal, isSameOrigin } from './local.ts';
 
 /** 随应用提供转发的大模型服务。其他地址可用环境变量 OPENCUT_AI_HOSTS 追加，逗号分隔，如 https://my-gateway.com */
 export const AI_ORIGINS: readonly string[] = [
@@ -9,7 +10,6 @@ export const AI_PROXY_PATH = '/api/ai/';
 /** 连不上目标时带上的响应头，页面据此改走直连，而不是当成模型服务的错误 */
 export const UNREACHABLE = 'x-opencut-proxy';
 const MAX_BODY = 64 * 1024 * 1024;
-const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 
 /** 把请求原样转到 url，边收边发。密钥由请求自带，这里不保存也不输出任何请求内容 */
 async function forward(request: IncomingMessage, response: ServerResponse, url: URL, extra: Record<string, string> = {}): Promise<void> {
@@ -73,10 +73,8 @@ export function createAiProxy(origins: readonly string[] = [...AI_ORIGINS, ...ex
     const raw = request.url ?? '/';
     if (!raw.startsWith(AI_PROXY_PATH)) return false;
     const refuse = (status: number, message: string) => { response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ error: { message } })); return true; };
-    const { host = '', origin } = request.headers, site = request.headers['sec-fetch-site'], from = request.socket.remoteAddress ?? '';
-    // Host 必须是本机：防止别的域名解析到 127.0.0.1 后冒充同源
-    if (!/^(::1|127\.|::ffff:127\.)/.test(from) || !LOCAL.test(host)) return refuse(403, '只接受本机访问');
-    if ((origin && origin !== `http://${host}`) || (site && site !== 'same-origin')) return refuse(403, '只接受 OpenCut 页面的请求');
+    if (!isLocal(request)) return refuse(403, '只接受本机访问');
+    if (!isSameOrigin(request)) return refuse(403, '只接受 OpenCut 页面的请求');
     const rest = raw.slice(AI_PROXY_PATH.length);
     if (!rest) { response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ origins: [...allowed] })); return true; }
     if (request.method !== 'GET' && request.method !== 'POST') return refuse(405, '不支持的请求方法');

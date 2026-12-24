@@ -1,7 +1,9 @@
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Connect, type Plugin } from 'vite';
+import { createLiveHub } from '../../packages/cli/src/live/hub.ts';
 import { createAiProxy } from '../../packages/cli/src/proxy.ts';
+import type { Server } from 'node:http';
 
 const port = Number(process.env.PORT ?? 8700);
 // 跨源隔离：让 WebAssembly 多线程与高精度计时可用
@@ -13,8 +15,19 @@ function aiProxy(): Plugin {
   return { name: 'opencut-ai-proxy', configureServer: install, configurePreviewServer: install };
 }
 
+/** 让本机的智能体（Claude Code、Codex 等）直接操作打开着的页面 */
+function liveHub(): Plugin {
+  const install = (server: { middlewares: Connect.Server; httpServer: unknown }) => {
+    if (!server.httpServer) return;
+    const hub = createLiveHub({ root: fileURLToPath(new URL('../../', import.meta.url)) });
+    hub.attach(server.httpServer as Server);
+    server.middlewares.use((req, res, next) => { if (!hub.handle(req, res)) next(); });
+  };
+  return { name: 'opencut-live', configureServer: install, configurePreviewServer: install };
+}
+
 export default defineConfig({
-  plugins: [react(), aiProxy()],
+  plugins: [react(), aiProxy(), liveHub()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   server: { host: '127.0.0.1', port, strictPort: true, headers, ...(process.env.POLL ? { watch: { usePolling: true, interval: 500 } } : {}) },
   preview: { host: '127.0.0.1', port, strictPort: true, headers },

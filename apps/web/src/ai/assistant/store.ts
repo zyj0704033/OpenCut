@@ -58,8 +58,8 @@ const patch = (id: number, change: object) => set((s) => ({ items: s.items.map((
 const setProposal = (id: number, change: Partial<Proposal>) => set((s) => ({ items: s.items.map((i) => (i.id === id && i.kind === 'proposal' ? { ...i, proposal: { ...i.proposal, ...change } } : i)) }));
 const pendingItem = () => get().items.findLast((i): i is Extract<ChatItem, { kind: 'proposal' }> => i.kind === 'proposal' && i.proposal.status === 'pending');
 
-/** 随每条用户消息附上的编辑现场 */
-function situation(draft: Draft): string {
+/** 编辑现场：随每条用户消息附上，本地智能体也用它了解用户在看什么 */
+export function situation(draft: Draft): string {
   const { sequenceId, selectedClipIds, selectedTransition, monitor, history } = editorStore.getState(), last = history.entries[history.position - 1];
   return describeSituation(draft, { sequenceId, headMs: headTime(), selectedClipIds, selectedTransition, viewingAsset: monitor.kind === 'asset' ? monitor.assetId : null, lastEdit: last ? { label: last.label, byAssistant: last.origin === 'ai' } : null });
 }

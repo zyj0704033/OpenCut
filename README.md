@@ -107,7 +107,16 @@ npm start
 
 **在编辑器里**：点右上角「AI 助手」，填入自己的 API Key，然后直接说想要的效果，例如“把所有字幕改成黄色，字号大一点”。它会先给出可预览的方案，你确认后才应用，一步就能撤销。支持 DeepSeek、Claude、OpenAI、通义千问、Kimi、本机 Ollama，以及其他兼容接口。费用由服务商收取，效果取决于你选的模型。
 
-**在编辑器外**：草稿是可读的 JSON。附带的命令行和 MCP 服务可以让 Claude Code 之类的智能体直接剪辑：
+**用你自己的 Agent（Claude Code、Codex 等）**：不需要 API Key。保持 OpenCut 页面打开，点「AI 助手 → 本地 Agent」，复制那句话发给你的 Agent，再说想要的效果。它的修改会立刻出现在网页的时间线上，你手动改的它也能读到，每一步都能撤销。它还能看画面、导入素材、识别字幕、导出成片。
+
+经常用的话，可以装成 MCP 工具，以后直接说“用 OpenCut 剪……”就行（把路径换成你的，页面里有现成的命令可以复制）：
+
+```bash
+claude mcp add --scope user opencut -- node "<OpenCut 目录>/packages/cli/src/main.ts" mcp   # Claude Code
+codex mcp add opencut -- node "<OpenCut 目录>/packages/cli/src/main.ts" mcp                 # Codex
+```
+
+**不打开网页**：命令行也能直接编辑草稿文件，适合写脚本批量处理。改完把 `tips.json` 拖进首页就能播放、修改和导出：
 
 ```bash
 npx opencut new tips.json --ratio 9:16
@@ -115,7 +124,7 @@ npx opencut apply tips.json packages/cli/examples/text-short.json   # 只用内�
 npx opencut inspect tips.json                                        # 给模型看的文本时间线
 ```
 
-把 `tips.json` 拖进首页就能播放、修改和导出。更多用法见 [packages/cli](packages/cli/README.md)。
+更多用法见 [packages/cli](packages/cli/README.md)。
 
 ## 隐私
 
