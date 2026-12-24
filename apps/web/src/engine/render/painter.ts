@@ -1,5 +1,6 @@
-import { resolveParams, type BlendMode, type Box, type ChromaKey, type Crop, type Cutout, type Flip, type Mask, type Params, type PictureClip, type ResourceCatalog, type Size } from '@opencut/core';
+import { cropFraction, resolveParams, type Beauty, type BlendMode, type Box, type ChromaKey, type Crop, type Cutout, type Flip, type FrameShift, type Mask, type Params, type PictureClip, type ResourceCatalog, type Size } from '@opencut/core';
 import { STILL, type Motion } from './animations.ts';
+import { beautify, type PictureFace } from './beauty.ts';
 import {
   LAYER_VERTEX, blendShader, copyShader, downShader, gaussShader, keyShader, layerShader, matteShader, outlineShader, sourceShader,
 } from './composite.ts';
@@ -7,20 +8,19 @@ import type { Device, Target, Uniforms } from './device.ts';
 import { EFFECTS, effectShader } from './effects.ts';
 import { layerMatrix, sourceMatrix } from './geometry.ts';
 import { grade, type GradeInput } from './grade.ts';
-import { HEAD } from './glsl.ts';
-import { maskUniforms } from './masks.ts';
+import { drawnMasks, maskUniforms } from './masks.ts';
 import { TRANSITIONS, transitionShader } from './transitions.ts';
 
 /** 可采样的画面：尺寸为转正后的显示尺寸，rotation 为纹理需顺时针转多少度才是正向 */
 export interface Surface { texture: WebGLTexture; width: number; height: number; rotation: number }
-export interface Quad { surface: Surface; box: Box; scene: Size; motion: Motion; opacity: number; mask: Mask | null; crop: Crop | null; flip: Flip | null }
+export interface Quad { surface: Surface; box: Box; scene: Size; motion: Motion; opacity: number; masks: readonly Mask[]; crop: Crop | null; flip: Flip | null; /** 防抖修正，仅直接取用素材时给出 */ shift: FrameShift | null }
 
+const RAW: Pick<Quad, 'crop' | 'flip' | 'shift'> = { crop: null, flip: null, shift: null };
 const DIRECTIONS: Record<string, readonly [number, number]> = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1], horizontal: [1, 0], vertical: [0, 1] };
 export function parseColor(hex: string): [number, number, number, number] {
   const n = (i: number) => parseInt(hex.slice(i, i + 2), 16) / 255;
   return [n(1), n(3), n(5), hex.length > 7 ? n(7) : 1];
 }
-const fillShader = () => `${HEAD} uniform vec4 uColor; void main() { outColor = uColor; }`;
 
 /** 各种绘制步骤。输入输出都是渲染目标；不释放传入的目标，由调用方管理 */
 export class Painter {
@@ -46,12 +46,10 @@ export class Painter {
 
   // ---------- 基础 ----------
 
-  present(source: Target): void { this.device.pass('copy', copyShader, null, { uTex: source, uAmount: 1, uFlipY: 1, uDither: 0 }); }
-  fill(target: Target, color: string): void {
-    const [r, g, b, a] = parseColor(color);
-    this.device.pass('fill', fillShader, target, { uColor: [r * a, g * a, b * a, a] }, { over: true });
-  }
-  private copy(source: Target, target: Target, amount: number): void { this.device.pass('copy', copyShader, target, { uTex: source, uAmount: amount, uFlipY: 0, uDither: source.format === 'rgba16f' ? 1 : 0 }, { over: true }); }
+  present(source: Target): void { this.device.pass('copy', copyShader, null, { uTex: source, uAmount: 1, uDither: 0 }); }
+  /** 整幅铺底色，原有内容被覆盖 */
+  fill(target: Target, color: string): void { const [r, g, b, a] = parseColor(color); this.device.clear(target, [r * a, g * a, b * a, a]); }
+  private copy(source: Target, target: Target, amount: number): void { this.device.pass('copy', copyShader, target, { uTex: source, uAmount: amount, uDither: source.format === 'rgba16f' ? 1 : 0 }, { over: true }); }
 
   /** 高斯模糊，sigma 为源像素。先逐级缩小再模糊，代价与半径无关；结果可能小于原图，采样时自然放大 */
   blur(source: Target, sigma: number, threshold = 0): Target {
@@ -78,34 +76,38 @@ export class Painter {
     this.device.release(base);
     return out;
   }
-  /** 铺满目标（居中裁切），blur 0..1 为模糊程度 */
-  cover(target: Target, surface: Surface, blur: number): void {
-    const { device } = this, k = blur > 0 ? 0.5 : 1, w = target.width * k, h = target.height * k, t = device.cleared(w, h);
+  /** 铺满目标（居中裁切），blur 0..1 为模糊程度。crop 等仅在直接取用素材时给出 */
+  cover(target: Target, surface: Surface, blur: number, from: Pick<Quad, 'crop' | 'flip' | 'shift'> = RAW): void {
+    const { device } = this, k = blur <= 0 ? 1 : blur < 0.15 ? 0.5 : 0.25, w = target.width * k, h = target.height * k, t = blur > 0 ? device.cleared(w, h) : target;
+    const f = from.crop ? cropFraction(from.crop) : { width: 1, height: 1 }, width = surface.width * f.width, height = surface.height * f.height;
     // 模糊会让边缘透出底色，略微放大避开
-    const scale = Math.max(w / surface.width, h / surface.height) * (blur > 0 ? 1.06 : 1);
-    this.layerPass(t, surface, layerMatrix({ cx: w / 2, cy: h / 2, width: surface.width * scale, height: surface.height * scale, rotation: 0 }, STILL, { width: w, height: h }), [surface.width * scale, surface.height * scale], 1, null, null, null);
-    if (blur <= 0) this.copy(t, target, 1);
-    else { const b = this.blur(t, (0.006 + blur * 0.06) * Math.min(w, h)); this.copy(b, target, 1); device.release(b); }
-    device.release(t);
+    const scale = Math.max(w / width, h / height) * (blur > 0 ? 1.06 : 1), size: Size = { width: width * scale, height: height * scale };
+    this.layerPass(t, surface, layerMatrix({ cx: w / 2, cy: h / 2, ...size, rotation: 0 }, STILL, { width: w, height: h }), [size.width, size.height], 1, [], from, STILL);
+    if (blur <= 0) return;
+    const b = this.blur(t, (0.006 + blur * 0.06) * Math.min(w, h));
+    this.copy(b, target, 1);
+    device.release(b, t);
   }
 
   // ---------- 图层 ----------
 
-  private layerPass(target: Target, surface: Surface, matrix: number[], size: [number, number], opacity: number, mask: Mask | null, crop: Crop | null, flip: Flip | null, motion: Motion = STILL): void {
-    this.device.pass('layer', layerShader, target, {
+  private layerPass(target: Target, surface: Surface, matrix: number[], size: [number, number], opacity: number, masks: readonly Mask[], from: Pick<Quad, 'crop' | 'flip' | 'shift'>, motion: Motion): void {
+    const drawn = masks.length ? drawnMasks(masks) : masks, moving = motion.reveal !== 0 || motion.flash !== 0 || motion.split !== 0, key = `layer${drawn.length ? '+mask' : ''}${moving ? '+move' : ''}`;
+    this.device.pass(key, layerShader(drawn.length > 0, moving), target, {
       uTex: surface.texture, uMatrix: matrix, uMargin: [2 / Math.max(1, size[0]), 2 / Math.max(1, size[1])], uSize: size, uOpacity: opacity,
-      uSource: sourceMatrix(surface, crop, flip, surface.rotation), uFlash: Math.min(1, Math.max(-1, motion.flash)), uSplit: motion.split,
-      uReveal: motion.reveal, uRevealAmount: motion.revealAmount, uRevealAngle: motion.revealAngle, ...maskUniforms(mask),
+      uSource: sourceMatrix(surface, from.crop, from.flip, surface.rotation, from.shift),
+      ...(moving ? { uFlash: Math.min(1, Math.max(-1, motion.flash)), uSplit: motion.split, uReveal: motion.reveal, uRevealAmount: motion.revealAmount, uRevealAngle: motion.revealAngle } : {}),
+      ...(drawn.length ? maskUniforms(drawn) : {}),
     }, { vertex: LAYER_VERTEX, over: true });
   }
   layer(target: Target, q: Quad): void {
     if (q.opacity * q.motion.opacity <= 0 || q.motion.scaleX === 0 || q.motion.scaleY === 0) return;
     const k = target.width / q.scene.width;
-    this.layerPass(target, q.surface, layerMatrix(q.box, q.motion, q.scene), [q.box.width * k, q.box.height * k], q.opacity * Math.min(1, Math.max(0, q.motion.opacity)), q.mask, q.crop, q.flip, q.motion);
+    this.layerPass(target, q.surface, layerMatrix(q.box, q.motion, q.scene), [q.box.width * k, q.box.height * k], q.opacity * Math.min(1, Math.max(0, q.motion.opacity)), q.masks, q, q.motion);
   }
-  /** 取素材画到片段自己的坐标系：裁剪、旋转、翻转、转正 */
-  source(surface: Surface, clip: Pick<PictureClip, 'crop' | 'flip'>, target: Target): void {
-    this.device.pass('source', sourceShader, target, { uTex: surface.texture, uSource: sourceMatrix(surface, clip.crop, clip.flip, surface.rotation) });
+  /** 取素材画到片段自己的坐标系：防抖、裁剪、旋转、翻转、转正 */
+  source(surface: Surface, clip: Pick<PictureClip, 'crop' | 'flip'>, target: Target, shift: FrameShift | null = null): void {
+    this.device.pass('source', sourceShader, target, { uTex: surface.texture, uSource: sourceMatrix(surface, clip.crop, clip.flip, surface.rotation, shift) });
   }
   chromaKey(source: Target, key: ChromaKey): Target {
     const out = this.device.acquire(source.width, source.height);
@@ -113,7 +115,7 @@ export class Painter {
     return out;
   }
   /** size 为素材显示尺寸（未裁剪），遮罩与之对齐 */
-  cutout(source: Target, matte: Surface, clip: Pick<PictureClip, 'crop' | 'flip'>, cutout: Cutout, size: Size): Target {
+  cutout(source: Target, matte: Surface, clip: Pick<PictureClip, 'crop' | 'flip'>, cutout: Cutout, size: Size, shift: FrameShift | null = null): Target {
     const { device } = this, unit = Math.min(source.width, source.height);
     // 扩张与羽化都由「模糊后重新取阈值」得到，边缘平滑且连续可调
     const radius = Math.abs(cutout.expand) * 0.03 + cutout.feather * 0.025, soft = radius > 0;
@@ -122,7 +124,7 @@ export class Painter {
     const mask = soft ? this.blur(upright, Math.max(0.5, radius * unit)) : upright;
     const share = soft ? (cutout.feather * 0.025) / radius : 0, out = device.acquire(source.width, source.height);
     device.pass('matte', matteShader, out, {
-      uTex: source, uMatte: mask, uInvert: cutout.invert ? 1 : 0, uSource: sourceMatrix(size, clip.crop, clip.flip, 0),
+      uTex: source, uMatte: mask, uInvert: cutout.invert ? 1 : 0, uSource: sourceMatrix(size, clip.crop, clip.flip, 0, shift),
       uCenter: 0.5 - Math.sign(cutout.expand) * 0.42 * (1 - share), uWidth: soft ? 0.06 + 0.42 * share : 0,
     });
     device.release(upright, mask);
@@ -134,18 +136,22 @@ export class Painter {
     return out;
   }
 
+  /** 没有人脸或各项为零时返回 null，画面保持不变 */
+  beauty(source: Target, faces: readonly PictureFace[], beauty: Beauty): Target | null { return beautify(this.device, (s, sigma) => this.blur(s, sigma), source, faces, beauty); }
+
   // ---------- 调色、特效、转场 ----------
 
-  grade(source: Target, input: GradeInput): Target | null { return grade(this.device, (s, sigma, t) => this.blur(s, sigma, t), source, input); }
+  /** into 给出时直接画到该目标（尺寸须相同） */
+  grade(source: Target, input: GradeInput, into?: Target): Target | null { return grade(this.device, (s, sigma, t) => this.blur(s, sigma, t), source, input, into); }
 
   /** 不认识的特效返回 null，画面保持不变 */
-  effect(source: Target, id: string, params: Params, localMs: number, durationMs: number): Target | null {
+  effect(source: Target, id: string, params: Params, localMs: number, durationMs: number, into?: Target): Target | null {
     const def = EFFECTS[id];
     if (!def) return null;
     const { device } = this, { values, uniforms } = this.params(id, params);
     if (values.intensity === 0) return null;
     const soft = def.soft?.(values), blurred = soft ? this.blur(source, soft.sigma * Math.min(source.width, source.height), soft.threshold) : null;
-    const rate = typeof values.speed === 'number' ? 0.2 + values.speed * 1.6 : 1, out = device.acquire(source.width, source.height), seconds = Math.max(0, localMs) / 1000;
+    const rate = typeof values.speed === 'number' ? 0.2 + values.speed * 1.6 : 1, out = into ?? device.acquire(source.width, source.height), seconds = Math.max(0, localMs) / 1000;
     device.pass(id, effectShader(def, this.paramNames(id)), out, {
       ...uniforms, uTex: source, ...(blurred ? { uSoft: blurred } : {}), uSize: [source.width, source.height],
       uTime: seconds * rate, uProgress: Math.min(1, Math.max(0, localMs / Math.max(1, durationMs))), uLength: durationMs / 1000,
@@ -153,14 +159,14 @@ export class Painter {
     device.release(blurred);
     return out;
   }
-  /** 不认识的转场按叠化处理 */
-  transition(from: Target, to: Target, id: string, params: Params, progress: number): Target {
+  /** 不认识的转场按叠化处理。onto 给出时叠加到它上面，省去中间图 */
+  transition(from: Target, to: Target, id: string, params: Params, progress: number, onto?: Target): Target {
     const { device } = this, known = id in TRANSITIONS ? id : 'transition_dissolve', def = TRANSITIONS[known]!, { values, uniforms } = this.params(known, params);
-    const blurred = def.soft ? [from, to].map((t) => this.blur(t, def.soft! * Math.min(t.width, t.height))) as [Target, Target] : null, out = device.acquire(from.width, from.height);
+    const blurred = def.soft ? [from, to].map((t) => this.blur(t, def.soft! * Math.min(t.width, t.height))) as [Target, Target] : null, out = onto ?? device.acquire(from.width, from.height);
     device.pass(known, transitionShader(def, this.paramNames(known)), out, {
       ...uniforms, uFrom: from, uTo: to, ...(blurred ? { uFromSoft: blurred[0], uToSoft: blurred[1] } : {}), uSize: [from.width, from.height],
       uDir: DIRECTIONS[String(values.direction ?? 'left')] ?? DIRECTIONS.left!, uProgress: Math.min(1, Math.max(0, progress)),
-    });
+    }, { over: Boolean(onto) });
     if (blurred) device.release(...blurred);
     return out;
   }

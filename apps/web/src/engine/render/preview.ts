@@ -54,7 +54,7 @@ class PreviewStudio {
   private draw(target: HTMLCanvasElement, r: Request): void {
     const { device, painter } = this, w = target.width, h = target.height, resource = catalog.get(r.id), params = resolveParams(resource, r.params);
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
-    const picture = (index: 0 | 1, color = '#000000') => { const t = device.cleared(w, h); painter.fill(t, color); painter.cover(t, surface(this.sample(index)), 0); return t; };
+    const picture = (index: 0 | 1, color = '#000000') => { const t = device.acquire(w, h); painter.fill(t, color); painter.cover(t, surface(this.sample(index)), 0); return t; };
     let out: Target;
     if (r.id in FILTERS) out = painter.grade(picture(0), { color: null, lut: null, filter: { resourceId: r.id, intensity: 1 }, seed: 1 })!;
     else if (r.id in EFFECTS) {
@@ -63,7 +63,7 @@ class PreviewStudio {
     }
     else if (r.id in TRANSITIONS) out = painter.transition(picture(0), picture(1), r.id, r.params, r.progress === 0.5 ? TRANSITIONS[r.id]!.still ?? 0.5 : r.progress);
     else {
-      out = device.cleared(w, h);
+      out = device.acquire(w, h);
       painter.fill(out, '#1b1d22');
       const slot = resource?.kind === 'animation' ? resource.slot : 'in', mask = r.id in MASKS;
       // 动画缩小一圈展示，才能看出它相对画布的运动
@@ -71,7 +71,7 @@ class PreviewStudio {
       const motion = motionOf(mask ? [] : [{ slot, ref: { resourceId: r.id, durationMs: 1, params }, progress: r.progress }]);
       const shape: Mask | null = mask ? MaskSchema.parse({ id: r.id, resourceId: r.id, x: 0, y: 0, width: r.id === 'mask_mirror' ? 1 : 0.72, height: r.id === 'mask_mirror' ? 0.44 : 0.72, rotation: r.id === 'mask_linear' || r.id === 'mask_mirror' ? -24 : 0, feather: 0, roundness: r.id === 'mask_rectangle' ? 0.2 : 0 }) : null;
       let layer = device.cleared(w, h);
-      painter.layer(layer, { surface: surface(this.sample(0)), box, scene: { width: w, height: h }, motion, opacity: 1, mask: shape, crop: null, flip: null });
+      painter.layer(layer, { surface: surface(this.sample(0)), box, scene: { width: w, height: h }, motion, opacity: 1, masks: shape ? [shape] : [], crop: null, flip: null, shift: null });
       if (motion.blur > 0) layer = painter.blur(layer, motion.blur * Math.min(w, h));
       painter.blend(out, layer, 'normal', 1);
     }

@@ -1,7 +1,8 @@
 import { register as registerAi, createFaceProvider, createMatteProvider, createObjectTracker } from '@/ai';
 import { register as registerContent, createContentRenderer, resolveResource } from '@/content';
 import { createMediaEngine } from '@/engine/media';
-import { createRenderEngine } from '@/engine/render';
+import { createRenderEngine, onRenderProblem } from '@/engine/render';
+import { toast } from '@/ui/toast.tsx';
 import { IdbProjectStore } from '@/storage/projects.ts';
 import { OpfsAssetFiles } from '@/storage/files.ts';
 import { register as registerTimeline } from '@/timeline';
@@ -20,6 +21,7 @@ export async function bootstrap(): Promise<void> {
   files.setResourceResolver(resolveResource);
   const projects = new IdbProjectStore(files);
   const render = createRenderEngine();
+  onRenderProblem((message) => toast.error(message));
   const content = createContentRenderer({ files });
   const mattes = createMatteProvider();
   const faces = createFaceProvider();

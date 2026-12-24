@@ -1,24 +1,29 @@
 import {
   buildScene, clipBox, forEachLayer, isPictureClip,
-  type Background, type Box, type Clip, type Draft, type PictureClip, type Scene, type SceneItem, type SceneLayer, type StickerClip, type TextClip,
+  type Asset, type Background, type Box, type Clip, type Draft, type Face, type PictureClip, type Scene, type SceneItem, type SceneLayer, type StickerClip, type TextClip,
 } from '@opencut/core';
-import type { FrameRequest, MatteRequest, MediaFrame, RenderOptions, Renderer, RendererDeps } from '@/contracts';
+import type { FaceRequest, FrameRequest, MatteRequest, MediaFrame, RenderOptions, Renderer, RendererDeps } from '@/contracts';
 import { motionOf, type Motion } from './animations.ts';
+import { isBeautified, placeFaces } from './beauty.ts';
 import { Device, type Target } from './device.ts';
 import type { GradeInput } from './grade.ts';
-import { parseCube, type Lut } from './lut.ts';
-import { Painter, type Surface } from './painter.ts';
+import { readCube, type Lut } from './lut.ts';
+import { Painter, parseColor, type Surface } from './painter.ts';
+import { reportProblem } from './problems.ts';
+import { coverIndex, visibleScene } from './visibility.ts';
 
 type ContentLayer = SceneLayer<TextClip | StickerClip>;
 type PictureLayer = SceneLayer<PictureClip>;
 /** 一个图层所需的外部输入，在绘制开始前全部上传好 */
-interface Inputs { frames: Map<SceneLayer, Surface | null>; mattes: Map<SceneLayer, Surface>; background: Map<string, Surface>; luts: Map<string, Lut> }
-interface Job { layer: SceneLayer; request: FrameRequest; matte: Omit<MatteRequest, 'frame'> | null }
+interface Inputs { frames: Map<SceneLayer, Surface | null>; mattes: Map<SceneLayer, Surface>; faces: Map<SceneLayer, readonly Face[]>; background: Map<string, Surface>; luts: Map<string, Lut> }
+interface Job { layer: SceneLayer; request: FrameRequest; matte: Omit<MatteRequest, 'frame'> | null; faces: Omit<FaceRequest, 'frame'> | null }
 
 const isContent = (l: SceneLayer): l is ContentLayer => l.clip.type === 'text' || l.clip.type === 'sticker';
 const isPicture = (l: SceneLayer): l is PictureLayer => isPictureClip(l.clip);
-const emptyInputs = (): Inputs => ({ frames: new Map(), mattes: new Map(), background: new Map(), luts: new Map() });
+const emptyInputs = (): Inputs => ({ frames: new Map(), mattes: new Map(), faces: new Map(), background: new Map(), luts: new Map() });
 const RESTORE_TIMEOUT_MS = 8000;
+/** 遮挡即将结束时提前解码下面的画面，露出时不卡顿 */
+const REVEAL_MS = 1500;
 
 export class WebglRenderer implements Renderer {
   readonly canvas: HTMLCanvasElement | OffscreenCanvas;
@@ -44,44 +49,61 @@ export class WebglRenderer implements Renderer {
     const run = async () => {
       if (this.disposed) return;
       await this.available();
-      const scene = buildScene(draft, sequenceId, timeMs), inputs = emptyInputs(), content: ContentLayer[] = [], jobs: Promise<unknown>[] = [];
-      this.warm(draft);
-      visit(scene, (l) => { if (isContent(l)) content.push(l); });
-      if (content.length) jobs.push(this.deps.content.prepare(draft, content));
-      for (const job of this.jobs(scene)) jobs.push(this.load(job, inputs));
-      for (const request of this.backgrounds(draft, scene)) jobs.push(this.deps.frames.getFrame(request).then((f) => { const s = f && this.uploadFrame(request, f); if (s) inputs.background.set(request.asset.id, s); }));
-      for (const id of lutIds(scene)) jobs.push(this.loadLut(draft, id).then((lut) => { if (lut) inputs.luts.set(id, lut); }));
-      await Promise.all(jobs);
-      if (!this.disposed) this.draw(draft, scene, options, inputs);
+      const full = buildScene(draft, sequenceId, timeMs), inputs = emptyInputs();
+      // 打开草稿的第一帧只编译它自己用到的着色器，其余的排在其后，画面因此更早出现
+      if (this.warmed) this.warm(draft);
+      let scene = visibleScene(full, options.hiddenClipIds);
+      await this.gather(draft, scene, options, inputs);
+      // 盖住画面的素材丢失或损坏时，改画它下面的内容
+      if (scene !== full && this.jobs(scene).some((j) => !inputs.frames.get(j.layer))) { scene = visibleScene(full, options.hiddenClipIds, () => false); await this.gather(draft, scene, options, inputs); }
+      if (!this.disposed) { this.draw(draft, scene, options, inputs); this.warm(draft); }
     };
     const next = this.queue.then(run, run);
     this.queue = next.catch(() => undefined);
     return next;
   }
-  private async load({ layer, request, matte }: Job, inputs: Inputs): Promise<void> {
+  /** 等齐一个画面需要的全部输入 */
+  private async gather(draft: Draft, scene: Scene, options: RenderOptions, inputs: Inputs): Promise<void> {
+    const content: ContentLayer[] = [], jobs: Promise<unknown>[] = [];
+    visit(scene, (l) => { if (isContent(l)) content.push(l); });
+    if (content.length) jobs.push(this.deps.content.prepare(draft, content));
+    for (const job of this.jobs(scene, options)) jobs.push(this.load(job, inputs));
+    for (const request of this.backgrounds(draft, scene)) jobs.push(this.deps.frames.getFrame(request).then((f) => { const s = f && this.uploadFrame(request, f); if (s) inputs.background.set(request.asset.id, s); }));
+    for (const id of lutIds(scene)) jobs.push(this.loadLut(draft, id).then((lut) => { if (lut) inputs.luts.set(id, lut); }));
+    await Promise.all(jobs);
+  }
+  private async load({ layer, request, matte, faces }: Job, inputs: Inputs): Promise<void> {
     const frame = await this.deps.frames.getFrame(request);
     // 帧在同一解码流的下一次请求前才有效，拿到即上传
     if (!frame || this.disposed) return;
     const surface = this.uploadFrame(request, frame);
     inputs.frames.set(layer, surface);
-    if (!matte || !surface) return;
-    const mask = await this.deps.mattes.getMatte({ ...matte, frame });
+    if (!surface) return;
+    // 两者都会立即从这一帧取走所需的小图，之后各自计算
+    const [mask, found] = await Promise.all([matte && this.deps.mattes.getMatte({ ...matte, frame }), faces && this.deps.faces.getFaces({ ...faces, frame })]);
+    if (found) inputs.faces.set(layer, found);
     const uploaded = mask && this.device.upload(`matte:${request.stream}`, mask.key, mask.source, mask);
     if (uploaded) inputs.mattes.set(layer, { texture: uploaded, width: mask.width, height: mask.height, rotation: 0 });
   }
 
   renderNow(draft: Draft, sequenceId: string, timeMs: number, options: RenderOptions = {}): boolean {
     if (this.disposed || this.device.lost) return false;
-    const scene = buildScene(draft, sequenceId, timeMs), inputs = emptyInputs(), content: ContentLayer[] = [];
+    const full = buildScene(draft, sequenceId, timeMs), uploaded = (l: SceneLayer) => l.asset !== null && this.device.latest(`frame:${l.clip.id}`, owner(l.asset)) !== null;
+    const scene = visibleScene(full, options.hiddenClipIds, uploaded), inputs = emptyInputs(), content: ContentLayer[] = [];
+    if (scene !== full) {
+      const cover = full.items[coverIndex(full, options.hiddenClipIds, uploaded)];
+      if (cover?.kind === 'layer' && cover.layer.clip.durationMs - cover.layer.localMs < REVEAL_MS) for (const { request } of this.jobs({ ...full, items: full.items.slice(0, full.items.indexOf(cover)) })) this.deps.frames.peekFrame(request);
+    }
     let ready = true;
     this.warm(draft);
     visit(scene, (l) => { if (isContent(l)) content.push(l); });
     if (content.length) void this.deps.content.prepare(draft, content).catch(() => undefined);
-    for (const { layer, request, matte } of this.jobs(scene)) {
+    for (const { layer, request, matte, faces } of this.jobs(scene, options)) {
       const frame = this.deps.frames.peekFrame(request);
       const surface = frame ? this.uploadFrame(request, frame) : this.previous(request);
       if (!frame || !surface) ready = false;
       inputs.frames.set(layer, surface);
+      if (faces && frame) { const found = this.deps.faces.peekFaces({ ...faces, frame }); if (found) inputs.faces.set(layer, found); else ready = false; }
       if (!matte || !frame) continue;
       const mask = this.deps.mattes.peekMatte({ ...matte, frame });
       const texture = mask ? this.device.upload(`matte:${request.stream}`, mask.key, mask.source, mask) : this.device.latest(`matte:${request.stream}`, '')?.texture;
@@ -100,7 +122,7 @@ export class WebglRenderer implements Renderer {
   // ---------- 输入 ----------
 
   /** 同一片段在画面中出现多次且时刻不同（复合片段被复用时），各用一条解码流 */
-  private jobs(scene: Scene): Job[] {
+  private jobs(scene: Scene, options: RenderOptions = {}): Job[] {
     const jobs: Job[] = [], seen = new Map<string, number[]>();
     visit(scene, (layer) => {
       const { clip, asset, sourceMs } = layer;
@@ -109,7 +131,11 @@ export class WebglRenderer implements Renderer {
       let n = times.indexOf(sourceMs);
       if (n < 0) n = times.push(sourceMs) - 1;
       seen.set(clip.id, times);
-      jobs.push({ layer, request: { asset, sourceMs, stream: n ? `${clip.id}#${n}` : clip.id }, matte: clip.cutout ? { clipId: clip.id, target: clip.cutout.target, assetId: asset.id, sourceMs } : null });
+      jobs.push({
+        layer, request: { asset, sourceMs, stream: n ? `${clip.id}#${n}` : clip.id },
+        faces: !options.bypassLooks && isBeautified(clip.beauty) ? { clipId: clip.id, assetId: asset.id, sourceMs } : null,
+        matte: clip.cutout ? { clipId: clip.id, target: clip.cutout.target, assetId: asset.id, sourceMs } : null,
+      });
     });
     return jobs;
   }
@@ -119,16 +145,15 @@ export class WebglRenderer implements Renderer {
       return asset ? [{ asset, sourceMs: 0, stream: `background:${asset.id}` }] : [];
     });
   }
-  private owner(r: FrameRequest): string { return JSON.stringify(r.asset.source); }
   private uploadFrame(request: FrameRequest, f: MediaFrame): Surface | null {
-    const texture = this.device.upload(`frame:${request.stream}`, `${this.owner(request)}|${f.key}`, f.source, sourceSize(f), this.owner(request));
+    const texture = this.device.upload(`frame:${request.stream}`, `${owner(request.asset)}|${f.key}`, f.source, sourceSize(f), owner(request.asset));
     if (texture) this.shapes.set(request.stream, { width: f.width, height: f.height, rotation: f.rotation });
     return texture && { texture, width: f.width, height: f.height, rotation: f.rotation };
   }
   private readonly shapes = new Map<string, { width: number; height: number; rotation: number }>();
   /** 新帧还没解出来时保持上一帧，避免闪黑 */
   private previous(request: FrameRequest): Surface | null {
-    const last = this.device.latest(`frame:${request.stream}`, this.owner(request)), shape = this.shapes.get(request.stream);
+    const last = this.device.latest(`frame:${request.stream}`, owner(request.asset)), shape = this.shapes.get(request.stream);
     return last && shape ? { texture: last.texture, ...shape } : null;
   }
   private loadLut(draft: Draft, assetId: string): Promise<Lut | null> {
@@ -136,7 +161,12 @@ export class WebglRenderer implements Renderer {
     if (!asset) return Promise.resolve(null);
     let entry = this.luts.get(key);
     if (!entry) {
-      entry = { lut: null, ready: this.deps.files.get(asset).then(async (b) => (b ? parseCube(await b.text()) : null)).catch(() => null) };
+      entry = { lut: null, ready: this.deps.files.get(asset).then(async (b) => {
+        const r = b ? readCube(await b.text()) : { error: '文件已丢失，请重新导入' };
+        if ('lut' in r) return r.lut;
+        reportProblem(key, `LUT「${asset.name}」没有生效：${r.error}`);
+        return null;
+      }).catch(() => null) };
       this.luts.set(key, entry);
       const e = entry;
       void e.ready.then((l) => { e.lut = l; });
@@ -167,36 +197,39 @@ export class WebglRenderer implements Renderer {
     const { canvas, size } = this;
     if (canvas.width !== size.width || canvas.height !== size.height) { canvas.width = size.width; canvas.height = size.height; }
     try {
-      this.painter.present(this.compose(draft, scene, options, inputs));
-    } finally { this.device.endFrame(size.width * size.height * 4); }
+      const screen = this.compose(draft, scene, options, inputs, true);
+      if (screen.framebuffer) this.painter.present(screen);
+    } finally { this.pictures.clear(); this.device.endFrame(size.width * size.height * 4); }
   }
-  private compose(draft: Draft, scene: Scene, options: RenderOptions, inputs: Inputs): Target {
-    const { device, painter } = this;
-    const blank = () => device.cleared(this.size.width, this.size.height), main = scene.background ? mainTransition(draft, scene) : null;
-    let target = blank();
-    if (main) painter.fill(target, '#000000');
-    else if (scene.background) this.background(draft, scene, scene.background, scene.backgroundLayer, options, inputs, target);
-    for (const item of scene.items) {
+  /** final 为整幅成片：不再有步骤要读回画面后，其余内容直接画到画布，省去最后的整幅拷贝 */
+  private compose(draft: Draft, scene: Scene, options: RenderOptions, inputs: Inputs, final = false): Target {
+    const { device, painter } = this, { width, height } = this.size, main = scene.background ? mainTransition(draft, scene) : null;
+    const reader = final ? scene.items.findLastIndex((i) => readsBack(i, main, options)) : scene.items.length;
+    let target = reader < 0 ? device.screen() : device.acquire(width, height);
+    if (main || !scene.background) device.clear(target, scene.background ? [0, 0, 0, 1] : [0, 0, 0, 0]);
+    else this.background(draft, scene, scene.background, scene.backgroundLayer, options, inputs, target);
+    for (const [index, item] of scene.items.entries()) {
       if (item.kind === 'transition') {
         // 主轨转场时整幅画面（连同各自的背景）一起运动；画中画只有片段自身参与
         const [from, to] = [item.from, item.to].map((l) => {
-          const t = blank();
-          if (item !== main) return this.paint(draft, scene, l, options, inputs, t, 'normal');
+          if (item !== main) return this.paint(draft, scene, l, options, inputs, device.cleared(width, height), 'normal');
+          const t = device.acquire(width, height);
           this.background(draft, scene, backgroundOf(draft, l), l, options, inputs, t);
           return this.paint(draft, scene, l, options, inputs, t);
         }) as [Target, Target];
-        const mixed = painter.transition(from, to, item.transition.resourceId, item.transition.params, item.progress), host = (item.progress < 0.5 ? item.from : item.to).clip;
+        const { resourceId, params } = item.transition, host = (item.progress < 0.5 ? item.from : item.to).clip, mode = item !== main && isPictureClip(host) ? host.blendMode : 'normal';
+        const mixed = painter.transition(from, to, resourceId, params, item.progress, mode === 'normal' ? target : undefined);
         device.release(from, to);
-        target = painter.blend(target, mixed, item !== main && isPictureClip(host) ? host.blendMode : 'normal', 1);
-        device.release(mixed);
+        if (mixed !== target) { target = painter.blend(target, mixed, mode, 1); device.release(mixed); }
         continue;
       }
       const { layer } = item, { clip } = layer;
       if (options.hiddenClipIds?.has(clip.id)) continue;
       if (clip.type === 'effect' || clip.type === 'filter' || clip.type === 'adjustment') {
         if (options.bypassLooks) continue;
-        const next = clip.type === 'effect' ? painter.effect(target, clip.resourceId, clip.params, layer.localMs, clip.durationMs)
-          : painter.grade(target, this.gradeOf(draft, layer, clip.type === 'filter' ? null : clip.color, clip.type === 'filter' ? clip : null, inputs));
+        const into = index === reader ? device.screen() : undefined;
+        const next = clip.type === 'effect' ? painter.effect(target, clip.resourceId, clip.params, layer.localMs, clip.durationMs, into)
+          : painter.grade(target, this.gradeOf(draft, layer, clip.type === 'filter' ? null : clip.color, clip.type === 'filter' ? clip : null, inputs), into);
         if (next) { device.release(target); target = next; }
       } else target = this.paint(draft, scene, layer, options, inputs, target);
     }
@@ -204,34 +237,53 @@ export class WebglRenderer implements Renderer {
   }
   private background(draft: Draft, scene: Scene, background: Background, layer: SceneLayer | null, options: RenderOptions, inputs: Inputs, target: Target): void {
     const { painter, device } = this;
-    painter.fill(target, background.type === 'color' ? background.color : '#000000');
-    if (background.type === 'image') { const s = inputs.background.get(background.assetId); if (s) painter.cover(target, s, 0); }
-    if (background.type !== 'blur') return;
-    const picture = layer && isPicture(layer) ? this.picture(draft, scene, layer, options, inputs) : null;
-    if (picture) painter.cover(target, { texture: picture.texture, width: picture.width, height: picture.height, rotation: 0 }, background.amount);
-    device.release(picture);
+    if (background.type === 'color') { const [r, g, b, a] = parseColor(background.color); device.clear(target, [r * a, g * a, b * a, a]); return; }
+    device.clear(target, [0, 0, 0, 1]);
+    if (background.type === 'image') { const s = inputs.background.get(background.assetId); if (s) painter.cover(target, s, 0); return; }
+    if (!layer || !isPicture(layer)) return;
+    const { clip } = layer, frame = inputs.frames.get(layer);
+    // 没有调色等处理时直接取素材去模糊；有处理时与正文共用同一份画面
+    if (frame && this.isRaw(layer, options, inputs)) { painter.cover(target, frame, background.amount, { crop: clip.crop, flip: clip.flip, shift: layer.stabilize }); return; }
+    const picture = this.picture(draft, scene, layer, options, inputs);
+    if (!picture) return;
+    this.pictures.set(layer, picture);
+    painter.cover(target, { texture: picture.texture, width: picture.width, height: picture.height, rotation: 0 }, background.amount);
   }
   private gradeOf(draft: Draft, layer: SceneLayer, color: GradeInput['color'], filter: GradeInput['filter'], inputs: Inputs): GradeInput {
     const id = color?.lut?.assetId, lut = id ? inputs.luts.get(id) : undefined;
     return { color, filter, lut: id && lut ? { key: lutKey(draft, id), lut } : null, seed: Math.floor(layer.localMs / 41) % 997 };
   }
 
-  /** 片段自身的画面：取素材 → 裁剪翻转 → 抠图 → 调色 → 特效。尺寸为它在输出中所占的像素 */
+  /** 画面可以直接取自素材，不需要先处理到中间图 */
+  private isRaw(layer: PictureLayer, options: RenderOptions, inputs: Inputs): boolean {
+    const { clip } = layer;
+    if (layer.children || clip.chromaKey || clip.cutout) return false;
+    return options.bypassLooks === true || !(clip.color || clip.filter || clip.effects.some((e) => e.enabled) || inputs.faces.get(layer)?.length);
+  }
+  /** 画虚化背景时处理好的片段画面，留给随后的正文使用 */
+  private readonly pictures = new Map<SceneLayer, Target>();
+  /** 片段自身的画面：取素材 → 防抖裁剪翻转 → 抠图 → 美颜 → 调色 → 特效。尺寸为它在输出中所占的像素 */
   private picture(draft: Draft, scene: Scene, layer: PictureLayer, options: RenderOptions, inputs: Inputs): Target | null {
+    const done = this.pictures.get(layer);
+    if (done) { this.pictures.delete(layer); return done; }
     const { painter, device } = this, { clip } = layer;
     const inner = layer.children ? this.compose(draft, layer.children, options, inputs) : null;
     const source: Surface | null = inner ? { texture: inner.texture, width: scene.width, height: scene.height, rotation: 0 } : inputs.frames.get(layer) ?? null;
     if (!source) return null;
     const box = clipBox(clip, scene, source), k = this.size.width / scene.width, limit = Math.max(this.size.width, this.size.height) * 1.5;
-    const shrink = Math.min(1, limit / Math.max(1, box.width * k, box.height * k));
+    const long = Math.max(1, box.width * k, box.height * k);
+    // 缩放动画中每帧尺寸都不同：取整到档位，避免反复申请显存
+    const wanted = 'transform.scale' in clip.keyframes || clip.follow ? Math.ceil(long / 128) * 128 : long, shrink = Math.min(wanted, Math.max(limit, 1)) / long;
     let current = device.acquire(Math.max(2, box.width * k * shrink), Math.max(2, box.height * k * shrink));
-    painter.source(source, clip, current);
+    painter.source(source, clip, current, layer.stabilize);
     device.release(inner);
     const step = (next: Target | null) => { if (next) { device.release(current); current = next; } };
     if (clip.chromaKey) step(painter.chromaKey(current, clip.chromaKey));
     const matte = clip.cutout && inputs.mattes.get(layer);
-    if (clip.cutout && matte) step(painter.cutout(current, matte, clip, clip.cutout, source));
+    if (clip.cutout && matte) step(painter.cutout(current, matte, clip, clip.cutout, source, layer.stabilize));
     if (!options.bypassLooks) {
+      const faces = inputs.faces.get(layer);
+      if (faces?.length && clip.type !== 'compound' && clip.beauty) step(painter.beauty(current, placeFaces(faces, clip, source, layer.stabilize, current), clip.beauty));
       if (clip.color || clip.filter) step(painter.grade(current, this.gradeOf(draft, layer, clip.color, clip.filter, inputs)));
       for (const e of clip.effects) if (e.enabled) step(painter.effect(current, e.resourceId, e.params, layer.localMs, clip.durationMs));
     }
@@ -257,8 +309,7 @@ export class WebglRenderer implements Renderer {
       box = { cx: scene.width * (0.5 + t.x) + dx * Math.cos(a) - dy * Math.sin(a), cy: scene.height * (0.5 + t.y) + dx * Math.sin(a) + dy * Math.cos(a), width, height, rotation: t.rotation };
     } else if (isPicture(layer)) {
       const c = layer.clip, frame = inputs.frames.get(layer);
-      const looks = !options.bypassLooks && (c.color || c.filter || c.effects.some((e) => e.enabled));
-      if (frame && !looks && !c.chromaKey && !c.cutout && !layer.children) { surface = frame; direct = true; box = clipBox(c, scene, frame); }
+      if (frame && this.isRaw(layer, options, inputs)) { surface = frame; direct = true; box = clipBox(c, scene, frame); }
       else {
         owned = this.picture(draft, scene, layer, options, inputs);
         if (!owned) return target;
@@ -267,7 +318,7 @@ export class WebglRenderer implements Renderer {
       }
     } else return target;
     const opacity = 'opacity' in clip ? clip.opacity : 1, picture = isPictureClip(clip) ? clip : null;
-    const quad = { surface, box, scene, motion, opacity, mask: picture?.masks.find((m) => m.enabled) ?? null, crop: direct ? picture!.crop : null, flip: direct || clip.type === 'sticker' ? (clip as PictureClip | StickerClip).flip : null };
+    const quad = { surface, box, scene, motion, opacity, masks: picture?.masks ?? [], crop: direct ? picture!.crop : null, shift: direct ? layer.stabilize : null, flip: direct || clip.type === 'sticker' ? (clip as PictureClip | StickerClip).flip : null };
     if (mode === 'normal' && motion.blur <= 0) painter.layer(target, quad);
     else {
       let own = device.cleared(target.width, target.height);
@@ -281,9 +332,8 @@ export class WebglRenderer implements Renderer {
   }
 
   readPixel(x: number, y: number): [number, number, number, number] {
-    const { gl } = this.device, out = new Uint8Array(4), h = gl.drawingBufferHeight, w = gl.drawingBufferWidth;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.readPixels(Math.min(w - 1, Math.max(0, Math.floor(x))), h - 1 - Math.min(h - 1, Math.max(0, Math.floor(y))), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, out);
+    const { gl } = this.device, h = gl.drawingBufferHeight, w = gl.drawingBufferWidth;
+    const out = this.device.readPixel(Math.min(w - 1, Math.max(0, Math.floor(x))), h - 1 - Math.min(h - 1, Math.max(0, Math.floor(y))));
     return [out[0]!, out[1]!, out[2]!, out[3]!];
   }
   onRestored(listener: () => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
@@ -292,10 +342,21 @@ export class WebglRenderer implements Renderer {
 
 type TransitionItem = Extract<SceneItem, { kind: 'transition' }>;
 const backgroundOf = (draft: Draft, l: SceneLayer): Background => ('background' in l.clip ? l.clip.background : null) ?? draft.canvas.background;
+const mainTracks = new WeakMap<Draft, ReadonlySet<string>>();
 /** 正在进行的主轨转场。只有主轨片段决定画布背景，因此以轨道归属判断 */
 function mainTransition(draft: Draft, scene: Scene): TransitionItem | null {
-  const main = new Set([draft.tracks, ...Object.values(draft.compounds).map((c) => c.tracks)].flatMap((tracks) => tracks.filter((t) => t.main).map((t) => t.id)));
+  const item = scene.items.find((i): i is TransitionItem => i.kind === 'transition');
+  if (!item) return null;
+  let main = mainTracks.get(draft);
+  if (!main) mainTracks.set(draft, (main = new Set([draft.tracks, ...Object.values(draft.compounds).map((c) => c.tracks)].flatMap((tracks) => tracks.filter((t) => t.main).map((t) => t.id)))));
   return scene.items.find((i): i is TransitionItem => i.kind === 'transition' && main.has(i.trackId)) ?? null;
+}
+/** 这一步要读回已画好的画面（整幅特效、特殊混合），它之前不能直接画到画布上 */
+function readsBack(item: SceneItem, main: TransitionItem | null, options: RenderOptions): boolean {
+  const special = (l: SceneLayer) => 'blendMode' in l.clip && l.clip.blendMode !== 'normal';
+  if (item.kind === 'transition') return item !== main && (special(item.from) || special(item.to));
+  const { clip } = item.layer;
+  return clip.type === 'effect' || clip.type === 'filter' || clip.type === 'adjustment' ? !options.bypassLooks : special(item.layer);
 }
 /** 当前画面用到的背景 */
 function backgroundsOf(draft: Draft, scene: Scene): Background[] {
@@ -304,7 +365,14 @@ function backgroundsOf(draft: Draft, scene: Scene): Background[] {
   return t ? [backgroundOf(draft, t.from), backgroundOf(draft, t.to)] : [scene.background];
 }
 function visit(scene: Scene, fn: (l: SceneLayer) => void): void { forEachLayer(scene, fn); }
-const lutKey = (draft: Draft, id: string) => JSON.stringify(draft.assets[id]?.source ?? id);
+const sources = new WeakMap<Asset, string>();
+/** 素材内容的标识。草稿中的对象不会就地改变，每个只需算一次 */
+function owner(asset: Asset): string {
+  let key = sources.get(asset);
+  if (key === undefined) sources.set(asset, (key = JSON.stringify(asset.source)));
+  return key;
+}
+const lutKey = (draft: Draft, id: string) => { const asset = draft.assets[id]; return asset ? owner(asset) : id; };
 function lutIds(scene: Scene): Set<string> {
   const ids = new Set<string>();
   visit(scene, ({ clip }: { clip: Clip }) => { if ('color' in clip && clip.color?.lut) ids.add(clip.color.lut.assetId); });

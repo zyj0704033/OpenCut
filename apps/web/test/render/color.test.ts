@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { FILTERS, applyRecipe, bakeFilter } from '@/engine/render/filters.ts';
 import { cropZoom, layerMatrix, sourceMatrix } from '@/engine/render/geometry.ts';
 import { STILL } from '@/engine/render/animations.ts';
-import { bakeCurves, parseCube, sampleCurve } from '@/engine/render/lut.ts';
+import { bakeCurves, parseCube, readCube, sampleCurve } from '@/engine/render/lut.ts';
 
 describe('LUT 与曲线', () => {
   it('解析三维 LUT，忽略注释并读取范围', () => {
@@ -14,6 +14,16 @@ describe('LUT 与曲线', () => {
   it('解析一维 LUT；残缺或无关文件返回 null', () => {
     expect(parseCube('LUT_1D_SIZE 3\n0 0 0\n.5 .4 .3\n1 1 1')).toMatchObject({ kind: '1d', size: 3 });
     for (const bad of ['', 'hello world', 'LUT_3D_SIZE 2\n0 0 0', 'LUT_3D_SIZE 2\n0 0 abc']) expect(parseCube(bad)).toBeNull();
+  });
+  it('不能用的文件说明原因', () => {
+    const why = (text: string) => { const r = readCube(text); return 'error' in r ? r.error : ''; };
+    expect(why('hello')).toContain('不是 .cube'); expect(why('LUT_3D_SIZE 2\n0 0 0')).toContain('应有 8 行，只有 1 行');
+    expect(why('LUT_3D_SIZE 2\n0 0 abc')).toContain('第 2 行'); expect(why('LUT_3D_SIZE 300')).toContain('太大'); expect(why('LUT_1D_SIZE 2\nDOMAIN_MAX 0 0 0\n0 0 0\n1 1 1')).toContain('输入范围');
+  });
+  it('很长的一维表重新取样，数值不变', () => {
+    const l = parseCube(`LUT_1D_SIZE 16384\n${Array.from({ length: 16384 }, (_, i) => { const v = i / 16383; return `${v} ${v * v} ${1 - v}`; }).join('\n')}`)!;
+    expect(l.size).toBe(4096);
+    for (const i of [0, 1000, 4095]) { const v = i / 4095; expect(l.pixels[i * 4]).toBeCloseTo(v, 5); expect(l.pixels[i * 4 + 1]).toBeCloseTo(v * v, 4); expect(l.pixels[i * 4 + 2]).toBeCloseTo(1 - v, 5); }
   });
   it('曲线经过控制点、单调且不过冲', () => {
     const p = [{ x: 0, y: 0 }, { x: 0.2, y: 0.6 }, { x: 0.8, y: 0.65 }, { x: 1, y: 1 }];

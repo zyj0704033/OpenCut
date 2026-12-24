@@ -47,6 +47,8 @@ const sixty = { width: 640, height: 360, fps: 60, seconds: 3 };
 const long = { width: 640, height: 360, fps: 30, seconds: 60 };
 const small = { width: 640, height: 360, fps: 30, seconds: 4 };
 
+// 以大图像素计；成片为其三分之一
+const SHAKE = { x: '26*sin(n*0.52)+17*sin(n*1.31+1)+9*sin(n*2.2)', y: '22*sin(n*0.61+2)+15*sin(n*1.47)+8*sin(n*2.4+1)', angle: '0.008*sin(n*0.45)+0.005*sin(n*1.2)' };
 const jobs = {
   // 横屏 30fps，含 B 帧，声画同步标记
   'counter.mp4': (n) => ff(n, [...test(wide), ...beep(wide.seconds), '-vf', counter(wide), ...x264, '-g', '60', ...aac, '-shortest', '-movflags', '+faststart']),
@@ -61,6 +63,12 @@ const jobs = {
   'counter.mkv': (n) => ff(n, [...test(small), ...beep(small.seconds), '-vf', counter(small), ...x264, ...aac, '-shortest']),
   // 绿幕：纯绿背景上移动的橙色圆，边缘有抗锯齿
   'greenscreen.mp4': (n) => ff(n, ['-f', 'lavfi', '-i', 'color=0x00ff00:s=640x360:r=30:d=3', '-f', 'lavfi', '-i', 'color=0xff8020:s=160x160:r=30:d=3', '-filter_complex', "[1]format=yuva444p,geq=lum='p(X,Y)':cb='p(X,Y)':cr='p(X,Y)':a='255*clip(76-hypot(X-80,Y-80),0,1)'[c];[0][c]overlay=x='80+t*100':y=100:format=yuv444", ...x264, '-an']),
+  // 手持晃动：在大图上按已知轨迹取景（位移、转角），再缩小到成片尺寸，因此有小数像素的运动
+  'shaky.mp4': (n) => ff(n, ['-f', 'lavfi', '-i', 'mandelbrot=s=2880x1620:start_scale=0.6:start_x=-0.62:start_y=0.32:maxiter=400:r=1', '-vf',
+    `trim=end_frame=1,noise=alls=26:allf=0,gblur=sigma=2.2,loop=-1:size=1:start=0,settb=1/30,setpts=N,fps=30,format=yuv444p,rotate=a='${SHAKE.angle}':ow=iw:oh=ih,crop=w=1920:h=1080:x='480+4*n+${SHAKE.x}':y='270+${SHAKE.y}',scale=640:360:flags=area`, '-frames:v', '90', ...x264, '-crf', '16', '-an']),
+  // 跟踪目标：带花纹的方块在横摇的背景上按已知轨迹移动，第 43–50 帧前后被立柱完全挡住。真值见 tests/e2e/render/motion.spec.ts
+  'target.mp4': (n) => ff(n, ['-f', 'lavfi', '-i', 'mandelbrot=s=1600x720:start_scale=0.5:start_x=-0.6:start_y=0.3:maxiter=400:r=1', '-f', 'lavfi', '-i', 'testsrc2=s=128x128:r=30:d=3', '-filter_complex',
+    "[0]trim=end_frame=1,noise=alls=22:allf=0,gblur=sigma=1.5,loop=-1:size=1:start=0,settb=1/30,setpts=N,fps=30,format=yuv444p,crop=w=640:h=360:x='2*n':y=180[bg];[1]trim=end_frame=1,crop=72:56:20:30,hue=h=40,loop=-1:size=1:start=0,settb=1/30,setpts=N,fps=30,format=yuv444p[box];[bg][box]overlay=x='60+5*n':y='150+round(50*sin(n/10))':eval=frame:format=yuv444,drawbox=x=280:y=0:w=110:h=ih:color=0x506030:t=fill:enable='between(n,41,61)'", '-frames:v', '90', ...x264, '-crf', '16', '-an']),
   'photo.jpg': (n) => ff(n, ['-f', 'lavfi', '-i', 'mandelbrot=s=1600x1067:start_scale=0.4:maxiter=400', '-frames:v', '1', '-q:v', '3', '-update', '1']),
   'square.png': (n) => ff(n, ['-f', 'lavfi', '-i', 'gradients=s=800x800:c0=0xff5a5f:c1=0x2f80ff:x0=0:y0=0:x1=800:y1=800:d=1', '-frames:v', '1', '-update', '1']),
   // 透明背景上的红色圆环

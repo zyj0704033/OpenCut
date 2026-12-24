@@ -1,4 +1,4 @@
-import { BLEND_MODES, clipBox, isVisualClip, toBoxSpace } from '@opencut/core';
+import { BLEND_MODES, clipBox, combineMasks, isVisualClip, toBoxSpace, type Mask, type MaskMode } from '@opencut/core';
 import { expect, test } from '../../support/app.ts';
 import { Stage, type Rgba, type Shot } from './stage.ts';
 
@@ -123,6 +123,43 @@ test('蒙版：六种形状、反转、旋转、羽化、圆角', async ({ page 
   expect(shot.at(0.5, 0.5)[0]).toBeGreaterThan(115); expect(shot.at(0.5, 0.5)[0]).toBeLessThan(140); near(shot.at(0.5, 0.24), [255, 255, 255], 3); near(shot.at(0.5, 0.76), BLACK); expect(shot.at(0.5, 0.38)[0]).toBeLessThan(250);
   // 羽化随圆形拉伸仍均匀
   shot = await mask({ resourceId: 'mask_circle', width: 0.8, height: 0.4, feather: 0.3 }); expect(Math.abs(shot.at(0.5, 0.3)[0] - shot.at(0.1, 0.5)[0])).toBeLessThan(25);
+});
+
+test('多个蒙版：合并结果与 core 的 combineMasks 逐点一致', async ({ page }) => {
+  const W = 320, H = 180;
+  type Shape = { mode: MaskMode; resourceId: string; x?: number; y?: number; width?: number; height?: number; rotation?: number; invert?: boolean; opacity?: number; enabled?: boolean };
+  /** 硬边蒙版在画面某点的覆盖率；离边缘太近的点不比较，返回 null */
+  const cover = (m: Mask, px: number, py: number): number | null => {
+    const r = (-m.rotation * Math.PI) / 180, dx = px - W / 2 - m.x * W, dy = py - H / 2 - m.y * H, x = dx * Math.cos(r) - dy * Math.sin(r), y = dx * Math.sin(r) + dy * Math.cos(r), a = (m.width * W) / 2, b = (m.height * H) / 2;
+    const d = m.resourceId === 'mask_linear' ? y : m.resourceId === 'mask_circle' ? (Math.hypot(x / a, y / b) - 1) * Math.min(a, b) : Math.max(Math.abs(x) - a, Math.abs(y) - b);
+    return Math.abs(d) < 3 ? null : (d < 0) !== m.invert ? 1 : 0;
+  };
+  const circle = { resourceId: 'mask_circle', width: 0.45, height: 0.7 }, box = { resourceId: 'mask_rectangle', width: 0.4, height: 0.5 };
+  const cases: [string, Shape[]][] = [
+    ['相加', [{ ...circle, mode: 'add', x: -0.15 }, { ...circle, mode: 'add', x: 0.15 }]],
+    ['相减成环', [{ ...circle, mode: 'add' }, { ...circle, mode: 'subtract', width: 0.25, height: 0.4 }]],
+    ['相交', [{ ...circle, mode: 'add', x: -0.1 }, { ...box, mode: 'intersect', x: 0.1, rotation: 20 }]],
+    ['排除', [{ ...box, mode: 'add', x: -0.1 }, { ...box, mode: 'exclude', x: 0.1, y: 0.1 }]],
+    ['首个相减', [{ ...circle, mode: 'subtract' }]],
+    ['首个相交再相减', [{ resourceId: 'mask_linear', mode: 'intersect', rotation: 30 }, { ...box, mode: 'subtract', invert: true, opacity: 0.6 }]],
+    ['强度与停用', [{ ...circle, mode: 'add', opacity: 0.5 }, { ...box, mode: 'add', enabled: false }, { ...box, mode: 'intersect', x: 0.1, opacity: 0.4 }, { ...circle, mode: 'exclude', x: 0.2, opacity: 0.7 }]],
+    ['八个', Array.from({ length: 8 }, (_, i): Shape => ({ resourceId: i % 2 ? 'mask_circle' : 'mask_rectangle', mode: (['add', 'add', 'subtract', 'exclude'] as const)[i % 4]!, x: -0.35 + i * 0.1, y: i % 3 ? 0.1 : -0.1, width: 0.25, height: 0.5, opacity: 1 - i * 0.05 }))],
+  ];
+  for (const [name, masks] of cases) {
+    const s = new Stage(page); s.clip('solid:#000000');
+    const id = s.over('solid:#ffffff');
+    for (const mask of masks) s.run('add_mask', { clipIds: [id], mask });
+    const shot = await s.shot(), clip = s.find(id);
+    if (!isVisualClip(clip) || !('masks' in clip)) throw new Error('类型不符');
+    let checked = 0; const wrong: string[] = [], levels = new Set<number>();
+    for (let y = 2; y < H; y += 5) for (let x = 2; x < W; x += 5) {
+      if (clip.masks.some((m) => m.enabled && cover(m, x + 0.5, y + 0.5) === null)) continue;
+      const expected = Math.round(combineMasks(clip.masks, (m) => cover(m, x + 0.5, y + 0.5) ?? 0) * 255), v = shot.pixels[(y * W + x) * 4]!;
+      checked++; levels.add(expected);
+      if (Math.abs(v - expected) > 2) wrong.push(`${x},${y}: ${v} 应为 ${expected}`);
+    }
+    expect(wrong.slice(0, 5), name).toEqual([]); expect(checked, name).toBeGreaterThan(1200); expect(levels.size, `${name} 应有不同层次`).toBeGreaterThan(1);
+  }
 });
 
 test('色度抠图：不均匀绿幕抠净，主体保留并去溢色', async ({ page }) => {

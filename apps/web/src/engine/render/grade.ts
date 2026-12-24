@@ -115,7 +115,7 @@ function wheelUniforms(w: Wheels): Uniforms | null {
 export interface GradeInput { color: ColorAdjust | null; lut: { key: string; lut: Lut } | null; filter: FilterRef | null; /** 颗粒随时间变化 */ seed: number }
 
 /** 调节 → LUT → 滤镜，一次绘制完成（中间不落 8 位，避免断层）。没有可做的事时返回 null */
-export function grade(device: Device, blur: (source: Target, sigma: number, threshold?: number) => Target, source: Target, input: GradeInput): Target | null {
+export function grade(device: Device, blur: (source: Target, sigma: number, threshold?: number) => Target, source: Target, input: GradeInput, into?: Target): Target | null {
   const { color } = input, features = new Set<Feature>(), u: Uniforms = {};
   const unit = Math.min(source.width, source.height), extra: Target[] = [];
   if (color) {
@@ -155,7 +155,7 @@ export function grade(device: Device, blur: (source: Target, sigma: number, thre
     u.uGlow = glow;
   }
   if (!features.size) { device.release(...extra); return null; }
-  const list = [...features].sort(), out = device.acquire(source.width, source.height);
+  const list = [...features].sort(), out = into ?? device.acquire(source.width, source.height);
   device.pass(`grade:${list.join()}`, shader(list), out, { uFilterAmount: 0, uVignette: 0, uGrain: 0, ...u, uTex: source, uSize: [source.width, source.height], uSeed: input.seed });
   device.release(...extra);
   return out;

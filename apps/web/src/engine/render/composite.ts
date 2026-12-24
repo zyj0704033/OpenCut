@@ -4,8 +4,8 @@ import { MASK_GLSL } from './masks.ts';
 
 /** 图层四边形。向外扩展一圈，边缘在片元中按覆盖率抗锯齿 */
 export const LAYER_VERTEX = `#version 300 es
-uniform mat3 uMatrix; uniform vec2 uMargin; out vec2 vUv;
-void main() { vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1); vUv = mix(-uMargin, 1.0 + uMargin, p); vec3 q = uMatrix * vec3(vUv, 1.0); gl_Position = vec4(q.xy, 0.0, q.z); }`;
+uniform mat3 uMatrix; uniform vec2 uMargin; uniform float uFlip; out vec2 vUv;
+void main() { vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1); vUv = mix(-uMargin, 1.0 + uMargin, p); vec3 q = uMatrix * vec3(vUv, 1.0); gl_Position = vec4(q.x, q.y * uFlip, 0.0, q.z); }`;
 
 /** 按缩小倍数自动增加采样点，大图缩小显示时不闪烁 */
 export const SAMPLE_GLSL = `
@@ -18,10 +18,28 @@ vec4 sampleArea(sampler2D t, vec2 uv, vec2 dx, vec2 dy) {
   return sum / (n.x * n.y);
 }`;
 
-/** 揭示方式编号，见 animations.ts */
-export const layerShader = (): string => `${HEAD}${COMMON}${MASK_GLSL}${SAMPLE_GLSL}
+/** masked 为带蒙版，moving 为正在播放带揭示、闪白或色散的动画；都没有时是最省的版本 */
+export const layerShader = (masked: boolean, moving: boolean) => (): string => `${HEAD}${masked || moving ? COMMON : ''}${masked ? MASK_GLSL : ''}${SAMPLE_GLSL}
 uniform sampler2D uTex; uniform mat3 uSource; uniform vec2 uSize; uniform float uOpacity;
-uniform float uFlash; uniform float uSplit; uniform int uReveal; uniform float uRevealAmount; uniform float uRevealAngle; uniform float uFeatherEdge;
+${moving ? MOVING_GLSL : ''}
+void main() {
+  vec2 fw = max(fwidth(vUv), 1e-6), edge = clamp(min(vUv, 1.0 - vUv) / fw + 0.5, 0.0, 1.0);
+  float cover = edge.x * edge.y;
+  if (cover <= 0.0) { outColor = vec4(0.0); return; }
+  vec2 uv = (uSource * vec3(clamp(vUv, 0.0, 1.0), 1.0)).xy;
+  vec2 dx = (uSource * vec3(dFdx(vUv), 0.0)).xy, dy = (uSource * vec3(dFdy(vUv), 0.0)).xy;
+  vec4 c = sampleArea(uTex, uv, dx, dy);
+${moving ? `
+  if (uSplit != 0.0) {
+    vec2 s = (uSource * vec3(uSplit, 0.0, 0.0)).xy;
+    vec4 r = sampleArea(uTex, uv + s, dx, dy), b = sampleArea(uTex, uv - s, dx, dy);
+    c = vec4(r.r, c.g, b.b, max(c.a, max(r.a, b.a)));
+  }
+  c.rgb = uFlash >= 0.0 ? mix(c.rgb, vec3(c.a), uFlash) : c.rgb * (1.0 + uFlash);` : ''}
+  outColor = c * (cover * uOpacity${masked ? ' * maskAlpha(vUv, uSize)' : ''}${moving ? ' * reveal(vUv)' : ''});
+}`;
+/** 揭示方式编号，见 animations.ts */
+const MOVING_GLSL = `uniform float uFlash; uniform float uSplit; uniform int uReveal; uniform float uRevealAmount; uniform float uRevealAngle;
 float reveal(vec2 uv) {
   float t = uRevealAmount, soft = 0.06; vec2 p = uv - 0.5, asp = uSize / min(uSize.x, uSize.y);
   vec2 d = vec2(cos(uRevealAngle), sin(uRevealAngle));
@@ -33,21 +51,6 @@ float reveal(vec2 uv) {
   if (uReveal == 5) { float a = atan(p.x * asp.x, -p.y * asp.y) / TAU; return 1.0 - smoothstep(-0.004, 0.004, fract(a + 1.0) - t * 1.01); }
   if (uReveal == 6) { vec2 g = floor(uv * asp * 14.0); return step(hash(g + 3.0) + 1e-3, t); }
   return 1.0 - smoothstep(t * 1.2 - 0.2, t * 1.2, fbm(uv * asp * 5.0 + 9.0));
-}
-void main() {
-  vec2 fw = max(fwidth(vUv), 1e-6), edge = clamp(min(vUv, 1.0 - vUv) / fw + 0.5, 0.0, 1.0);
-  float cover = edge.x * edge.y;
-  if (cover <= 0.0) { outColor = vec4(0.0); return; }
-  vec2 uv = (uSource * vec3(clamp(vUv, 0.0, 1.0), 1.0)).xy;
-  vec2 dx = (uSource * vec3(dFdx(vUv), 0.0)).xy, dy = (uSource * vec3(dFdy(vUv), 0.0)).xy;
-  vec4 c = sampleArea(uTex, uv, dx, dy);
-  if (uSplit != 0.0) {
-    vec2 s = (uSource * vec3(uSplit, 0.0, 0.0)).xy;
-    vec4 r = sampleArea(uTex, uv + s, dx, dy), b = sampleArea(uTex, uv - s, dx, dy);
-    c = vec4(r.r, c.g, b.b, max(c.a, max(r.a, b.a)));
-  }
-  c.rgb = uFlash >= 0.0 ? mix(c.rgb, vec3(c.a), uFlash) : c.rgb * (1.0 + uFlash);
-  outColor = c * (cover * uOpacity * maskAlpha(vUv, uSize) * reveal(vUv));
 }`;
 
 const modes: Record<BlendMode, string> = {
@@ -83,10 +86,10 @@ void main() {
 }`;
 export const blendKeys: readonly BlendMode[] = BLEND_MODES;
 
-/** 直通，可带强度；flip 用于最终输出到画布 */
+/** 直通，可带强度 */
 export const copyShader = (): string => `${HEAD}
-uniform sampler2D uTex; uniform float uAmount; uniform float uFlipY; uniform float uDither;
-void main() { outColor = texture(uTex, uFlipY > 0.5 ? vec2(vUv.x, 1.0 - vUv.y) : vUv) * uAmount; if (uDither > 0.5) outColor = dither(outColor); }`;
+uniform sampler2D uTex; uniform float uAmount; uniform float uDither;
+void main() { outColor = texture(uTex, vUv) * uAmount; if (uDither > 0.5) outColor = dither(outColor); }`;
 
 /** 取素材：裁剪、旋转、翻转、转正，画到片段自己的坐标系 */
 export const sourceShader = (): string => `${HEAD}${SAMPLE_GLSL}

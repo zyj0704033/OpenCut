@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { BASIC_ADJUSTMENTS, CurvesSchema, HslSchema, WheelsSchema, catalog } from '@opencut/core';
 import { expect, fixture, test } from '../../support/app.ts';
-import { Stage, difference, shoot, type Shot } from './stage.ts';
+import { Stage, difference, strongest, shoot, type Shot } from './stage.ts';
 
 const luma = (c: ArrayLike<number>) => 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
 const chroma = (c: ArrayLike<number>) => Math.max(c[0]!, c[1]!, c[2]!) - Math.min(c[0]!, c[1]!, c[2]!);
@@ -118,6 +118,20 @@ test('全部特效：可见、随时间变化、保持不透明、互不相同',
   const { effectIds } = s.run('add_effect', { clipIds: [c], resourceId: 'effect_mosaic' }); const on = await s.shot(); s.run('update_effect', { clipId: c, effectId: effectIds[0]!, enabled: false }); expect.soft(difference(await s.shot(), on)).toBeGreaterThan(0.5);
 });
 
+/** 近乎全白的像素占比 */
+const glare = (s: Shot) => { let n = 0; for (let i = 0; i < s.pixels.length; i += 4) if (s.pixels[i]! * 0.2126 + s.pixels[i + 1]! * 0.7152 + s.pixels[i + 2]! * 0.0722 > 238) n++; return n / (s.width * s.height); };
+test('无效的 LUT 会告诉用户原因：导入时与渲染时', async ({ app, page }) => {
+  await app.newProject();
+  const bad = await page.evaluate(() => window.opencut.importFiles([new File(['LUT_3D_SIZE 2\n0 0 0\n1 1 1'], '坏的.cube')]));
+  expect(bad).toEqual([]);
+  await expect(page.getByText('坏的.cube：无效的 LUT：数据不完整：应有 8 行，只有 2 行')).toBeVisible();
+  // 已在工程里的 LUT 文件丢了：画面照常，但要说明调色没有生效
+  const [photo] = await app.importFixtures('photo.jpg'), [{ clipId }] = await app.run({ name: 'add_clip', params: { assetId: photo } }) as [{ clipId: string }];
+  const [{ assetId }] = await app.run({ name: 'add_asset', params: { type: 'lut', name: '电影感.cube', source: { kind: 'file', key: 'missing-lut' } } }) as [{ assetId: string }];
+  await app.run({ name: 'set_color', params: { clipIds: [clipId], lut: { assetId } } }); await app.seek(200); await app.seek(400);
+  await expect(page.getByText('LUT「电影感.cube」没有生效：文件已丢失，请重新导入')).toHaveCount(1);
+});
+
 test('全部转场：首尾与原画面一致，中段两者混合，互不相同', async ({ page }) => {
   test.setTimeout(600_000);
   const list = catalog.list('transition'), pair = (id?: string, params = {}) => { const s = new Stage(page, SMALL), a = s.clip('photo'); s.clip('hues'); if (id) s.run('add_transition', { clipIds: [a], resourceId: id, durationMs: 1000, params }); return s; };
@@ -127,10 +141,12 @@ test('全部转场：首尾与原画面一致，中段两者混合，互不相�
   const shots = await shoot(page, jobs), seen: [string, Shot[]][] = [], alike: string[] = [];
   list.forEach((r, i) => {
     const mine = shots.slice(i * 7, i * 7 + 7), middle = mine.slice(1, 5);
-    expect.soft(difference(mine[0]!, first), `${r.name} 起点跳变`).toBeLessThan(0.02); expect.soft(difference(mine[6]!, second), `${r.name} 结束后`).toBeLessThan(0.02);
+    expect.soft(strongest(mine[0]!, first), `${r.name} 起点跳变`).toBeLessThanOrEqual(1); expect.soft(strongest(mine[6]!, second), `${r.name} 结束后`).toBeLessThanOrEqual(1);
     expect.soft(difference(mine[5]!, second), `${r.name} 结尾跳变`).toBeLessThan(16);
     for (const x of mine) expect.soft(opaque(x), `${r.name} 透明`).toBe(true);
     expect.soft(Math.max(...middle.map((x) => Math.min(difference(x, first), difference(x, second)))), `${r.name} 中段看不出变化`).toBeGreaterThan(4);
+    // 闪白本就要全白；其余转场任何时刻都不该晃眼
+    if (r.id !== 'transition_fade_white') expect.soft(Math.max(...middle.map(glare)), `${r.name} 近乎全白的面积`).toBeLessThan(0.3);
     alike.push(...seen.filter(([, other]) => middle.every((x, k) => difference(x, other[k]!) <= 3)).map(([name]) => `${r.name} 与 ${name}`));
     seen.push([r.name, middle]);
   });

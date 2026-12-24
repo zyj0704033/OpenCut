@@ -1,10 +1,10 @@
 /**
- * 全部着色器共用的约定：uv 左上为 (0,0)，向右向下为正；帧缓冲内也按此方向存放，只在最后输出到画布时翻转一次。
+ * 全部着色器共用的约定：uv 左上为 (0,0)，向右向下为正；帧缓冲内也按此方向存放，画到画布时由 uFlip 翻转。
  * 颜色一律为预乘 alpha 的 sRGB。
  */
 export const FULLSCREEN = `#version 300 es
-out vec2 vUv;
-void main() { vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1); vUv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
+out vec2 vUv; uniform float uFlip;
+void main() { vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1); vUv = p; gl_Position = vec4((p * 2.0 - 1.0) * vec2(1.0, uFlip), 0.0, 1.0); }`;
 
 export const HEAD = `#version 300 es
 precision highp float; precision highp int; precision highp sampler3D;

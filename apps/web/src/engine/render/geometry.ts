@@ -1,20 +1,24 @@
-import { cropFraction, cropZoom, type Box, type Crop, type Size } from '@opencut/core';
+import { cropFraction, cropZoom, rotatePoint, type Box, type Crop, type FrameShift, type Size } from '@opencut/core';
 import type { Motion } from './animations.ts';
 
 export { cropZoom };
 type Vec3 = [number, number, number];
 
 /**
- * 输出 uv（裁剪、旋转、翻转后的画面，左上为原点）→ 纹理 uv 的仿射变换，列主序 3x3。
+ * 输出 uv（防抖、裁剪、旋转、翻转后的画面，左上为原点）→ 纹理 uv 的仿射变换，列主序 3x3。与 core 的 sourceToPicture 互逆。
  * size 为素材显示尺寸；orientation 为把纹理顺时针转多少度才是正向。
  */
-export function sourceMatrix(size: Size, crop: Crop | null, flip: { horizontal: boolean; vertical: boolean } | null, orientation: number): number[] {
+export function sourceMatrix(size: Size, crop: Crop | null, flip: { horizontal: boolean; vertical: boolean } | null, orientation: number, shift: FrameShift | null = null): number[] {
   const f = crop ? cropFraction(crop) : { width: 1, height: 1 };
   const k = crop ? cropZoom(crop, size) : 1, a = ((crop?.angle ?? 0) * Math.PI) / 180, c = Math.cos(a) / k, s = Math.sin(a) / k;
   const cx = (crop?.left ?? 0) + f.width / 2, cy = (crop?.top ?? 0) + f.height / 2;
   const at = (u: number, v: number): [number, number] => {
     const x = (flip?.horizontal ? 0.5 - u : u - 0.5) * f.width * size.width, y = (flip?.vertical ? 0.5 - v : v - 0.5) * f.height * size.height;
-    const p = cx + (x * c + y * s) / size.width, q = cy + (-x * s + y * c) / size.height;
+    let p = cx + (x * c + y * s) / size.width, q = cy + (-x * s + y * c) / size.height;
+    if (shift) {
+      const o = rotatePoint({ x: (p - 0.5 - shift.x) * size.width, y: (q - 0.5 - shift.y) * size.height }, -shift.rotation);
+      p = 0.5 + o.x / shift.scale / size.width; q = 0.5 + o.y / shift.scale / size.height;
+    }
     return orientation === 90 ? [q, 1 - p] : orientation === 180 ? [1 - p, 1 - q] : orientation === 270 ? [1 - q, p] : [p, q];
   };
   const o = at(0, 0), x = at(1, 0), y = at(0, 1);

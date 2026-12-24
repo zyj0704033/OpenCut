@@ -109,6 +109,12 @@ export async function shoot(page: Page, jobs: { draft: Draft; timeMs: number }[]
     return { width, height, ready, pixels, at: (x, y) => { const i = (Math.min(height - 1, Math.floor(y * height)) * width + Math.min(width - 1, Math.floor(x * width))) * 4; return [pixels[i]!, pixels[i + 1]!, pixels[i + 2]!, pixels[i + 3]!]; } };
   });
 }
+/** 相差最多的一个像素差多少（0..255）。1 级以内是取整误差，肉眼无法分辨 */
+export function strongest(a: Shot, b: Shot): number {
+  let most = 0;
+  for (let i = 0; i < a.pixels.length; i++) most = Math.max(most, Math.abs(a.pixels[i]! - b.pixels[i]!));
+  return most;
+}
 /** 两幅画面的平均色差（0..255） */
 export function difference(a: Shot, b: Shot): number {
   let sum = 0;
