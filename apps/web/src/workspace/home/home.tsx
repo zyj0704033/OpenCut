@@ -2,7 +2,7 @@ import type { Canvas } from '@opencut/core';
 import { ArrowDownUp, Check, Copy, Ellipsis, FileDown, Film, FolderInput, HardDrive, LayoutGrid, List, Pencil, Plus, Scissors, Trash2 } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { pickFiles } from '@/app/import.ts';
-import { createProject, openProject } from '@/app/projects.ts';
+import { createProject, openProject, refreshCovers } from '@/app/projects.ts';
 import { services } from '@/app/services.ts';
 import type { ProjectMeta } from '@/contracts';
 import { Button, IconButton, MenuButton, Progress, SearchInput, Spinner, confirmDialog, openContextMenu, promptDialog, toast, type MenuItem } from '@/ui';
@@ -12,6 +12,7 @@ import { exportProjectFile, openFiles } from '../lib/projects.ts';
 import { RATIO_HINTS, RatioIcon } from '../lib/ratios.tsx';
 import { prefsStore, usePrefs, type PrefsState } from '../state.ts';
 import css from './home.module.css';
+import { Starters } from './starters.tsx';
 
 function ago(ms: number): string {
   const d = new Date(ms), now = new Date(), minutes = (now.getTime() - ms) / 60_000, days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(ms).setHours(0, 0, 0, 0)) / 86_400_000), clock = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
@@ -34,7 +35,12 @@ export function Home() {
   const [usage, setUsage] = useState<{ usedBytes: number; quotaBytes: number } | null>(null), [busy, setBusy] = useState<number | null>(null), [dropping, setDropping] = useState(false);
   const sort = usePrefs((s) => s.homeSort), view = usePrefs((s) => s.homeView);
   const reload = () => { const { projects } = services(); void projects.list().then(setList); void projects.usage().then(setUsage); };
-  useEffect(() => { reload(); document.title = 'OpenCut'; }, []);
+  useEffect(() => {
+    let live = true;
+    reload(); document.title = 'OpenCut';
+    void refreshCovers(() => live, () => { if (live) void services().projects.list().then(setList); });
+    return () => { live = false; };
+  }, []);
   const shown = useMemo(() => (list ?? []).filter((p) => !search || p.name.toLowerCase().includes(search)).sort((a, b) => (sort === 'name' ? a.name.localeCompare(b.name, 'zh-CN', { numeric: true }) : sort === 'created' ? b.createdAtMs - a.createdAtMs : b.updatedAtMs - a.updatedAtMs)), [list, search, sort]);
   const receive = async (files: readonly File[]) => { if (!files.length) return; setBusy(0); try { await openFiles(files, setBusy); } finally { setBusy(null); reload(); } };
   const remove = async (items: readonly ProjectMeta[]) => {
@@ -72,6 +78,7 @@ export function Home() {
             <button type="button" className={css.import} onClick={() => void pickFiles({ accept: `${PROJECT_EXTENSION},.json` }).then(receive)}><FolderInput size={16} />导入工程文件<small>也可以把素材或工程文件直接拖进来</small></button>
           </div>
         </section>
+        <Starters />
         {busy !== null && <div className={css.busy}><Spinner />正在读取文件<Progress value={busy} /></div>}
         <div className={css.bar}>
           <h2>草稿<small>{list?.length ?? ''}</small></h2><span className={css.spacer} />

@@ -1,0 +1,183 @@
+{
+ "clips": [
+  {
+   "id": "clouds",
+   "name": "云海日出.mp4",
+   "description": "雪山露出云海，太阳从地平线升起，镜头缓缓前推",
+   "tags": [
+    "日出",
+    "云海",
+    "雪山"
+   ],
+   "durationMs": 6000
+  },
+  {
+   "id": "ocean",
+   "name": "落日海面.mp4",
+   "description": "低机位掠过落日海面，波光成金",
+   "tags": [
+    "海",
+    "落日",
+    "波浪"
+   ],
+   "durationMs": 6000
+  },
+  {
+   "id": "city",
+   "name": "霓虹夜行.mp4",
+   "description": "雨后夜晚驾车穿过霓虹街道，路面倒映灯光",
+   "tags": [
+    "城市",
+    "夜景",
+    "霓虹",
+    "驾车"
+   ],
+   "durationMs": 6500
+  },
+  {
+   "id": "aurora",
+   "name": "极光湖畔.mp4",
+   "description": "极光在雪山上空舞动，倒映在湖面",
+   "tags": [
+    "极光",
+    "星空",
+    "湖"
+   ],
+   "durationMs": 6000
+  },
+  {
+   "id": "planet",
+   "name": "环带行星.mp4",
+   "description": "带光环的行星在星云前缓缓转动，一颗卫星掠过",
+   "tags": [
+    "宇宙",
+    "行星",
+    "科幻"
+   ],
+   "durationMs": 7000
+  },
+  {
+   "id": "crane",
+   "name": "绿幕纸鹤.mp4",
+   "description": "橙红色纸鹤在绿幕前扇动翅膀",
+   "tags": [
+    "绿幕",
+    "纸鹤",
+    "抠像"
+   ],
+   "durationMs": 6000
+  }
+ ],
+ "voices": [
+  {
+   "id": "v1",
+   "text": "清晨，云海先醒来。",
+   "beat": 5,
+   "durationMs": 2178,
+   "words": [
+    { "text": "清", "startMs": 280, "endMs": 520 },
+    { "text": "晨", "startMs": 520, "endMs": 860 },
+    { "text": "云", "startMs": 860, "endMs": 1220 },
+    { "text": "海", "startMs": 1220, "endMs": 1500 },
+    { "text": "先", "startMs": 1500, "endMs": 1740 },
+    { "text": "醒", "startMs": 1740, "endMs": 2040 },
+    { "text": "来", "startMs": 2040, "endMs": 2060 }
+   ]
+  },
+  {
+   "id": "v2",
+   "text": "落日把光，一点点揉进浪里。",
+   "beat": 9,
+   "durationMs": 3007,
+   "words": [
+    { "text": "落", "startMs": 260, "endMs": 460 },
+    { "text": "日", "startMs": 460, "endMs": 700 },
+    { "text": "把", "startMs": 700, "endMs": 980 },
+    { "text": "光", "startMs": 980, "endMs": 1580 },
+    { "text": "一", "startMs": 1600, "endMs": 1750 },
+    { "text": "点", "startMs": 1750, "endMs": 1900 },
+    { "text": "点", "startMs": 1900, "endMs": 2140 },
+    { "text": "揉", "startMs": 2140, "endMs": 2340 },
+    { "text": "进", "startMs": 2340, "endMs": 2580 },
+    { "text": "浪", "startMs": 2580, "endMs": 2860 },
+    { "text": "里", "startMs": 2860, "endMs": 3000 }
+   ]
+  },
+  {
+   "id": "v3",
+   "text": "入夜以后，城市自己发光。",
+   "beat": 17,
+   "durationMs": 2791,
+   "words": [
+    { "text": "入", "startMs": 240, "endMs": 480 },
+    { "text": "夜", "startMs": 480, "endMs": 680 },
+    { "text": "以", "startMs": 680, "endMs": 900 },
+    { "text": "后", "startMs": 900, "endMs": 1420 },
+    { "text": "城", "startMs": 1420, "endMs": 1660 },
+    { "text": "市", "startMs": 1660, "endMs": 2120 },
+    { "text": "自", "startMs": 2120, "endMs": 2280 },
+    { "text": "己", "startMs": 2280, "endMs": 2440 },
+    { "text": "发", "startMs": 2440, "endMs": 2640 },
+    { "text": "光", "startMs": 2640, "endMs": 2791 }
+   ]
+  },
+  {
+   "id": "v4",
+   "text": "再往北走，天空开始跳舞。",
+   "beat": 25,
+   "durationMs": 3206,
+   "words": [
+    { "text": "再", "startMs": 240, "endMs": 500 },
+    { "text": "往", "startMs": 500, "endMs": 760 },
+    { "text": "北", "startMs": 760, "endMs": 1040 },
+    { "text": "走", "startMs": 1040, "endMs": 1640 },
+    { "text": "天", "startMs": 1640, "endMs": 1920 },
+    { "text": "空", "startMs": 1920, "endMs": 2340 },
+    { "text": "开", "startMs": 2340, "endMs": 2540 },
+    { "text": "始", "startMs": 2540, "endMs": 2740 },
+    { "text": "跳", "startMs": 2740, "endMs": 3060 },
+    { "text": "舞", "startMs": 3060, "endMs": 3200 }
+   ]
+  },
+  {
+   "id": "v5",
+   "text": "从云海到群星，没有一帧来自镜头。",
+   "beat": 33,
+   "durationMs": 3853,
+   "words": [
+    { "text": "从", "startMs": 240, "endMs": 440 },
+    { "text": "云", "startMs": 440, "endMs": 720 },
+    { "text": "海", "startMs": 720, "endMs": 900 },
+    { "text": "到", "startMs": 900, "endMs": 1160 },
+    { "text": "群", "startMs": 1160, "endMs": 1480 },
+    { "text": "星", "startMs": 1480, "endMs": 2080 },
+    { "text": "没", "startMs": 2160, "endMs": 2300 },
+    { "text": "有", "startMs": 2300, "endMs": 2440 },
+    { "text": "一", "startMs": 2440, "endMs": 2640 },
+    { "text": "帧", "startMs": 2640, "endMs": 2920 },
+    { "text": "来", "startMs": 2920, "endMs": 3160 },
+    { "text": "自", "startMs": 3160, "endMs": 3360 },
+    { "text": "镜", "startMs": 3360, "endMs": 3660 },
+    { "text": "头", "startMs": 3660, "endMs": 3800 }
+   ]
+  },
+  {
+   "id": "v6",
+   "text": "剩下的故事，交给你来剪。",
+   "beat": 57.5,
+   "durationMs": 2866,
+   "words": [
+    { "text": "剩", "startMs": 267, "endMs": 567 },
+    { "text": "下", "startMs": 567, "endMs": 687 },
+    { "text": "的", "startMs": 687, "endMs": 867 },
+    { "text": "故", "startMs": 867, "endMs": 1167 },
+    { "text": "事", "startMs": 1167, "endMs": 1727 },
+    { "text": "交", "startMs": 1727, "endMs": 1967 },
+    { "text": "给", "startMs": 1967, "endMs": 2187 },
+    { "text": "你", "startMs": 2187, "endMs": 2387 },
+    { "text": "来", "startMs": 2387, "endMs": 2607 },
+    { "text": "剪", "startMs": 2607, "endMs": 2807 }
+   ]
+  }
+ ]
+}
