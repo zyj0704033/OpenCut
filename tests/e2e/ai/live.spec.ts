@@ -16,9 +16,9 @@ let client: Client | null = null;
 test.afterEach(async () => { await client?.close(); client = null; });
 
 /** 用真实的 MCP 进程连接，与 Claude Code、Codex 的接入方式相同 */
-async function connect(baseURL: string, name = 'claude-code') {
+async function connect(baseURL: string, name = 'claude-code', ...extra: string[]) {
   const mcp = client = new Client({ name, version: '1' });
-  await mcp.connect(new StdioClientTransport({ command: process.execPath, args: [bin, 'mcp', '--port', new URL(baseURL).port], stderr: 'inherit' }));
+  await mcp.connect(new StdioClientTransport({ command: process.execPath, args: [bin, 'mcp', '--port', new URL(baseURL).port, ...extra], stderr: 'inherit' }));
   return async (tool: string, args: Record<string, unknown> = {}) => {
     const r = await mcp.callTool({ name: tool, arguments: args }, undefined, { timeout: 120_000 }), content = r.content as { type: string; text?: string; data?: string }[];
     return { error: Boolean(r.isError), text: content[0]!.text!, images: content.filter((c) => c.type === 'image').length, get json() { return JSON.parse(content[0]!.text!); } };
@@ -155,4 +155,30 @@ test('智能工具、换草稿保护与导出到本机', async ({ app, page, bas
   expect(await texts(page)).toEqual(['放对了']);
   await mcp('create_draft', { name: '丙', ratio: '9:16', fps: 25 });
   expect((await app.draft()).canvas).toMatchObject({ width: 1080, height: 1920, fps: 25 });
+});
+
+test('用代码剪辑：脚本一次提交、一步撤销，出错不改动，用户改过后先核对', async ({ app, page, baseURL }) => {
+  await app.newProject({ name: '脚本' });
+  const [asset] = await app.importFixtures('counter.mp4');
+  await app.run(call('add_clip', { assetId: asset! }));
+  const mcp = await connect(baseURL!, 'claude-code', '--edit', 'code');
+  const steps = (await history(page)).length;
+  const r = await mcp('run_script', { label: '每秒一个数', code: `for (let i = 0; i < 5; i++) d.addText({ content: String(i), atMs: i * 1000, durationMs: 800 });\nreturn d.clips('text').length;` });
+  expect(r.error, r.text).toBe(false);
+  expect(r.json.returned).toBe('5');
+  expect(await texts(page)).toEqual(['0', '1', '2', '3', '4']);
+  expect((await history(page)).slice(steps)).toEqual(['ai:每秒一个数']);
+
+  const bad = await mcp('run_script', { code: `d.addText({ content: 'x' });\nd.nope();` });
+  expect(bad.json.error.line).toBe(2);
+  expect(await texts(page)).toHaveLength(5);
+
+  await app.run(call('add_text', { content: '用户加的', atMs: 5000, durationMs: 500 }));
+  expect((await mcp('run_script', { code: `d.setTextStyle({ clipIds: d.clips('text').map((c) => c.id), style: { color: '#ff0000' } });` })).text).toContain('用户加的');
+  expect((await mcp('run_script', { code: `d.setTextStyle({ clipIds: d.clips('text').map((c) => c.id), style: { color: '#ff0000' } });` })).error).toBe(false);
+  await mcp('undo');
+  expect(await page.evaluate(() => window.opencut.draft().tracks.flatMap((t) => t.clips).filter((c) => c.type === 'text' && c.text.style.color === '#ff0000').length)).toBe(0);
+  await page.evaluate(() => window.opencut.stores.ui.getState().set({ sidePanel: 'ai' }));
+  await page.getByRole('tab', { name: '本地 Agent' }).click();
+  await expect(page.getByRole('region', { name: '本地 Agent 的操作' })).toContainText('每秒一个数');
 });

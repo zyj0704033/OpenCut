@@ -1,5 +1,4 @@
-import { KIND_LABELS, RESOURCE_KINDS, catalog, getToolDefinitions } from '@opencut/core';
-import { signature } from '../lib/signature.ts';
+import { KIND_LABELS, RESOURCE_KINDS, catalog, getToolDefinitions, signature } from '@opencut/core';
 
 let cached: string | null = null;
 /** 系统提示。内容固定，便于服务端缓存；草稿的当前状态随用户消息给出 */

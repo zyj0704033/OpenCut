@@ -19,7 +19,8 @@ const immer = new Immer({ autoFreeze: true });
 /** 去掉值为 undefined 的键，并把 "$0.clipId" 换成同批次第 0 条命令的返回值 */
 function resolveRefs(value: unknown, results: readonly unknown[], path: string): unknown {
   if (typeof value === 'string') {
-    const match = /^\$(\d+)\.([\w.]+)$/.exec(value);
+    // 字段名以字母开头，因此「$3.99」这样的价格不会被当成引用
+    const match = /^\$(\d+)\.([A-Za-z_][\w.]*)$/.exec(value);
     if (!match) return value;
     const index = Number(match[1]);
     if (index >= results.length) throw new CommandError('INVALID_PARAMS', `引用 ${value} 指向尚未执行的命令`, path, `只能引用本批次中更早的命令（0 到 ${results.length - 1}）`);
@@ -56,64 +57,100 @@ function hintFor(issue: Issue): string | undefined {
   return undefined;
 }
 
+/** 逐条推进的一批命令：执行一条、看结果、再决定下一条，最后统一收尾。与一次交给 executeCommands 的结果完全相同 */
+export class CommandBatch {
+  private readonly before: Draft;
+  private readonly catalog: ResourceCatalog;
+  private readonly quick: boolean;
+  private readonly hadClips: Set<string>;
+  private committed: Draft;
+  private readonly done: RawCall[] = [];
+  private readonly results: unknown[] = [];
+
+  constructor(draft: Draft, catalog: ResourceCatalog, options: { quick?: boolean } = {}) {
+    this.before = this.committed = draft; this.catalog = catalog; this.quick = options.quick ?? false;
+    this.hadClips = new Set(usedTracks(draft));
+  }
+  /** 到目前为止的草稿 */
+  get draft(): Draft { return this.committed; }
+  get calls(): readonly RawCall[] { return this.done; }
+
+  /** 执行一条命令并返回结果。失败时抛出 CommandError，这一条不生效，之前的保留 */
+  run(call: RawCall): unknown {
+    const { name, params } = call, start = this.committed, index = this.done.length;
+    try {
+      const result = this.step(name, params, index);
+      // 只有一条命令时用不到；从第二条起，之前每一步出现过内容的轨道都要算上
+      this.used.push(this.settled!);
+      if (index > 0) for (const d of this.used.splice(0)) for (const id of usedTracks(d)) this.hadClips.add(id);
+      this.done.push(call);
+      this.results.push(result);
+      return result;
+    } catch (error) {
+      this.committed = start;
+      if (error instanceof z.ZodError) {
+        // 参数各自合法、组合出的片段却不合法时，同样给出可纠正的错误
+        const issue = error.issues[0] as Issue;
+        throw new CommandError('INVALID_PARAMS', `${formatPath(issue.path) || '参数'} 无效：${issue.message}`, `commands[${index}]`, hintFor(issue));
+      }
+      if (!(error instanceof CommandError)) throw error;
+      error.commandIndex = index;
+      error.command = name;
+      error.path = `commands[${index}]${error.path === 'name' && error.code === 'UNKNOWN_COMMAND' ? '.name' : error.path ? `.params.${error.path}` : ''}`;
+      throw error;
+    }
+  }
+
+  private step(name: string, params: unknown, index: number): unknown {
+    const command = getCommand(name);
+    if (!command) {
+      const near = commandNames().map((n) => ({ n, d: distance(n, String(name)) })).sort((a, b) => a.d - b.d).slice(0, 3).map((x) => x.n);
+      throw new CommandError('UNKNOWN_COMMAND', `没有名为 ${name} 的命令`, 'name', `是否想用：${near.join(', ')}`);
+    }
+    const parsed = command.params.safeParse(resolveRefs(params ?? {}, this.results, ''));
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0] as Issue;
+      throw new CommandError('INVALID_PARAMS', `参数 ${formatPath(issue.path) || '(整体)'} 无效：${issue.message}`, formatPath(issue.path), hintFor(issue));
+    }
+    // 每条命令用一份新代理：上一条命令新建的对象在这里同样可安全修改
+    const working = immer.createDraft(this.committed) as Draft;
+    const ctx = new CommandContext(working, this.catalog);
+    const linkage = command.timing ? captureLinkage(this.committed) : null;
+    const result = plain(command.execute(ctx, parsed.data as never)) ?? {}, steps = command.expand?.(ctx, parsed.data as never);
+    relinkDetached(ctx);
+    // 收尾后代理失效，联动只需要右段的 ID
+    const cuts = new Map([...ctx.cuts].map(([id, list]) => [id, list.map((c) => ({ atMs: c.atMs, right: plain(c.right) }))]));
+    this.committed = immer.finishDraft(working) as Draft;
+    if (steps) {
+      const inner = executeCommands(this.committed, steps, this.catalog, { quick: true });
+      // 内部步骤的位置对调用方没有意义，只保留原因
+      if (!inner.ok) throw new CommandError(inner.error.code, inner.error.message, '', inner.error.hint);
+      this.committed = inner.draft;
+    }
+    this.settled = this.committed;
+    if (linkage) this.committed = normalize(this.committed, ctx.linkageHandled ? null : linkage, cuts, produceWith(this.catalog));
+    return result;
+  }
+  /** 最近一条命令执行后、整理轨道前的草稿 */
+  private settled: Draft | null = null;
+  private readonly used: Draft[] = [];
+
+  finish(): ExecuteOutcome {
+    const next = cleanup(this.committed, this.before, this.hadClips, produceWith(this.catalog)), problem = validateChanged(this.before, next, this.quick);
+    if (problem) return { ok: false, error: { code: 'INVALID_RESULT', message: problem, path: 'commands', hint: '命令执行结果不合法，已放弃；请换一种操作方式' } };
+    return { ok: true, draft: next, results: this.results };
+  }
+}
+const produceWith = (catalog: ResourceCatalog) => (base: Draft, mutate: (ctx: CommandContext) => void): Draft => immer.produce(base, (d: Draft) => { mutate(new CommandContext(d, catalog)); }) as Draft;
+
 /** 在草稿上原子地执行一批命令，返回新草稿；任一条失败则整批不生效。纯函数，不影响传入的草稿。 */
 export function executeCommands(draft: Draft, calls: readonly RawCall[], catalog: ResourceCatalog, options: { quick?: boolean } = {}): ExecuteOutcome {
-  const produce = (base: Draft, mutate: (ctx: CommandContext) => void): Draft =>
-    immer.produce(base, (d: Draft) => { mutate(new CommandContext(d, catalog)); }) as Draft;
-  let committed = draft;
-  const hadClips = new Set(usedTracks(draft));
-  const results: unknown[] = [];
-  let index = 0;
-  let current = '';
-  try {
-    for (; index < calls.length; index++) {
-      const { name, params } = calls[index]!;
-      current = name;
-      const command = getCommand(name);
-      if (!command) {
-        const near = commandNames().map((n) => ({ n, d: distance(n, String(name)) })).sort((a, b) => a.d - b.d).slice(0, 3).map((x) => x.n);
-        throw new CommandError('UNKNOWN_COMMAND', `没有名为 ${name} 的命令`, 'name', `是否想用：${near.join(', ')}`);
-      }
-      const parsed = command.params.safeParse(resolveRefs(params ?? {}, results, ''));
-      if (!parsed.success) {
-        const issue = parsed.error.issues[0] as Issue;
-        throw new CommandError('INVALID_PARAMS', `参数 ${formatPath(issue.path) || '(整体)'} 无效：${issue.message}`, formatPath(issue.path), hintFor(issue));
-      }
-      // 每条命令用一份新代理：上一条命令新建的对象在这里同样可安全修改
-      const working = immer.createDraft(committed) as Draft;
-      const ctx = new CommandContext(working, catalog);
-      const linkage = command.timing ? captureLinkage(committed) : null;
-      const result = command.execute(ctx, parsed.data as never), steps = command.expand?.(ctx, parsed.data as never);
-      results.push(plain(result) ?? {});
-      relinkDetached(ctx);
-      // 收尾后代理失效，联动只需要右段的 ID
-      const cuts = new Map([...ctx.cuts].map(([id, list]) => [id, list.map((c) => ({ atMs: c.atMs, right: plain(c.right) }))]));
-      committed = immer.finishDraft(working) as Draft;
-      if (steps) {
-        const inner = executeCommands(committed, steps, catalog, { quick: true });
-        // 内部步骤的位置对调用方没有意义，只保留原因
-        if (!inner.ok) throw new CommandError(inner.error.code, inner.error.message, '', inner.error.hint);
-        committed = inner.draft;
-      }
-      if (calls.length > 1) for (const id of usedTracks(committed)) hadClips.add(id);
-      if (linkage) committed = normalize(committed, ctx.linkageHandled ? null : linkage, cuts, produce);
-    }
-  } catch (error) {
-    if (error instanceof z.ZodError) {
-      // 参数各自合法、组合出的片段却不合法时，同样给出可纠正的错误
-      const issue = error.issues[0] as Issue;
-      return { ok: false, error: new CommandError('INVALID_PARAMS', `${formatPath(issue.path) || '参数'} 无效：${issue.message}`, `commands[${index}]`, hintFor(issue)).toJSON() };
-    }
-    if (!(error instanceof CommandError)) throw error;
-    error.commandIndex = index;
-    error.command = current;
-    error.path = `commands[${index}]${error.path === 'name' && error.code === 'UNKNOWN_COMMAND' ? '.name' : error.path ? `.params.${error.path}` : ''}`;
-    return { ok: false, error: error.toJSON() };
+  const batch = new CommandBatch(draft, catalog, options);
+  try { for (const c of calls) batch.run(c); } catch (error) {
+    if (error instanceof CommandError) return { ok: false, error: error.toJSON() };
+    throw error;
   }
-  const next = cleanup(committed, draft, hadClips, produce);
-  const problem = validateChanged(draft, next, options.quick);
-  if (problem) return { ok: false, error: { code: 'INVALID_RESULT', message: problem, path: 'commands', hint: '命令执行结果不合法，已放弃；请换一种操作方式' } };
-  return { ok: true, draft: next, results };
+  return batch.finish();
 }
 
 /** 只对变化过的片段做完整 schema 校验，保证草稿始终可保存、可重新打开 */

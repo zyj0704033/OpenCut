@@ -17,6 +17,7 @@ export function setLiveEnabled(enabled: boolean): void { if (enabled) localStora
 
 let nextId = 1;
 export function beginActivity(agent: string, title: string): number { const id = nextId++; liveStore.setState((s) => ({ agent, items: [...s.items.slice(-59), { id, agent, title, state: 'running', note: '', atMs: Date.now(), historyId: null }] })); return id; }
+export const dropActivity = (id: number): void => liveStore.setState((s) => ({ items: s.items.filter((i) => i.id !== id) }));
 export const patchActivity = (id: number, change: Partial<Activity>): void => liveStore.setState((s) => ({ items: s.items.map((i) => (i.id === id ? { ...i, ...change } : i)) }));
 
 const NAMES: [RegExp, string][] = [[/claude/i, 'Claude Code'], [/codex/i, 'Codex'], [/cursor/i, 'Cursor'], [/gemini/i, 'Gemini CLI'], [/^(cli|agent)$/, '本地 Agent']];

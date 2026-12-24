@@ -5,10 +5,13 @@ import { text } from 'node:stream/consumers';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import { CommandError, RESOURCE_KINDS, catalog, diffDrafts, getToolDefinitions, type ResourceKind } from '@opencut/core';
 import { FileError, applyToFile, newDraft, parseCalls, query, readDraft, summary, undoFile } from './draft-file.ts';
+import type { EditMode } from './mcp.ts';
 import { LiveError, callerName, createLiveClient, filesFor, liveStatus } from './live/client.ts';
 import { FREE_TOOLS } from './live/protocol.ts';
 import { LIVE_TOOLS } from './live/tools.ts';
 import { createProxy } from './proxy.ts';
+import { describeApi } from './script/api.ts';
+import { scriptOnFile, scriptOnPage } from './script/edit.ts';
 
 const HELP = `opencut：用与界面相同的命令编辑 OpenCut 草稿
 
@@ -17,6 +20,9 @@ const HELP = `opencut：用与界面相同的命令编辑 OpenCut 草稿
   opencut live state [--draft 编号]                                时间线、选中的片段、播放头；不给编号时为用户最近在看的
   opencut live apply <命令.json | -> --draft 编号 [--label 说明] [--dry-run]
                                                                   原子执行一组命令
+  opencut live run <脚本.ts | -> --draft 编号 [--label 说明] [--dry-run] [--args JSON]
+                                                                  用一段 TypeScript 修改，适合批量和需要计算的修改
+  opencut api [函数名…]                                            脚本里可用的函数及参数
   opencut live undo --draft 编号                                   撤销自己最近一次修改
   opencut live <操作名> [参数 JSON] --draft 编号                     其他操作，如 view_frames、run_smart_tool
 
@@ -29,10 +35,12 @@ const HELP = `opencut：用与界面相同的命令编辑 OpenCut 草稿
   opencut tools [命令名]                                          列出命令，或查看某条命令的参数 schema
   opencut apply <草稿.json> <命令.json | -> [--dry-run] [--label 说明] [--out 另存为.json]
                                                                   原子执行一组命令；- 从标准输入读取
+  opencut run <草稿.json> <脚本.ts | -> [--label 说明] [--dry-run]    用脚本修改草稿文件
   opencut undo <草稿.json>                                        撤销最近一次 apply
   opencut diff <旧.json> <新.json>                                 列出两份草稿的差异
   opencut validate <草稿.json>                                    检查草稿能否打开
   opencut mcp [--root 目录]                                       启动 MCP 服务（标准输入输出）
+      [--edit code|tools|both]                                    修改方式：写脚本、JSON 命令或两者都给
   opencut proxy --target https://api.example.com [--port 8790]    为不允许浏览器直连的模型服务做本地转发
 
 选项
@@ -48,7 +56,7 @@ const defaultIo: Io = { out: (s) => void process.stdout.write(`${s}\n`), err: (s
 const options = {
   json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, name: { type: 'string' }, ratio: { type: 'string' }, fps: { type: 'string' }, force: { type: 'boolean' },
   from: { type: 'string' }, to: { type: 'string' }, sequence: { type: 'string' }, transcript: { type: 'boolean' }, kind: { type: 'string' }, limit: { type: 'string' },
-  'dry-run': { type: 'boolean' }, label: { type: 'string' }, out: { type: 'string' }, root: { type: 'string' }, target: { type: 'string' }, draft: { type: 'string' }, port: { type: 'string' },
+  'dry-run': { type: 'boolean' }, label: { type: 'string' }, out: { type: 'string' }, root: { type: 'string' }, target: { type: 'string' }, args: { type: 'string' }, edit: { type: 'string' }, draft: { type: 'string' }, port: { type: 'string' },
 } satisfies ParseArgsConfig['options'];
 
 /** 执行一条命令行，返回退出码：0 成功，1 命令或内容有误，2 用法错误 */
@@ -102,7 +110,9 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
       case 'diff': { const changes = diffDrafts(await readDraft(need(0, '旧草稿')), await readDraft(need(1, '新草稿'))); show(changes, changes.map((c) => c.text).join('\n') || '没有差异'); return 0; }
       case 'validate': { const d = await readDraft(need(0, '草稿路径')); show({ ok: true, id: d.id, schemaVersion: d.schemaVersion }, `有效：${d.name}（格式版本 ${d.schemaVersion}）`); return 0; }
       case 'live': return await live();
-      case 'mcp': { const { serveStdio } = await import('./mcp.ts'), port = number('port'); await serveStdio(v.root ?? process.cwd(), port ? { port } : {}); await new Promise<void>((done) => process.stdin.once('close', done)); return 0; }
+      case 'api': io.out(describeApi(rest)); return 0;
+      case 'run': { const path = need(0, '草稿路径'), r = await scriptOnFile(path, await script(need(1, '脚本文件（或 - 表示标准输入）'))); (r.isError ? io.err : io.out)(r.content); return r.isError ? 1 : 0; }
+      case 'mcp': { const { EDIT_MODES, serveStdio } = await import('./mcp.ts'), port = number('port'), mode = v.edit as EditMode | undefined; if (mode && !EDIT_MODES.includes(mode)) throw new UsageError(`--edit 可选：${EDIT_MODES.join(', ')}`); await serveStdio(v.root ?? process.cwd(), { ...(port ? { port } : {}), ...(mode ? { mode } : {}) }); await new Promise<void>((done) => process.stdin.once('close', done)); return 0; }
       case 'proxy': {
         if (!v.target) throw new UsageError('缺少 --target');
         const port = number('port') ?? 8790, server = createProxy(v.target);
@@ -118,6 +128,10 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
     if (e instanceof CommandError) { fail(e.toJSON()); return 1; }
     if (e instanceof FileError || e instanceof LiveError || e instanceof SyntaxError || (e instanceof Error && 'code' in e)) { fail({ message: e instanceof SyntaxError ? `JSON 格式有误：${e.message}` : e.message }); return 1; }
     throw e;
+  }
+  async function script(source: string) {
+    const code = source === '-' ? await io.stdin() : await readFile(source, 'utf8').catch(() => { throw new FileError(`文件不存在：${source}`); });
+    return { code, dryRun: v['dry-run'] ?? false, ...(v.label ? { label: v.label } : {}), ...(v.args ? { args: JSON.parse(v.args) as unknown } : {}) };
   }
   async function live(): Promise<number> {
     const [action, input] = rest, port = number('port');
@@ -143,6 +157,7 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
       throw new LiveError(`请用 --draft 写明要操作的草稿编号${open.length ? `。现在打开着：${open.join('、')}` : ''}。用户没有给出编号时，先用 opencut live state 查看他正在看的草稿`);
     }
     const client = createLiveClient({ agent: () => agent, session: `cli:${agent}:${v.draft ?? ''}`, port, draft: v.draft });
+    if (action === 'run') { const r = await scriptOnPage(client, await script(need(1, '脚本文件（或 - 表示标准输入）'))); (r.isError ? io.err : io.out)(r.content); return r.isError ? 1 : 0; }
     if (action === 'apply') {
       const source = need(1, '命令文件（或 - 表示标准输入）');
       const { calls, label } = parseCalls(source === '-' ? await io.stdin() : await readFile(source, 'utf8').catch(() => { throw new FileError(`文件不存在：${source}`); })), title = v.label ?? label;
