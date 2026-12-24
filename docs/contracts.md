@@ -155,6 +155,8 @@ onUp:   commitPreview();        // 或 cancelPreview()
 
 **裁剪旋转**：`crop.angle` 绕裁剪框中心旋转，仅在四角会露空时放大（`cropZoom`，在 core）。贴纸的翻转由 A 处理。
 
+**省去看不见的工作**（A）：被不透明画面完整盖住的图层与背景不解码、不上传、不绘制；最后一个需要读回画面的步骤之后，内容直接画到画布。新增步骤时保持这一点，`apps/web/test/render/engine.test.ts` 中的性能预算会检查。渲染中需要告诉用户的问题用 `reportProblem`，每个只提示一次。
+
 **蒙版几何**（A 画，D 画手柄）：坐标系为裁剪后的片段画面，中心 (0,0)、边缘 ±0.5。先平移到 `(x, y)` 再按像素空间旋转 `rotation`。
 
 - `linear`：保留分界线上方（局部 y < 0）；
@@ -170,7 +172,11 @@ onUp:   commitPreview();        // 或 cancelPreview()
 
 **声音处理顺序**（B）：取样与倒放 → 变速（`preservePitch` 决定是否保持音调）→ 变调 → 降噪 → 响度统一 → 变声 → 增益（`gainAt`：音量关键帧、淡入淡出、外层复合片段）→ 混音与限幅。播放和 `renderAudio` 结果一致。
 
-**导出**（B）：音频优先 AAC（`mp4a.40.2`），不可用时用 Opus；本机测试环境没有 AAC 编码。取消用 `AbortSignal`。
+**变声的余音**：回声、混响在片段结束后继续响完再停（`tailMs`）；结尾淡出到无声的没有余音，超出时间线末尾的部分不导出。
+
+**导出**（B）：在单独的线程里渲染、编码、写盘（`engine/media/export`），界面不卡，页面切到后台也不变慢；线程打不开时退回界面线程。因此 A 的渲染器、E 的文字贴纸和 `OpfsAssetFiles` 不能依赖 DOM 与 `@/store`，抠像、人脸、矢量图栅格化、浏览器整段解码由线程请界面代办。音频优先 AAC（`mp4a.40.2`），不可用时用 Opus，`getCapabilities().audioCodecs` 说明实际会用哪种；本机测试环境没有 AAC 编码。取消用 `AbortSignal`。
+
+**预览的取舍**（B）：播放吃力时先降低预览分辨率（`playbackStore.previewScale`，停下恢复为 1）再丢帧；定位要等较久时先画最接近的一帧，`seek` 仍在准确画面出来后才完成。超过 1080p 的素材自动生成 720p 代理，只在没有前台取帧的间隙进行；缩略图同样让路。
 
 **持久化**（基础，已完成）：草稿存 IndexedDB，素材文件按内容指纹存 OPFS。`files.get(asset)` 统一处理本地文件、内置资源和 URL。内置音乐音效的 `source.kind` 为 `resource`，文件由 E 的 `resolveResource` 提供。
 
@@ -189,13 +195,17 @@ onUp:   commitPreview();        // 或 cancelPreview()
 | 成片模板 | 类型 `projectTemplate`；`apply_project_template` | — | — | 首页入口照旧 | 模板内容与面板；空槽占位图 | 智能工具 `apply_template` 可保留，用于没有素材时补占位图 |
 | 配乐节拍 | 见 §3 | — | — | 用 `clipBeats` 显示与吸附 | 音频面板 | 提示词说明可直接卡点 |
 
-`apps/web/src/ai/{faces,tracker}.ts` 与 `engine/media/camera.ts` 目前只有满足接口的空结果，由 ai 与 media 替换；接口和要求见 `contracts/motion.ts`。这三处就绪前，编辑器不要放出对应入口。
+镜头运动、目标跟踪、人脸关键点都由 picture 在 `apps/web/src/engine/analysis` 中实现；`ai/{faces,tracker}.ts` 与 `engine/media/camera.ts` 只转发，ai 与 media 不必另写。接口见 `contracts/motion.ts`。
+
+**界面归属（以此为准，优先于各自任务说明）**：多蒙版、防抖、跟踪、美颜的属性面板和画布交互全部由 editor 实现，直接按 `contracts/motion.ts` 对接，不必等分析器完成。picture 不加属性面板；收尾时若发现 editor 尚未做某一项，才补上缺的那一项，动手前先重读 `workspace/inspector`。`contracts/motion.ts` 的签名保持稳定。
 
 **运动数据**存于 `draft.motions`，归素材所有：片段分割、复制、裁剪都不必改它。`camera` 供防抖，`object` 为一个跟踪目标。数据经量化压缩（30 帧约 200 字节），不进入摘要、变化说明和 `get_clip`；要看轨迹用 `list_motions`。新代码输出 `draft` 给模型前也要避开它。
 
 **防抖**：`analyze` 的范围取片段选区；`strength` 随时可改，不必重新分析。同一份数据共用一个放大倍数，因此分割后画面大小不变。`stabilizeCoverage` < 1 表示片段延长到了未分析的部分，应提示重新分析。修正在裁剪之前，作用于素材画面：绕中心放大 `scale`、顺时针转 `rotation`、再平移 `(x, y)`（占素材宽高）。抠像遮罩、人脸点也来自素材画面，要套用同一修正。
 
 **跟踪**：流程为框选 → `tracker.track` → `save_motion`（`kind: 'object'`）→ `set_follow`。跟随后，片段自己的 `transform`（含关键帧）表示「目标处于绑定时位置」的摆放，显示位置由 `resolveClip` 算出。拖动跟随中的片段时，用 `ownTransform(想要的变换, follow, targetOnCanvas(…), canvas)` 换算后再写入；蒙版用 `maskTarget` 与 `ownMask`。目标按所在片段此刻的位置、裁剪、变速、防抖计算；目标片段被分割后自动接续，看不到目标时停在最后位置。目标与跟随者须在同一时间线，只把其中一个放进复合片段会解除效果。
+
+**画面分析**：防抖与跟踪每次分析独占一个 Worker 和一路解码（`engine/analysis/feed.ts`），取消即终止；算法在 `analysis/lib`，不依赖浏览器，可在 Node 中测试。人脸模型随应用分发，不联网。裁切余量不足时，防抖先放弃压平缓慢漂移，优先消除快速抖动；晃动特别大时只能减轻。
 
 **人脸**：`faces.getFaces` 与 `mattes.getMatte` 用法相同，仅在 `beauty` 有非零项时请求。点位布局见 core 的 `faces.ts`，坐标为素材画面 0..1，用 `sourceToPicture` 换到片段画面。
 

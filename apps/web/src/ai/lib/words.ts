@@ -31,3 +31,5 @@ export const normalizeText = (s: string): string => [...s.normalize('NFKC').toLo
 export const stripTrailing = (s: string): string => s.trim().replace(/[，。、；：,;:]+$/u, '').replace(/([^.])\.$/, '$1').trim();
 /** 中文后面的半角标点改为全角：识别模型常混用 */
 export const fullWidthPunctuation = (s: string): string => s.replace(/(?<=[\u3400-\u9fff])[,?!:;]/g, (c) => ({ ',': '，', '?': '？', '!': '！', ':': '：', ';': '；' })[c]!).replace(/(?<=[\u3400-\u9fff])\.(?!\w)/g, '。');
+/** 识别结果把「10%」「R&D」「CapCut」拆开时，后一半没有前导空格：应与前一个词合为一体，字幕才不会从中间断开 */
+export const continuesWord = (previous: string, raw: string): boolean => /[\x21-\x7e]$/.test(previous) && /^[\x21-\x7e]/.test(raw) && !/[,.!?;:)\]"']$/.test(previous);

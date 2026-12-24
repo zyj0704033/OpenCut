@@ -7,9 +7,10 @@ import { services } from '@/app/services.ts';
 import { breathe, type JobContext } from '../jobs.ts';
 import { sourceKey } from '../matte.ts';
 import type { Span } from '../lib/spans.ts';
+import type { StepReport } from './recipe.ts';
 
 /** 智能功能的统一形态：读草稿、做分析，返回要执行的命令。界面和 AI 助手共用，不直接改草稿 */
-export interface FeatureContext { draft: Draft; sequenceId: string; job: JobContext }
+export interface FeatureContext { draft: Draft; sequenceId: string; job: JobContext; /** 多步流程每开始或完成一步时回调 */ onStep?: ((step: StepReport) => void) | undefined }
 export interface FeatureResult {
   calls: RawCall[];
   /** 一句话结果，界面提示和 AI 都会看到 */
@@ -45,13 +46,7 @@ export function soundSegments(ctx: FeatureContext, clipIds?: readonly string[]):
   });
 }
 export const sourceSpan = (s: MediaSegment): Span => { const a = s.sourceAt(s.startMs), b = s.sourceAt(s.endMs); return { startMs: Math.max(0, Math.floor(Math.min(a, b))), endMs: Math.ceil(Math.max(a, b)) }; };
-/** 素材时刻 → 时间线时刻。变速曲线、复合片段嵌套都已包含在 sourceAt 中，它单调，用二分求逆 */
-export function toTimeline(s: MediaSegment, sourceMs: number): number {
-  let lo = s.startMs, hi = s.endMs;
-  const rising = s.sourceAt(hi) >= s.sourceAt(lo);
-  for (let i = 0; i < 40 && hi - lo > 0.25; i++) { const mid = (lo + hi) / 2; if (s.sourceAt(mid) < sourceMs === rising) lo = mid; else hi = mid; }
-  return (lo + hi) / 2;
-}
+export { sourceToRootTime as toTimeline } from '@opencut/core';
 /** 只处理独立音频（旁白）时剪它自己的轨道；视频则连同字幕、贴纸一起剪 */
 export function rangeCall(ctx: FeatureContext, clips: readonly Clip[], ranges: readonly Span[]): RawCall {
   const alone = clips.every((c) => c.type === 'audio' && !c.linkId);

@@ -12,15 +12,20 @@ import { cleanSpeech, enhanceVoice, removeSilence } from './speech.ts';
 import { transcribeAsset, transcriptCall } from './transcript.ts';
 import { applyTemplate, templateList } from './template.ts';
 import { voiceover } from './voiceover.ts';
+import { stabilizeVideo, trackObject } from './motion.ts';
+import { duckMusic } from './sound-bed.ts';
+import { autoPackage, beatMontage, extractHighlights, talkingHead } from './workflows.ts';
+import { STYLES, STYLE_IDS } from '../lib/styles.ts';
 import { call } from '@opencut/core';
 
 /** 智能工具：一处定义，工具面板、右键菜单和 AI 助手共用 */
-export interface SmartTool<S extends z.ZodType = z.ZodType> { name: string; title: string; description: string; params: S; run(ctx: FeatureContext, params: z.output<S>): Promise<FeatureResult> }
+export interface SmartTool<S extends z.ZodType = z.ZodType> { name: string; title: string; description: string; params: S; /** 多步的一键流程，在助手面板里给出可预览的方案 */ workflow?: boolean; run(ctx: FeatureContext, params: z.output<S>): Promise<FeatureResult> }
 const define = <S extends z.ZodType>(t: SmartTool<S>): SmartTool => t as unknown as SmartTool;
 
 const clipIds = z.array(z.string()).min(1).optional().describe('缺省为整条时间线');
 const language = z.string().nullable().default(null).describe('zh、en 等；null 自动判断');
 const asr = () => aiSettings.getState().asrModel;
+const style = z.enum(STYLE_IDS).describe(`风格：${STYLES.map((s) => `${s.id} ${s.name}（${s.description}）`).join('；')}`);
 const ratios = Object.keys(RATIO_VALUES) as [string, ...string[]];
 
 export const smartTools: SmartTool[] = [
@@ -71,6 +76,38 @@ export const smartTools: SmartTool[] = [
   }),
   define({
     name: 'enhance_voice', title: '优化人声', description: '为有声音的片段降噪并统一响度。', params: z.object({ clipIds, denoise: z.boolean().default(true), normalize: z.boolean().default(true) }), run: enhanceVoice,
+  }),
+  define({
+    name: 'duck_music', title: '人声闪避', description: '有人说话时自动压低配乐、停顿时恢复。加了配乐又有人声时使用。', params: z.object({ clipIds: clipIds.describe('要压低的配乐，缺省自动找'), level: z.number().min(0).max(1).default(0.14).describe('说话时的音量') }), run: duckMusic,
+  }),
+  define({
+    name: 'stabilize_video', title: '视频防抖', description: '分析镜头晃动并开启防抖。已分析过的片段只改强度，不会重算。', params: z.object({ clipIds, strength: z.number().min(0).max(1).default(0.5).describe('越大越稳，画面裁切也越多') }), run: stabilizeVideo,
+  }),
+  define({
+    name: 'track_object', title: '跟踪目标', description: '跟踪视频里的一个目标，得到可供 set_follow 使用的 motionId。target 自动寻找人物、人脸或主体；画面里有多个或要跟踪特定物体时，先用 view_frames 看清位置再给 box。follow 让文字、贴纸、画中画跟着它走；hide 给它打码（人脸、车牌等）。',
+    params: z.object({
+      atMs: z.number().int().min(0).describe('时间线上能看清目标的时刻'), clipId: z.string().optional().describe('缺省为该时刻最下层的视频'), name: z.string().min(1).max(40).describe('目标名称，如「红衣女孩」'),
+      target: z.enum(['person', 'face', 'subject']).optional().describe('自动寻找的对象，缺省 person'),
+      box: z.object({ x: z.number().min(-0.5).max(0.5), y: z.number().min(-0.5).max(0.5), width: z.number().min(0.01).max(1), height: z.number().min(0.01).max(1) }).optional().describe('画布坐标：中心 x/y（边缘 ±0.5），宽高占画布的比例'),
+      follow: z.object({ clipIds: z.array(z.string()).min(1), place: z.enum(['keep', 'center']).default('keep'), offset: z.object({ x: z.number(), y: z.number() }).optional() }).optional(),
+      hide: z.enum(['none', 'mosaic', 'blur']).default('none'),
+    }), run: trackObject,
+  }),
+  define({
+    name: 'talking_head', title: '口播精剪', workflow: true, description: '一键处理口播、讲解、访谈：剪掉口误、重复和停顿，优化人声，跳切处推近，生成字幕，加轻音乐并在说话时压低。',
+    params: z.object({ clean: z.boolean().default(true).describe('false 时只剪停顿'), captions: z.boolean().default(true), zoom: z.boolean().default(true), voice: z.boolean().default(true), music: z.boolean().default(false), style: style.default('business') }), run: (ctx, p) => talkingHead(ctx, { ...p, model: asr() }),
+  }),
+  define({
+    name: 'beat_montage', title: '卡点混剪', workflow: true, description: '一键把一组视频和图片剪成踩着节拍的混剪：自动挑出清晰好看的部分，配音乐、转场、滤镜和标题。会用新的剪辑替换主轨内容。时间线为空时用全部素材。',
+    params: z.object({ assetIds: z.array(z.string()).min(1).optional().describe('缺省用主轨上的片段，主轨为空则用全部素材'), style: style.default('energetic'), musicId: z.string().optional().describe('内置配乐 ID，缺省由风格决定；时间线上已有带节拍的音乐时沿用'), targetMs: z.number().int().min(3000).max(90_000).optional().describe('成片时长，缺省按素材多少决定'), title: z.string().max(40).optional(), ratio: z.enum(ratios).optional() }), run: beatMontage,
+  }),
+  define({
+    name: 'extract_highlights', title: '长视频提取精华', workflow: true, description: '一键把长视频剪短：按说话内容、声音起伏和画面变化打分，留下最精彩的几段。需要按具体主题挑选时，应自己读 get_transcript 再用 delete_ranges。',
+    params: z.object({ clipIds, targetMs: z.number().int().min(5000).max(600_000).default(60_000), useTranscript: z.boolean().default(true).describe('识别说话内容来判断重点；false 只看声音和画面，更快'), captions: z.boolean().default(false) }), run: (ctx, p) => extractHighlights(ctx, { ...p, model: asr() }),
+  }),
+  define({
+    name: 'auto_package', title: '自动包装', workflow: true, description: '一键给剪好的片子加上片头标题、统一滤镜、转场、配乐和片尾，风格协调，不改动原有剪辑。',
+    params: z.object({ title: z.string().max(40).optional().describe('片名，缺省取草稿名或开头的话'), style: style.default('fresh'), music: z.boolean().default(true), musicId: z.string().optional(), transitions: z.boolean().default(true), filter: z.boolean().default(true), ending: z.boolean().default(true) }), run: autoPackage,
   }),
 ];
 export const getSmartTool = (name: string): SmartTool | undefined => smartTools.find((t) => t.name === name);

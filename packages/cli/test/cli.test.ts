@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { createServer as createHttp } from 'node:http';
+import { createServer as createHttp, request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,12 +8,12 @@ import { promisify } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { AssetSchema, createDraft, getToolDefinitions, parseDraft } from '@opencut/core';
+import { AssetSchema, createDraft, getToolDefinitions, parseDraft, timelineSpeech } from '@opencut/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { packProject, unpackProject } from '../../../apps/web/src/workspace/lib/project-file.ts';
 import { main } from '../src/cli.ts';
 import { createServer } from '../src/mcp.ts';
-import { createProxy } from '../src/proxy.ts';
+import { UNREACHABLE, createAiProxy, createProxy, extraOrigins } from '../src/proxy.ts';
 
 let dir: string;
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'opencut-cli-')); });
@@ -102,6 +102,34 @@ describe('命令行', () => {
   }, 60_000);
 });
 
+describe('文档中的示例', () => {
+  const examples = join(import.meta.dirname, '../examples'), node = (...args: string[]) => promisify(execFile)(process.execPath, ['--disable-warning=ExperimentalWarning', ...args]);
+  it('文字短视频：只用内置资源，一次执行成功', async () => {
+    await cli(['new', file(), '--ratio', '9:16']);
+    expect((await cli(['apply', file(), join(examples, 'text-short.json')])).code).toBe(0);
+    const draft = parseDraft(await readFile(file(), 'utf8')), clips = draft.tracks.flatMap((t) => t.clips);
+    expect(clips.filter((c) => c.type === 'text')).toHaveLength(5);
+    expect(clips.find((c) => c.type === 'audio' && c.audio.fadeOutMs === 1500)).toMatchObject({ durationMs: 14_000 });
+    expect(Math.max(...clips.map((c) => c.startMs + c.durationMs))).toBe(14_000);
+  });
+  it('按文稿剪辑：只留提到关键词的句子，字幕与声音对齐，可撤销', async () => {
+    await cli(['new', file()]);
+    const line = (startMs: number, endMs: number, text: string) => ({ startMs, endMs, text });
+    const setup = [{ name: 'add_asset', params: { type: 'video', name: '访谈.mp4', source: { kind: 'file', key: 'k' }, durationMs: 20_000, width: 1920, height: 1080, hasAudio: true, analysis: { transcript: [line(1000, 3000, '先聊外观。'), line(5000, 8000, '价格是三千块。'), line(12_000, 14_000, '下周还有优惠。')] } } }, { name: 'add_clip', params: { assetId: '$0.assetId' } }];
+    expect((await cli(['apply', file(), '-'], JSON.stringify(setup))).code).toBe(0);
+    expect((await cli(['query', file(), 'get_transcript'])).out).toContain('5000-8000');
+    const { stdout } = await node(join(examples, 'cut-by-transcript.mjs'), file(), '价格', '优惠');
+    expect(stdout).toContain('留下 2 句，20.0 秒 → 5.5 秒');
+    const captions = parseDraft(await readFile(file(), 'utf8')).tracks.flatMap((t) => t.clips).flatMap((c) => (c.type === 'text' ? [[c.text.content, c.startMs]] : []));
+    expect(captions.map((c) => c[0])).toEqual(['价格是三千块。', '下周还有优惠。']);
+    // 字幕仍对着原来那句话（误差来自对齐到帧）
+    const { lines } = timelineSpeech(parseDraft(await readFile(file(), 'utf8')));
+    captions.forEach((c, i) => expect(Math.abs((c[1] as number) - lines[i]!.startMs)).toBeLessThanOrEqual(34));
+    expect((await cli(['undo', file()])).out).toContain('价格、优惠');
+    await expect(node(join(examples, 'cut-by-transcript.mjs'), file(), '不存在的词')).rejects.toMatchObject({ code: 1 });
+  }, 60_000);
+});
+
 describe('MCP 服务', () => {
   const connect = async () => {
     const [a, b] = InMemoryTransport.createLinkedPair(), server = createServer(dir), client = new Client({ name: 'test', version: '1' });
@@ -112,7 +140,7 @@ describe('MCP 服务', () => {
   it('外部智能体的完整流程：新建、查资源、出错后改正、撤销', async () => {
     const { client, call } = await connect();
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(['get_timeline', 'apply_edits', 'describe_commands', 'undo', 'search_resources']));
+    expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(['get_timeline', 'get_transcript', 'apply_edits', 'describe_commands', 'undo', 'search_resources']));
     expect(tools.every((t) => t.inputSchema.type === 'object')).toBe(true);
     expect(tools.find((t) => t.name === 'get_timeline')!.inputSchema.required).toEqual(['file']);
     expect(client.getInstructions()).toContain('毫秒');
@@ -164,5 +192,62 @@ describe('本地转发', () => {
       expect(seen).toEqual({ url: '/v1/chat/completions?x=1', auth: 'Bearer k', origin: undefined, body: '{"a":1}' });
       expect((await fetch(url, { headers: { origin: 'https://evil.example' } })).status).toBe(403);
     } finally { proxy.close(); upstream.close(); }
+  });
+});
+
+describe('应用自带的同源转发', () => {
+  const listen = async (server: ReturnType<typeof createHttp>) => { await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok)); return (server.address() as AddressInfo).port; };
+  /** 起一个假的模型服务和带转发的应用服务 */
+  const setup = async () => {
+    const seen: { url?: string | undefined; headers: Record<string, unknown>; body: string }[] = [];
+    const upstream = createHttp((q, r) => { void (async () => { let body = ''; for await (const c of q) body += String(c); seen.push({ url: q.url, headers: q.headers, body }); if (q.url === '/busy') { r.writeHead(429, { 'retry-after': '3', 'content-type': 'application/json' }).end('{}'); return; } if (q.url === '/jump') { r.writeHead(302, { location: 'http://evil.example/' }).end(); return; } r.writeHead(200, { 'content-type': 'text/event-stream', 'set-cookie': 'a=1' }); r.write('data: 1\n\n'); setTimeout(() => (q.url === '/cut' ? r.destroy() : r.end('data: 2\n\n')), 30); })(); });
+    const target = `127.0.0.1:${await listen(upstream)}`, proxy = createAiProxy([`http://${target}`, 'http://127.0.0.1:1']), app = createHttp((q, r) => { if (!proxy(q, r)) r.end('app'); }), port = await listen(app), base = `http://127.0.0.1:${port}`;
+    return { seen, base, port, api: `${base}/api/ai/http/${target}`, close: () => { upstream.closeAllConnections(); upstream.close(); app.closeAllConnections(); app.close(); } };
+  };
+  /** fetch 不允许自定 Host，用底层请求 */
+  const raw = (port: number, path: string, headers: Record<string, string>, method = 'GET') => new Promise<number>((ok, bad) => { httpRequest({ host: '127.0.0.1', port, path, method, headers }, (r) => { r.resume(); ok(r.statusCode!); }).on('error', bad).end(); });
+
+  it('原样转发路径、参数、密钥和内容，边收边发；不带上 cookie 和来源；其余路径交还应用', async () => {
+    const s = await setup();
+    try {
+      expect(await (await fetch(`${s.base}/index.html`)).text()).toBe('app');
+      const r = await fetch(`${s.api}/v1/chat?x=1`, { method: 'POST', headers: { origin: s.base, authorization: 'Bearer k', cookie: 'secret=1' }, body: '{"a":1}' }), reader = r.body!.getReader();
+      // 第一段先到，不等全部生成完
+      expect(new TextDecoder().decode((await reader.read()).value)).toBe('data: 1\n\n');
+      expect(new TextDecoder().decode((await reader.read()).value)).toBe('data: 2\n\n');
+      expect(r.headers.get('set-cookie')).toBeNull();
+      expect(s.seen[0]).toMatchObject({ url: '/v1/chat?x=1', body: '{"a":1}', headers: { authorization: 'Bearer k' } });
+      expect(s.seen[0]!.headers).not.toHaveProperty('cookie');
+      expect(s.seen[0]!.headers).not.toHaveProperty('origin');
+      const busy = await fetch(`${s.api}/busy`);
+      expect([busy.status, busy.headers.get('retry-after')]).toEqual([429, '3']);
+      // 目标要求跳转时不跟随，避免绕过名单
+      expect((await fetch(`${s.api}/jump`, { redirect: 'manual' })).status).toBe(302);
+      expect(s.seen).toHaveLength(3);
+      await expect(fetch(`${s.api}/cut`).then((x) => x.text())).rejects.toThrow();
+    } finally { s.close(); }
+  });
+  it('只接受本机页面，只转发到名单内的服务', async () => {
+    const s = await setup(), path = s.api.slice(s.base.length);
+    try {
+      const own = { host: `127.0.0.1:${s.port}` };
+      expect(await raw(s.port, `${path}/ok`, own)).toBe(200);
+      expect(await raw(s.port, `${path}/ok`, { host: 'evil.example' }), '域名重绑定').toBe(403);
+      expect(await raw(s.port, `${path}/ok`, { ...own, origin: 'https://evil.example' }), '其他网站').toBe(403);
+      expect(await raw(s.port, `${path}/ok`, { ...own, origin: 'http://127.0.0.1:9' }), '其他端口').toBe(403);
+      expect(await raw(s.port, `${path}/ok`, { ...own, 'sec-fetch-site': 'cross-site' }), '跨站嵌入').toBe(403);
+      expect(await raw(s.port, `${path}/ok`, own, 'DELETE')).toBe(405);
+      for (const p of ['/api/ai/https/evil.example/', '/api/ai/http/127.0.0.1:22/', `${path}@evil.example/`, `/api/ai/https/${path.split('/')[4]}/`, '/api/ai/http//x']) expect(await raw(s.port, p, own), p).toBe(403);
+      expect(s.seen).toHaveLength(1);
+    } finally { s.close(); }
+  });
+  it('连不上时用响应头注明，与模型服务自己的错误区分开；可用环境变量追加地址', async () => {
+    const s = await setup();
+    try {
+      const r = await fetch(`${s.base}/api/ai/http/127.0.0.1:1/x`);
+      expect([r.status, r.headers.get(UNREACHABLE)]).toEqual([502, 'unreachable']);
+      expect(await (await fetch(`${s.base}/api/ai/`)).json()).toEqual({ origins: expect.arrayContaining(['http://127.0.0.1:1']) });
+    } finally { s.close(); }
+    expect(extraOrigins('https://a.example/v1, b.example:8443,ftp://c, ,http://d')).toEqual(['https://a.example', 'https://b.example:8443', 'http://d']);
   });
 });

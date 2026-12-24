@@ -1,6 +1,6 @@
 import { AutoProcessor, AutoTokenizer, Tensor, WhisperForConditionalGeneration } from '@huggingface/transformers';
 import { packSpeech, speechSpans } from '../lib/spans.ts';
-import { fullWidthPunctuation, isCjk, joinWords, normalizeText } from '../lib/words.ts';
+import { continuesWord, fullWidthPunctuation, isCjk, joinWords, normalizeText } from '../lib/words.ts';
 import { MODELS } from '../models/registry.ts';
 import type { AiParams, AiResult } from './protocol.ts';
 import { hasGpu, ort, type Runtime } from './runtime.ts';
@@ -118,7 +118,8 @@ function toSegments({ tokens, times }: { tokens: number[]; times: number[] }, be
       const t = fullWidthPunctuation(text.replace(/\uFFFD/g, ''));
       const startMs = Math.round(at[indices[i]![0]!]! * 1000), last = at[indices[i]!.at(-1)! + 1];
       const stop = Math.round((last ?? (endMs !== null ? endMs / 1000 : startMs / 1000 + 0.4)) * 1000);
-      if (t.trim()) timed.push({ text: t.trim(), startMs, endMs: Math.max(startMs + 20, stop) });
+      const previous = timed.at(-1);
+      if (previous && continuesWord(previous.text, t)) { previous.text += t.trim(); previous.endMs = Math.max(previous.endMs, stop); } else if (t.trim()) timed.push({ text: t.trim(), startMs, endMs: Math.max(startMs + 20, stop) });
     });
     if (timed.length) out.push({ startMs: timed[0]!.startMs, endMs: timed.at(-1)!.endMs, text: joinWords(timed), words: timed });
     ids = []; at = [];

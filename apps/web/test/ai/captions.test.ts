@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { alignScript, retimeWords } from '@/ai/lib/align.ts';
 import { captionWidth, segmentWords, splitCue, tidyCues } from '@/ai/lib/segment.ts';
 import { analyzeSpeech, cutRanges } from '@/ai/lib/speech-edit.ts';
-import { displayWidth, joinWords, type TimedWord } from '@/ai/lib/words.ts';
+import { continuesWord, displayWidth, joinWords, type TimedWord } from '@/ai/lib/words.ts';
 
 /** 每个字 200 毫秒；「|」表示一秒停顿 */
 function speak(text: string, step = 200): TimedWord[] {
@@ -82,5 +82,12 @@ describe('文稿剪辑', () => {
     expect(cutRanges(tokens, new Set([1, 2]))).toEqual([{ startMs: 200, endMs: 600 }]);
     expect(cutRanges(tokens, new Set([0, 3]))).toEqual([{ startMs: 0, endMs: 200 }, { startMs: 600, endMs: 800 }]);
     expect(cutRanges(tokens, new Set())).toEqual([]);
+  });
+});
+
+describe('识别结果的词', () => {
+  it('没有空格相连的部分算同一个词，标点和中文之后不合并', () => {
+    for (const [a, b] of [['10', '%'], ['R', '&D'], ['Cap', 'Cut'], ['$', '10']] as const) expect(continuesWord(a, b), a + b).toBe(true);
+    for (const [a, b] of [['10', ' %'], ['yes,', 'no'], ['用', 'AI'], ['AI', '剪'], ['end.', 'Next']] as const) expect(continuesWord(a, b), a + b).toBe(false);
   });
 });

@@ -1,0 +1,14 @@
+{
+  "label": "文字短视频",
+  "commands": [
+    {"name": "set_background", "params": {"background": {"type": "color", "color": "#14181f"}}},
+    {"name": "add_text", "params": {"templateId": "template_impact", "templateSlots": ["三个剪辑小技巧"], "atMs": 0, "durationMs": 2500}},
+    {"name": "add_text", "params": {"templateId": "template_number", "templateSlots": ["01", "开头三秒定生死"], "atMs": 2500, "durationMs": 3000}},
+    {"name": "add_text", "params": {"templateId": "template_number", "templateSlots": ["02", "剪掉每一处停顿"], "atMs": 5500, "durationMs": 3000}},
+    {"name": "add_text", "params": {"templateId": "template_number", "templateSlots": ["03", "让切点踩在拍上"], "atMs": 8500, "durationMs": 3000}},
+    {"name": "add_text", "params": {"templateId": "template_like_bar", "templateSlots": ["点赞", "收藏", "关注"], "atMs": 11500, "durationMs": 2500}},
+    {"name": "add_clip", "params": {"assetId": "music_sunny_ukulele", "atMs": 0, "durationMs": 14000}},
+    {"name": "set_properties", "params": {"clipIds": ["$6.clipId"], "properties": {"audio.volume": 0.6, "audio.fadeOutMs": 1500}}},
+    {"name": "add_clip", "params": {"assetId": "sfx_impact", "atMs": 0}}
+  ]
+}

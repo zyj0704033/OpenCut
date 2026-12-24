@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-export interface MockReply { text?: string; thinking?: string; calls?: { name: string; args: unknown }[]; /** 返回错误状态 */ status?: number; /** 参数原样发送，用于模拟坏 JSON */ rawArgs?: string; /** 每段之间的间隔 */ delayMs?: number; stop?: 'length' }
+export interface MockReply { text?: string; thinking?: string; calls?: { name: string; args: unknown }[]; /** 返回错误状态 */ status?: number; /** 参数原样发送，用于模拟坏 JSON */ rawArgs?: string; /** 每段之间的间隔 */ delayMs?: number; /** 发完这么多段就断开连接 */ cutAfter?: number; stop?: 'length' }
 /** 收到的请求，已统一成与接口无关的形式 */
 export interface SeenRequest { system: string; tools: string[]; body: any; /** 最近一条工具结果或用户消息 */ last: string; images: number; auth: string | undefined }
 
@@ -26,7 +26,8 @@ export class MockModel {
       const next = this.script.shift(), reply = typeof next === 'function' ? next(seen) : next ?? { text: '（脚本已结束）' };
       if (reply.status) { r.writeHead(reply.status, { ...cors, 'content-type': 'application/json' }).end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: reply.text ?? 'mock error' } })); return; }
       r.writeHead(200, { ...cors, 'content-type': 'text/event-stream' });
-      for (const e of anthropic ? anthropicEvents(reply, body.model) : openAiEvents(reply)) { if (r.destroyed) return; r.write(e); await new Promise((ok) => setTimeout(ok, reply.delayMs ?? 2)); }
+      let sent = 0;
+      for (const e of anthropic ? anthropicEvents(reply, body.model) : openAiEvents(reply)) { if (r.destroyed) return; if (reply.cutAfter !== undefined && sent++ >= reply.cutAfter) { r.destroy(); return; } r.write(e); await new Promise((ok) => setTimeout(ok, reply.delayMs ?? 2)); }
       r.end();
     })());
     await new Promise<void>((ok) => this.server.listen(0, '127.0.0.1', ok));
@@ -44,8 +45,8 @@ function seeOpenAi(q: IncomingMessage, body: any): SeenRequest {
   return { system: body.messages[0].content, tools: (body.tools ?? []).map((t: any) => t.function.name), body, last: text(last), images, auth: q.headers.authorization };
 }
 function seeAnthropic(q: IncomingMessage, body: any): SeenRequest {
-  const parts = body.messages.at(-1).content as any[], images = body.messages.flatMap((m: any) => (m.role === 'user' ? m.content.flatMap((c: any) => (c.type === 'tool_result' ? c.content.filter((x: any) => x.type === 'image') : [])) : [])).length;
-  return { system: body.system[0].text, tools: (body.tools ?? []).map((t: any) => t.name), body, last: parts.map((p) => (p.type === 'tool_result' ? p.content.map((c: any) => c.text ?? '').join('') : p.text)).join('\n'), images, auth: String(q.headers['x-api-key']) };
+  const parts = body.messages.at(-1).content as any[], images = body.messages.flatMap((m: any) => (m.role === 'user' ? m.content.flatMap((c: any) => (c.type === 'tool_result' ? c.content.filter((x: any) => x.type === 'image') : c.type === 'image' ? [c] : [])) : [])).length;
+  return { system: body.system[0].text, tools: (body.tools ?? []).map((t: any) => t.name), body, last: parts.map((p) => (p.type === 'tool_result' ? p.content.map((c: any) => c.text ?? '').join('') : p.text ?? '')).join('\n'), images, auth: String(q.headers['x-api-key']) };
 }
 
 function* openAiEvents(reply: MockReply): Generator<string> {

@@ -1,4 +1,4 @@
-import { AudioLines, AudioWaveform, Captions, ChevronDown, Drum, Mic, Music4, PersonStanding, Ratio, ScanText, Scissors, SwatchBook, Volume2, type LucideIcon } from 'lucide-react';
+import { AudioLines, AudioWaveform, Captions, ChevronDown, Drum, Mic, Music4, PersonStanding, Ratio, ScanLine, ScanText, Scissors, SwatchBook, Volume2, type LucideIcon } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import type { Clip } from '@opencut/core';
 import { dispatch, uiStore, useEditor, useSelectedClips } from '@/store';
@@ -11,6 +11,7 @@ import { runSmartTool } from '../run.ts';
 import { InlineJob, useJobRunning } from './job-indicator.tsx';
 import { openSpeechEditor } from './speech-editor.tsx';
 import { openVoiceover } from './voiceover-dialog.tsx';
+import { WorkflowCards } from './workflow-cards.tsx';
 import css from './ai.module.css';
 
 interface Tool { id: string; icon: LucideIcon; title: string; text: string; /** 需要选中这类片段；不给表示可作用于整条时间线 */ needs?: (c: Clip) => boolean; needsText?: string; /** 展开后的参数；没有则点击即执行 */ options?: (run: (params?: Record<string, unknown>) => void, busy: boolean, targets: Clip[]) => ReactNode; open?: (targets: Clip[]) => void }
@@ -26,13 +27,14 @@ export function ToolsTab() {
       { id: 'clean_speech', icon: Scissors, title: '清理口误', text: '自动剪掉语气词、重复和长停顿', options: (run, busy) => <CleanOptions run={run} busy={busy} /> },
       { id: 'remove_silence', icon: AudioLines, title: '智能去静音', text: '剪掉没有声音的部分', options: (run, busy) => <SilenceOptions run={run} busy={busy} /> },
       { id: 'enhance_voice', icon: Volume2, title: '优化人声', text: '降低背景噪声，统一音量大小' },
+      { id: 'duck_music', icon: AudioWaveform, title: '人声闪避', text: '说话时自动压低配乐，停顿时恢复' },
       { id: 'voiceover', icon: Mic, title: '文本朗读', text: '把文字变成自然的配音，11 种音色', open: (t) => openVoiceover(t.filter((c) => c.type === 'text').map((c) => c.id)) },
     ]],
     ['画面', [
       { id: 'auto_color', icon: SwatchBook, title: '智能调色', text: '校正曝光、偏色和对比度', options: (run, busy) => <ColorOptions run={run} busy={busy} /> },
       { id: 'cutout', icon: PersonStanding, title: '智能抠像', text: '识别人物或主体，去掉背景', needs: isFootage, needsText: '请先选中视频或图片', options: (_, __, t) => <CutoutOptions clips={t} /> },
       { id: 'auto_reframe', icon: Ratio, title: '智能转比例', text: '横竖屏互转，画面跟着人物走', options: (run, busy) => <ReframeOptions run={run} busy={busy} /> },
-      { id: 'split_scenes', icon: AudioWaveform, title: '镜头分割', text: '在画面切换处自动切开', options: (run, busy) => <SceneOptions run={run} busy={busy} /> },
+      { id: 'split_scenes', icon: ScanLine, title: '镜头分割', text: '在画面切换处自动切开', options: (run, busy) => <SceneOptions run={run} busy={busy} /> },
     ]],
     ['音乐', [
       { id: 'sync_to_beats', icon: Drum, title: '音乐卡点', text: '让每次画面切换都踩在节拍上', options: (run, busy) => <BeatOptions run={run} busy={busy} initial="half" label="开始卡点" /> },
@@ -41,13 +43,15 @@ export function ToolsTab() {
   ];
   return (
     <div className={css.tools}>
+      <h3>一键成片</h3>
+      <WorkflowCards />
       <p className={css.scope}>{selected.length ? `作用于选中的 ${selected.length} 个片段` : '作用于整条时间线，也可以先选中片段'}</p>
       {groups.map(([name, tools]) => <section key={name}><h3>{name}</h3>{tools.map((t) => <ToolCard key={t.id} tool={t} selected={selected} />)}</section>)}
     </div>
   );
 }
 
-const TITLES: Record<string, string> = { clean_speech: '清理口误', remove_silence: '智能去静音', enhance_voice: '优化人声', auto_color: '智能调色', auto_reframe: '智能转比例', split_scenes: '镜头分割', sync_to_beats: '音乐卡点', mark_beats: '标记节拍' };
+const TITLES: Record<string, string> = { clean_speech: '清理口误', remove_silence: '智能去静音', enhance_voice: '优化人声', duck_music: '人声闪避', auto_color: '智能调色', auto_reframe: '智能转比例', split_scenes: '镜头分割', sync_to_beats: '音乐卡点', mark_beats: '标记节拍' };
 function ToolCard({ tool, selected }: { tool: Tool; selected: Clip[] }) {
   const [open, setOpen] = useState(false);
   const titles = [TITLES[tool.id] ?? tool.title], busy = useJobRunning(titles);
@@ -55,7 +59,7 @@ function ToolCard({ tool, selected }: { tool: Tool; selected: Clip[] }) {
   const run = (params: Record<string, unknown> = {}) => {
     const ids = selected.map((c) => c.id);
     // 卡点按音乐与主轨整体计算，不受选择限制
-    const scope: Record<string, unknown> = tool.id === 'sync_to_beats' ? {} : ids.length ? { clipIds: ids } : {};
+    const scope: Record<string, unknown> = tool.id === 'sync_to_beats' || tool.id === 'duck_music' ? {} : ids.length ? { clipIds: ids } : {};
     void runSmartTool(tool.id, { ...scope, ...params });
   };
   return (

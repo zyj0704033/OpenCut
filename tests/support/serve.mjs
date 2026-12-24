@@ -3,11 +3,14 @@
 import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
+import { createAiProxy } from '../../packages/cli/src/proxy.ts';
 
 const [root, port] = [process.argv[2], Number(process.argv[3])];
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.json': 'application/json', '.woff2': 'font/woff2', '.opus': 'audio/ogg', '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.png': 'image/png' };
 
+const aiProxy = createAiProxy();
 createServer((req, res) => {
+  if (aiProxy(req, res)) return;
   const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname));
   const file = join(root, path.endsWith('/') ? `${path}index.html` : path);
   let size;

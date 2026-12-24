@@ -57,7 +57,10 @@ for (const kind of ['openai', 'anthropic'] as const) test(`完整工具循环：
   expect(first!.tools).toEqual(expect.arrayContaining(['get_timeline', 'apply_edits', 'view_frames', 'auto_captions']));
   expect(first!.last).toContain(clipId);
   expect(first!.last).toContain('加个片头，再剪短一点');
-  expect(mock.requests[5]!.images).toBe(1);
+  // 提问时附上播放头处的画面，之后再加上它要看的一帧
+  expect(first!.images).toBe(1);
+  expect(mock.requests[5]!.images).toBe(2);
+  await expect(page.getByAltText('附上的当前画面')).toBeVisible();
   if (kind === 'openai') expect(mock.requests[1]!.body.messages.find((m: any) => m.tool_calls)).toMatchObject({ reasoning_content: '先看看有哪些滤镜', tool_calls: [{ function: { name: 'search_resources' } }, { function: { name: 'get_clip' } }] });
   else {
     expect(mock.requests[1]!.body.messages[1].content[0]).toMatchObject({ type: 'thinking', signature: 'sig-1' });
@@ -70,6 +73,7 @@ for (const kind of ['openai', 'anthropic'] as const) test(`完整工具循环：
   expect(await page.evaluate(() => window.opencut.editor.draft.tracks.length)).toBe(before.tracks.length);
   expect(await page.evaluate(() => window.opencut.stores.editor.getState().draft.tracks.length)).toBe(before.tracks.length + 1);
   expect((await history(page)).length).toBe(steps);
+  await expect(card(page).getByRole('button', { name: /^查看 .* 处$/ }).first()).toBeVisible();
   await app.screenshot(info.outputPath('proposal.png'));
   await card(page).getByRole('button', { name: '预览中' }).click();
   expect(await page.evaluate(() => window.opencut.stores.editor.getState().previewing)).toBe(false);
@@ -168,4 +172,41 @@ test('字幕校对与翻译：格式不对会重来，样式和时间保持不�
   await page.getByRole('menuitem', { name: '英文' }).click();
   await expect.poll(async () => (await texts()).flatMap((t) => String(t[2]).split('\n')).sort()).toEqual(['Hello everyone', 'Start editing', '大家好', '开始剪辑'].sort());
   expect(mock.requests).toHaveLength(3);
+});
+
+test('连接中断自动重来；失败可一键重试；聊天在刷新后还在', async ({ app, page }) => {
+  await setup(app);
+  app.errors.length = 0;
+  const add = (content: string): MockReply => ({ calls: [{ name: 'apply_edits', args: { label: content, commands: [{ name: 'add_text', params: { content, atMs: 0, durationMs: 800 } }] } }] });
+  mock = new MockModel([{ text: '说到一半就断了断了断了', cutAfter: 3 }, add('甲'), { text: '加好了' }, { status: 401, text: 'bad key' }, ({ last }) => { expect(last).toContain('再加乙'); return add('乙'); }, { text: '乙也好了' }]);
+  await connect(page, await mock.start());
+  await say(page, '加甲');
+  await idle(page);
+  const log = page.getByRole('log');
+  await expect(log).toContainText('连接中断，正在重试');
+  await expect(log).not.toContainText('说到一半');
+  await expect(card(page)).toContainText('「甲」');
+  await card(page).getByRole('button', { name: '应用' }).click();
+  await say(page, '再加乙');
+  await page.getByRole('alert').getByRole('button', { name: '重试' }).click();
+  await expect(card(page)).toContainText('「乙」');
+  await idle(page);
+  // 重试成功后不留下失败的那次
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(log.getByText('再加乙', { exact: true })).toHaveCount(1);
+  await card(page).getByRole('button', { name: '应用' }).click();
+  await expect(card(page)).toContainText('已应用');
+
+  await page.evaluate(() => window.opencut.saveNow());
+  await page.reload();
+  await page.waitForFunction(() => window.opencut?.stores.app.getState().view === 'editor');
+  await page.getByTestId('preview-canvas').waitFor();
+  if (!await log.isVisible()) await page.keyboard.press('Control+KeyK');
+  await expect(log).toContainText('乙也好了');
+  mock.add(({ last, body }) => { expect(JSON.stringify(body.messages)).toContain('加甲'); return { text: `记得，${last.includes('接着') ? '我们接着来' : ''}` }; });
+  await say(page, '接着');
+  await idle(page);
+  await expect(log).toContainText('我们接着来');
+  expect(app.errors.filter((e) => !/status of 401|ERR_|Failed to load/.test(e))).toEqual([]);
+  app.errors.length = 0;
 });

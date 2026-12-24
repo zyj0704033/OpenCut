@@ -14,6 +14,10 @@ export interface CaptionOptions {
   /** 替换当前时间线已有的字幕 */
   replace: boolean;
   highlight?: CaptionHighlight | null;
+  /** 没有旧字幕可沿用时，套用这个花字 */
+  presetId?: string | undefined;
+  /** 用保留语气词的方式识别；刚做过口误清理时可直接用同一份结果 */
+  verbatim?: boolean;
   onPartial?: (lines: string[]) => void;
 }
 export const captionClips = (draft: Draft, sequenceId: string): TextClip[] => clipsOf(draft, sequenceId).filter((c): c is TextClip => c.type === 'text' && c.caption !== null).sort((a, b) => a.startMs - b.startMs);
@@ -26,7 +30,7 @@ export function captionGroups(draft: Draft, sequenceId: string): CaptionGroup[] 
 const DEFAULT_FONT_SIZE = 5.5, DEFAULT_MAX_WIDTH = 0.86;
 
 /** 识别时间线上的说话内容，词的时间换算到时间线 */
-export async function timelineWords(ctx: FeatureContext, o: Pick<CaptionOptions, 'clipIds' | 'model' | 'language' | 'onPartial'>): Promise<{ words: TimedWord[]; language: string; transcripts: [string, Transcript][] }> {
+export async function timelineWords(ctx: FeatureContext, o: Pick<CaptionOptions, 'clipIds' | 'model' | 'language' | 'onPartial' | 'verbatim'>): Promise<{ words: TimedWord[]; language: string; transcripts: [string, Transcript][] }> {
   const segments = soundSegments(ctx, o.clipIds);
   if (!segments.length) throw new Notice(o.clipIds?.length ? '所选片段没有声音' : '时间线上没有可识别的声音，请先添加带人声的视频或音频');
   const byAsset = new Map<string, MediaSegment[]>();
@@ -38,7 +42,7 @@ export async function timelineWords(ctx: FeatureContext, o: Pick<CaptionOptions,
   for (const [id, list] of spans) {
     const size = list.reduce((n, s) => n + s.endMs - s.startMs, 0);
     const heard = transcripts.flatMap(([, t]) => t.segments.map((s) => s.text));
-    transcripts.push([id, await transcribeAsset(ctx.draft.assets[id]!, list, ctx.job, { model: o.model, language: o.language, from: done / total, to: (done + size) / total, onPartial: (p: Segment[]) => o.onPartial?.([...heard, ...p.map((s) => s.text)]) })]);
+    transcripts.push([id, await transcribeAsset(ctx.draft.assets[id]!, list, ctx.job, { model: o.model, language: o.language, ...(o.verbatim ? { verbatim: true } : {}), from: done / total, to: (done + size) / total, onPartial: (p: Segment[]) => o.onPartial?.([...heard, ...p.map((s) => s.text)]) })]);
     done += size;
   }
   const words: TimedWord[] = [];
@@ -63,7 +67,7 @@ export async function autoCaptions(ctx: FeatureContext, o: CaptionOptions): Prom
   if (!words.length) throw new Notice('没有识别到说话内容');
   const cues = withinContent(ctx, segmentWords(words, { maxWidth: captionWidth(ctx.draft.canvas, DEFAULT_FONT_SIZE, DEFAULT_MAX_WIDTH) }));
   return {
-    calls: [...transcripts.map(([id, t]) => transcriptCall(ctx.draft.assets[id]!, t)), ...captionCalls(ctx, cues, { language, replace: o.replace, highlight: o.highlight ?? null })],
+    calls: [...transcripts.map(([id, t]) => transcriptCall(ctx.draft.assets[id]!, t)), ...captionCalls(ctx, cues, { language, replace: o.replace, highlight: o.highlight ?? null, presetId: o.presetId })],
     summary: `已生成 ${cues.length} 条字幕`, label: '识别字幕',
     data: { language, captions: cues.slice(0, 200).map((c) => `${c.startMs}-${c.endMs} ${c.text}`) },
   };
@@ -88,7 +92,7 @@ export function scriptLines(script: string, maxWidth: number): string[] {
 }
 
 /** 替换时沿用旧字幕的样式和位置 */
-export function captionCalls(ctx: FeatureContext, cues: readonly Cue[], o: { language: string; replace: boolean; highlight: CaptionHighlight | null }): RawCall[] {
+export function captionCalls(ctx: FeatureContext, cues: readonly Cue[], o: { language: string; replace: boolean; highlight: CaptionHighlight | null; presetId?: string | undefined }): RawCall[] {
   const groups = o.replace ? captionGroups(ctx.draft, ctx.sequenceId) : [], old = groups[0]?.clips[0];
   const { presetId, ...style } = old?.text.style ?? {} as TextClip['text']['style'];
   const extra = groups.slice(1).flatMap((g) => g.clips.map((c) => c.id));
@@ -97,7 +101,7 @@ export function captionCalls(ctx: FeatureContext, cues: readonly Cue[], o: { lan
     call('add_captions', {
       captions: cues.map((c) => ({ startMs: Math.max(0, Math.round(c.startMs)), endMs: Math.round(c.endMs), text: c.text, ...(c.words?.length ? { words: c.words } : {}) })),
       language: o.language, sequenceId: ctx.sequenceId, highlight: o.highlight ?? old?.caption?.highlight ?? null,
-      ...(old ? { replaceGroupId: groups[0]!.id, style: { ...style, ...(presetId ? { presetId } : {}) } as TextStylePatch, y: old.transform.y } : {}),
+      ...(old ? { replaceGroupId: groups[0]!.id, style: { ...style, ...(presetId ? { presetId } : {}) } as TextStylePatch, y: old.transform.y } : o.presetId ? { presetId: o.presetId } : {}),
     }),
   ];
 }
