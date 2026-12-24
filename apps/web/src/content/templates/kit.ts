@@ -65,6 +65,8 @@ export class Kit {
       ...DEFAULT_STYLE, fontId: o.font ?? 'font_sans', fontSize: o.size, color: o.color ?? '#ffffff', lineHeight: 1.2,
       maxWidth: o.maxWidth ? o.maxWidth / this.width : 0.9, ...o.style, ...(index >= 0 ? this.overrides(index) : {}),
     };
+    // 阴影按字号计，小字的阴影会细到看不见；加浓加宽，压在杂乱的实拍画面上也读得清
+    if (style.shadow && style.shadow.blur > 0 && o.size < 6) style.shadow = { ...style.shadow, opacity: Math.max(style.shadow.opacity, 0.85), blur: Math.max(style.shadow.blur, 0.55) };
     const body = { content, style, runs: [] };
     this.uses.push(...fontUses(body));
     const layout = layoutText(body, this.canvas, this.fonts), u = Math.min(this.canvas.width, this.canvas.height) / 100;

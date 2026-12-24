@@ -75,9 +75,9 @@ function enter(g: Canvas2D, layout: TextLayout, gl: Glyph, st: GlyphState | null
   if (gl.shiftX || gl.shiftY) g.translate(gl.shiftX, gl.shiftY);
 }
 
-type Pass = { kind: 'stroke'; index: number } | { kind: 'fill' } | { kind: 'silhouette'; color: string };
+type Pass = { kind: 'stroke'; index: number } | { kind: 'fill' } | { kind: 'silhouette'; color: string } | { kind: 'cut' };
 
-const passKey = (p: Pass) => (p.kind === 'stroke' ? `s${p.index}` : p.kind === 'fill' ? 'f' : p.color);
+const passKey = (p: Pass) => (p.kind === 'stroke' ? `s${p.index}` : p.kind === 'fill' ? 'f' : p.kind === 'cut' ? 'c' : p.color);
 const strokeTotal = (s: Glyph['style'], upto: number) => { let n = 0; for (let i = 0; i <= upto; i++) n += s.strokes[i]!.width; return n * s.size * 2; };
 interface Sprite { canvas: OffscreenCanvas; x: number; y: number; /** 降采样比例，缺省 1 */ scale?: number }
 /** 单字小图与整段位图共用的缓存，按像素数淘汰，约 160MB */
@@ -169,6 +169,8 @@ function drawGlyph(g: Canvas2D, layout: TextLayout, gl: Glyph, st: GlyphState | 
     const k: TextStroke = s.strokes[pass.index]!;
     g.strokeStyle = withAlpha(k.color, k.opacity); g.lineWidth = strokeTotal(s, pass.index);
     if (g.lineWidth > 0) g.strokeText(ch, 0, y);
+  } else if (pass.kind === 'cut') {
+    g.fillStyle = '#000000'; g.fillText(ch, 0, y);
   } else if (pass.kind === 'silhouette') {
     g.fillStyle = g.strokeStyle = pass.color;
     if (s.strokes.length) { g.lineWidth = strokeTotal(s, s.strokes.length - 1); if (g.lineWidth > 0) g.strokeText(ch, 0, y); }
@@ -241,6 +243,7 @@ function paintEffects(g: Canvas2D, surface: Surface, layout: TextLayout, glyphs:
     } else blurred(shadow.color, shadow.blur * px * 0.5, dx, dy, shadow.opacity);
   }
 }
+const isHollow = (s: Glyph['style'], st: GlyphState | null | undefined): boolean => !s.gradient && /^#.{6}00$/.test(s.color) && s.strokes.length > 0 && !st?.color && !st?.sweep;
 /** 画一批不透明的字：发光 → 阴影 → 描边（外到内）→ 填充 */
 function paintSolid(g: Canvas2D, surface: Surface, layout: TextLayout, glyphs: readonly Glyph[], states: readonly GlyphState[] | null): void {
   if (layout.style.glow || layout.style.shadow) {
@@ -249,7 +252,15 @@ function paintSolid(g: Canvas2D, surface: Surface, layout: TextLayout, glyphs: r
     else paintEffects(g, surface, layout, glyphs, states);
   }
   const layers = Math.max(0, ...glyphs.map((gl) => gl.style.strokes.length));
-  for (let i = layers - 1; i >= 0; i--) drawPass(g, layout, glyphs, states, { kind: 'stroke', index: i }, surface);
+  const strokes = (to: Canvas2D) => { for (let i = layers - 1; i >= 0; i--) drawPass(to, layout, glyphs, states, { kind: 'stroke', index: i }, surface); };
+  const hollow = layers ? glyphs.filter((gl) => isHollow(gl.style, states?.[gl.index])) : [];
+  if (hollow.length) {
+    // 空心字：笔画在字形里互相重叠，直接描边会露出内部交叉的线。挖掉字身，只留外轮廓
+    const s = scratch(surface.width, surface.height);
+    place(s.g, surface); strokes(s.g);
+    s.g.globalCompositeOperation = 'destination-out'; drawPass(s.g, layout, hollow, states, { kind: 'cut' }, surface);
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(s.canvas, 0, 0); g.restore(); s.busy = false;
+  } else strokes(g);
   drawPass(g, layout, glyphs, states, { kind: 'fill' }, surface);
 }
 

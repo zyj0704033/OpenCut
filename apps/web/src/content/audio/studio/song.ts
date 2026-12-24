@@ -1,5 +1,5 @@
 import { Bus, SR, chorus, compress, db, fadeEnds, gainAll, highpass, limit, loudness, lowpass, pingpong, reverb, rng, saturate, seedOf, type Buf } from './dsp.ts';
-import { drum } from './drums.ts';
+import { drum, strike } from './drums.ts';
 import { instruments, type InstrumentName } from './instruments.ts';
 
 /** 声部怎样把和弦或旋律变成音符 */
@@ -14,18 +14,32 @@ export interface Part {
   oct?: number; vol: number; pan?: number; rev?: number; dly?: number; duck?: number; chorus?: number; low?: number; high?: number; drive?: number;
   /** 音符时值占格子的比例 */
   gate?: number; legato?: boolean;
+  /** 旋律的和声：在主旋律下方叠一个和弦音 */
+  under?: boolean;
+  /** 长音的呼吸感：每个和弦内先渐强再回落，0..1 */
+  swell?: number;
+  /** 比节拍晚多少秒进来，松弛的风格用 */
+  late?: number;
 }
-export interface Section { bars: number; ch: string; mel?: string; parts: string; drums?: string; /** 段落整体力度 */ level?: number; /** 末尾加过门 */ fill?: boolean; crash?: boolean; transpose?: number }
+export interface Section {
+  bars: number; ch: string; mel?: string; parts: string; drums?: string;
+  /** 段落力度，[起, 止] 为渐强或渐弱 */ level?: number | readonly [number, number];
+  /** 末尾加过门；false 连小过门也不要 */ fill?: boolean; crash?: boolean; transpose?: number;
+  /** 本段改用的节奏型：声部名 → pat */ pats?: Record<string, string>;
+  /** 最后一小节用反向镲和上升噪声推向下一段 */ lift?: boolean;
+  /** 最后几格除旋律外全部停住，给下一段让出落点 */ cut?: number;
+  /** 收尾：所有声部合奏一次这个和弦，自然延留 */ end?: string;
+}
 export interface Song {
   id: string; bpm: number; key: number; mode: 'major' | 'minor' | 'dorian'; swing?: number; /** 每小节十六分音符数，缺省 16；3/4 为 12 */ steps?: number;
   chords: Record<string, string>; melodies?: Record<string, string>; parts: Record<string, Part>;
-  /** 鼓组：名字 → {鼓: 十六分格子，数字 1-9 为力度，x 为 8} */
+  /** 鼓组：名字 → {鼓: 十六分格子，数字 1-9 为力度，x 为 8，r 为两个三十二分音符，t 为跨两格的三连音} */
   drums?: Record<string, Record<string, string>>;
   form: Section[]; tail?: number; reverb?: { time: number; damp?: number; size?: number; pre?: number }; delay?: [sixteenths: number, feedback: number];
   drumVol?: number; drumRev?: number; vinyl?: number; tape?: number; lufs?: number; /** 主总线高频 */ dark?: number;
 }
 
-const MODES = { major: [0, 2, 4, 5, 7, 9, 11], minor: [0, 2, 3, 5, 7, 8, 10], dorian: [0, 2, 3, 5, 7, 9, 10] };
+export const MODES = { major: [0, 2, 4, 5, 7, 9, 11], minor: [0, 2, 3, 5, 7, 8, 10], dorian: [0, 2, 3, 5, 7, 9, 10] };
 const MAJOR = MODES.major;
 const QUALITY: Record<string, number[]> = {
   '': [0, 4, 7], m: [0, 3, 7], '7': [0, 4, 7, 10], maj7: [0, 4, 7, 11], m7: [0, 3, 7, 10], '9': [0, 4, 7, 10, 14], maj9: [0, 4, 7, 11, 14], m9: [0, 3, 7, 10, 14], add9: [0, 4, 7, 14], madd9: [0, 3, 7, 14],
@@ -38,9 +52,10 @@ function parseChord(text: string): Chord {
   const [root, q] = degree(head!), tones = QUALITY[q]; if (!tones) throw new Error(`未知和弦 ${text}`);
   return { root, bass: slash ? degree(slash)[0] : root, tones };
 }
+export const chordTones = (text: string): { root: number; tones: number[] } => parseChord(text);
 /** 每小节一个和弦，「1+5」表示半小节一换 */
-interface Slot { chord: Chord; from: number; to: number }
-function chordTimeline(text: string, bars: number, steps: number): Slot[] {
+export interface Slot { chord: Chord; from: number; to: number }
+export function chordTimeline(text: string, bars: number, steps: number): Slot[] {
   const cells = text.trim().split(/\s+/), out: Slot[] = [];
   for (let b = 0; b < bars; b++) { const parts = cells[b % cells.length]!.split('+'); parts.forEach((c, i) => out.push({ chord: parseChord(c), from: b * steps + (i * steps) / parts.length, to: b * steps + ((i + 1) * steps) / parts.length })); }
   return out;
@@ -68,7 +83,11 @@ function voice(chord: Chord, key: number, centre: number, previous: number[] | n
   }
   return best;
 }
+const levelAt = (s: Section, x: number) => (Array.isArray(s.level) ? s.level[0] + (s.level[1] - s.level[0]) * x : (s.level as number | undefined) ?? 1);
 const vel = (c: string) => (c === 'x' ? 0.85 : c === 'o' ? 0.55 : c === 'X' ? 1 : Number(c) / 9);
+
+/** 半小节过门：s 军鼓、h 高嗵、l 低嗵 */
+const FILLS = ['s.sshhll', 'ss.sh.ll', 's.hhslls', '..sshhll', 'sshh.lls'];
 
 export interface Rendered { bus: Bus; durationMs: number; bpm: number; lufs: number }
 
@@ -83,50 +102,72 @@ export function renderSong(song: Song): Rendered {
     const bus = new Bus(total), inst = instruments[part.inst], cache = new Map<string, Buf>(); let seed = seedOf(song.id + name), used = false;
     const play = (midi: number, step: number, len: number, v: number, o: { from?: number; delay?: number; pan?: number } = {}) => {
       used = true;
-      const start = time(step) + (o.delay ?? 0), dur = Math.max(0.03, time(step + len) - time(step)) * (part.gate ?? 0.96), loud = Math.round(Math.min(1, Math.max(0.12, v)) * 12) / 12;
+      const start = time(step) + (o.delay ?? 0) + (part.late ?? 0), dur = Math.max(0.03, time(step + len) - time(step)) * (part.gate ?? 0.96), loud = Math.round(Math.min(1, Math.max(0.12, v)) * 12) / 12;
       const key = `${midi}|${dur.toFixed(3)}|${loud}|${o.from ?? ''}|${seed++ % 3}`; let b = cache.get(key);
       if (!b) { b = inst({ midi, dur, vel: loud, seed: seedOf(key + name), ...(o.from !== undefined ? { from: o.from } : {}) }); cache.set(key, b); }
       // 高低音左右铺开，听感更宽
       bus.add(b, Math.max(0, Math.round((start + human(0.007)) * SR)), 1, Math.max(-1, Math.min(1, (part.pan ?? 0) + (o.pan ?? 0))));
     };
-    let bar = 0, previous: number[] | null = null;
+    /** 收尾的合奏：分解和弦上行铺开，旋律落到最近的和弦音，其余一起奏响 */
+    const finish = (chord: Chord, key: number, oct: number, at: number, len: number, level: number, before: number[] | null, last: number | null) => {
+      const notes = voice(chord, key, 60 + oct, before), low = (key + chord.bass) % 12;
+      if (part.play === 'bass') play(low + (low < 4 ? 36 : 24) + oct, at, len, 0.9 * level);
+      else if (part.play === 'mel') {
+        const from = (last ?? key + 12 + oct) - (part.under ? 5 : 0), stable = chord.tones.slice(0, 3).map((t) => (key + chord.root + t) % 12);
+        const goal = Array.from({ length: 13 }, (_, i) => from - 6 + i).filter((m) => stable.includes(m % 12)).sort((a, b) => Math.abs(a - from) + stable.indexOf(a % 12) * 0.8 - Math.abs(b - from) - stable.indexOf(b % 12) * 0.8)[0] ?? from;
+        play(goal, at, len * 0.8, 0.82 * level);
+      } else if (part.play === 'arp') [...notes, ...notes.map((n) => n + 12)].slice(0, 6).forEach((m, i) => play(m, at + i * 0.75, len - i * 0.75, (0.6 + i * 0.05) * level, { pan: (i / 5 - 0.5) * 0.5 }));
+      else notes.forEach((m, i) => play(m, at, len, 0.85 * level, { delay: part.play === 'pad' ? 0 : i * 0.016, pan: (i / Math.max(1, notes.length - 1) - 0.5) * 0.4 }));
+      if (part.play === 'pad') breaths.push({ from: at, to: at + len * 2 });
+    };
+    let bar = 0, previous: number[] | null = null, sung: number | null = null;
+    const breaths: { from: number; to: number }[] = [];
     for (const s of song.form) {
-      const on = s.parts === '*' || s.parts.split(/\s+/).includes(name), origin = bar * steps, key = song.key + (s.transpose ?? 0), oct = (part.oct ?? 0) * 12, level = s.level ?? 1;
+      const on = s.parts === '*' || s.parts.split(/\s+/).includes(name), origin = bar * steps, key = song.key + (s.transpose ?? 0), oct = (part.oct ?? 0) * 12, all = s.bars * steps, stop = all - (s.cut ?? 0);
       bar += s.bars;
       if (!on) continue;
-      const slots = chordTimeline(song.chords[s.ch]!, s.bars, steps), chordAt = (st: number) => slots.find((x) => st >= x.from && st < x.to)!;
+      const slots = chordTimeline(s.end ?? song.chords[s.ch]!, s.bars, steps), chordAt = (st: number) => slots.find((x) => st >= x.from && st < x.to)!, levelOf = (st: number) => levelAt(s, st / all);
+      if (s.end) { finish(slots[0]!.chord, key, oct, origin, all, levelOf(0), previous, sung); continue; }
       if (part.play === 'mel') {
         const text = song.melodies?.[part.mel ?? s.mel ?? '']; if (!text) continue;
         const notes = parseMelody(text, scale), length = notes.reduce((n, x) => Math.max(n, x.step + x.len), 0);
         if (length % steps) throw new Error(`${song.id} 的旋律 ${part.mel ?? s.mel} 不是整小节：${length}/${steps}`);
+        const pitches = notes.flatMap((n) => (n.semi === null ? [] : [n.semi])), floor = Math.min(...pitches), span = Math.max(1, Math.max(...pitches) - floor);
         let last: number | undefined, lastEnd = -1;
-        for (let rep = 0; rep * length < s.bars * steps; rep++) for (const n of notes) {
-          const st = rep * length + n.step; if (n.semi === null || st >= s.bars * steps) continue;
-          const midi = key + 12 + n.semi + oct, strong = st % steps === 0 ? 0.12 : st % 4 === 0 ? 0.05 : 0;
-          play(midi, origin + st, Math.min(n.len, s.bars * steps - st), (0.68 + strong + human(0.1)) * level, part.legato && last !== undefined && lastEnd === st ? { from: last } : {});
+        for (let rep = 0; rep * length < all; rep++) for (const n of notes) {
+          const st = rep * length + n.step; if (n.semi === null || st >= all) continue;
+          let midi = key + 12 + n.semi + oct;
+          // 乐句：越高越响，长音给足，弱拍的短音收着；每四小节里中段略强
+          const strong = st % steps === 0 ? 0.08 : st % 4 === 0 ? 0.03 : -0.05, arc = Math.sin(((st % (4 * steps)) / (4 * steps)) * Math.PI) * 0.07, height = ((n.semi - floor) / span) * 0.16;
+          sung = midi;
+          if (part.under) { const { chord } = chordAt(st), pcs = chord.tones.map((t) => (key + chord.root + t) % 12); let m = midi - 3; while (!pcs.includes(((m % 12) + 12) % 12)) m--; midi = m; }
+          play(midi, origin + st, Math.min(n.len, all - st), (0.6 + strong + arc + height + human(0.07)) * levelOf(st), part.legato && last !== undefined && lastEnd === st ? { from: last } : {});
           last = midi; lastEnd = st + n.len;
         }
         continue;
       }
       if (part.play === 'bass') {
-        const pat = part.pat ?? '0' + '-'.repeat(steps - 1);
-        for (let st = 0; st < s.bars * steps; st++) {
+        const pat = s.pats?.[name] ?? part.pat ?? '0' + '-'.repeat(steps - 1);
+        for (let st = 0; st < stop; st++) {
           const c = pat[st % pat.length]!; if (c === '-' || c === '.') continue;
-          let len = 1; while (st + len < s.bars * steps && pat[(st + len) % pat.length] === '-' && chordAt(st + len) === chordAt(st)) len++;
+          let len = 1; while (st + len < stop && pat[(st + len) % pat.length] === '-' && chordAt(st + len) === chordAt(st)) len++;
           const { chord } = chordAt(st), low = (key + chord.bass) % 12, base = low + (low < 4 ? 36 : 24) + oct, third = chord.tones.find((t) => t === 3 || t === 4) ?? 5;
-          const next = chordAt(Math.min(s.bars * steps - 1, st + len)).chord, note = c === '5' ? base + 7 : c === '8' ? base + 12 : c === '3' ? base + third : c === '7' ? base + 10 : c === '6' ? base + 9 : c === 'n' ? (key + next.bass) % 12 + ((key + next.bass) % 12 < 4 ? 36 : 24) + oct - 1 : base;
-          play(note, origin + st, len, (0.8 + (st % 4 === 0 ? 0.08 : 0) + human(0.08)) * level);
+          const next = chordAt(Math.min(all - 1, st + len)).chord, note = c === '5' ? base + 7 : c === '8' ? base + 12 : c === '3' ? base + third : c === '7' ? base + 10 : c === '6' ? base + 9 : c === 'n' ? (key + next.bass) % 12 + ((key + next.bass) % 12 < 4 ? 36 : 24) + oct - 1 : base;
+          play(note, origin + st, len, (0.76 + (st % steps === 0 ? 0.14 : st % 4 === 0 ? 0.06 : 0) + human(0.08)) * levelOf(st));
         }
         continue;
       }
       for (const slot of slots) {
         const notes: number[] = voice(slot.chord, key, 60 + oct, previous); previous = notes;
-        if (part.play === 'pad') { notes.forEach((m, i) => play(m, origin + slot.from, slot.to - slot.from, 0.7 * level, { pan: (i / Math.max(1, notes.length - 1) - 0.5) * 0.5 })); continue; }
-        const pat = part.pat!, ladder = [...notes, ...notes.map((n) => n + 12), ...notes.map((n) => n + 24)];
-        for (let st = slot.from; st < slot.to; st++) {
+        if (slot.from >= stop) continue;
+        const until = Math.min(slot.to, stop);
+        if (part.play === 'pad') { notes.forEach((m, i) => play(m, origin + slot.from, until - slot.from, 0.7 * levelOf(slot.from), { pan: (i / Math.max(1, notes.length - 1) - 0.5) * 0.5 })); breaths.push({ from: origin + slot.from, to: origin + slot.to }); continue; }
+        const pat = s.pats?.[name] ?? part.pat!, ladder = [...notes, ...notes.map((n) => n + 12), ...notes.map((n) => n + 24)];
+        for (let st = slot.from; st < until; st++) {
           const c = pat[st % pat.length]!; if (c === '-' || c === '.') continue;
-          let len = 1; while (st + len < slot.to && pat[(st + len) % pat.length] === '-') len++;
-          if (part.play === 'arp') { const k = parseInt(c, 16); play(ladder[Math.min(k, ladder.length - 1)]!, origin + st, len, (0.62 + (st % 4 === 0 ? 0.14 : 0) + human(0.12)) * level, { pan: ((k % 5) / 4 - 0.5) * 0.5 }); continue; }
+          const level = levelOf(st);
+          let len = 1; while (st + len < until && pat[(st + len) % pat.length] === '-') len++;
+          if (part.play === 'arp') { const k = parseInt(c, 16); play(ladder[Math.min(k, ladder.length - 1)]!, origin + st, len, (0.56 + (st % steps === 0 ? 0.24 : st % 4 === 0 ? 0.12 : 0) + k * 0.012 + human(0.12)) * level, { pan: ((k % 5) / 4 - 0.5) * 0.5 }); continue; }
           const strings = part.play === 'strum' ? [slot.chord.bass + key + (((slot.chord.bass + key) % 12) < 4 ? -12 : -24), ...notes] : notes, up = part.play === 'strum' && c === 'o' && st % 4 !== 0;
           const list = part.play === 'strum' ? (up ? notes.slice().reverse() : part.inst === 'uke' ? notes : strings) : strings;
           list.forEach((m, i) => play(m, origin + st, len, (vel(c) + human(0.07)) * level * (part.play === 'strum' ? 0.75 : 0.85), { delay: part.play === 'strum' ? i * 0.011 : i * 0.002, pan: (i / Math.max(1, list.length - 1) - 0.5) * 0.35 }));
@@ -138,28 +179,52 @@ export function renderSong(song: Song): Rendered {
     if (part.high) bus.each((b) => lowpass(b, part.high!));
     if (part.drive) bus.each((b) => saturate(b, part.drive!));
     if (part.chorus) chorus(bus, 0.0028, 0.5, part.chorus);
+    if (part.swell) for (const b of breaths) {
+      const a = Math.round(time(b.from) * SR), z = Math.min(total, Math.round(time(b.to) * SR));
+      for (let i = a; i < z; i++) { const g = 1 - part.swell * 0.5 * (1 - Math.sin(((i - a) / (z - a)) * Math.PI)); bus.l[i]! *= g; bus.r[i]! *= g; }
+    }
     // 先统一各声部响度，vol 才有可比性
     const l = loudness(bus), g = db(-20 - l + part.vol); gainAll(bus, Number.isFinite(g) ? Math.min(g, 60) : 0);
     queue.push({ bus, part });
   }
 
   // 鼓
-  const drums = new Bus(total); let bar = 0;
-  for (const s of song.form) {
-    const kit = s.drums ? song.drums?.[s.drums] : undefined, origin = bar * steps; bar += s.bars;
+  const drums = new Bus(total), effects = new Bus(total); let bar = 0;
+  const PAN: Record<string, number> = { hat: 0.18, hatOpen: 0.2, ride: 0.3, shaker: -0.35, tamb: 0.4, conga: -0.3, congaLow: -0.2, tomHi: -0.25, tomLow: 0.25, block: 0.35, blockLow: 0.2, rim: -0.15 };
+  song.form.forEach((s, index) => {
+    const kit = s.drums ? song.drums?.[s.drums] : undefined, origin = bar * steps, all = s.bars * steps, stop = all - (s.cut ?? 0), next = song.form[index + 1]; bar += s.bars;
+    const hit = (name: string, st: number, v: number, pan = PAN[name] ?? 0) => {
+      const isKick = /^(kick|nesKick)/.test(name), at = Math.max(0, time(origin + st) + human(isKick ? 0.002 : 0.006));
+      drums.add(strike(name, v, Math.floor(random() * 4)), Math.round(at * SR), v, pan); if (isKick && v > 0.4) kicks.push(at);
+    };
     if (s.crash && song.drums) drums.add(drum('crash'), Math.round(time(origin) * SR), 0.42, 0.25);
-    if (!kit) continue;
+    if (s.lift) {
+      const length = steps * stepS, from = Math.round(time(origin + all - steps) * SR), n = Math.round(length * SR), rise = drum('riser'), cymbal = drum('crash').slice(0, n).reverse(), swept = new Float32Array(n);
+      for (let i = 0; i < n; i++) { const x = (i / n) * (rise.length - 2), k = Math.floor(x); swept[i] = rise[k]! + (rise[k + 1]! - rise[k]!) * (x - k); }
+      const pad = new Float32Array(n); pad.set(cymbal, n - cymbal.length); effects.add(pad, from, 1, -0.2); effects.add(swept, from, 0.9, 0.2);
+    }
+    if (!kit) return;
+    const names = Object.keys(kit), main = ['snareLofi', 'nesSnare', 'snareBig', 'snare', 'clap'].find((n) => kit[n]);
+    if (s.end) { for (const name of names) if (/^(kick|nesKick|taiko|cymbalCn)/.test(name)) hit(name, 0, 0.95); return; }
     for (const [name, pat] of Object.entries(kit)) {
-      const sound = drum(name), isKick = /^(kick|nesKick)/.test(name), pan = ({ hat: 0.18, hatOpen: 0.2, ride: 0.3, shaker: -0.35, tamb: 0.4, conga: -0.3, congaLow: -0.2, tomHi: -0.25, tomLow: 0.25, block: 0.35, blockLow: 0.2, rim: -0.15 } as Record<string, number>)[name] ?? 0;
-      for (let st = 0; st < s.bars * steps; st++) {
+      const isKick = /^(kick|nesKick)/.test(name), light = /^(hat|shaker|ride|brush|tamb)/.test(name);
+      for (let st = 0; st < stop; st++) {
         const c = pat[st % pat.length]!; if (c === '.' || c === '-') continue;
-        if (s.fill && st >= (s.bars - 1) * steps + steps / 2 && !isKick && !/hat|shaker/.test(name)) continue;
-        const at = time(origin + st) + human(isKick ? 0.002 : 0.006), v = (c === 'x' ? 0.88 : Number(c) / 9) * (s.level ?? 1) * (1 + human(0.12));
-        drums.add(sound, Math.max(0, Math.round(at * SR)), v, pan); if (isKick && v > 0.4) kicks.push(at);
+        if (s.fill && st >= all - steps / 2 && !isKick && !light) continue;
+        // 每四小节最后一个反拍换成开镲，循环听起来有句读
+        if (name === 'hat' && !kit.hatOpen && steps === 16 && st % 64 === 62 && st < all - 2) { hit('hatOpen', st, 0.5 * levelOf(st)); continue; }
+        // r：两个三十二分音符；t：跨两格的三连音
+        if (c === 'r' || c === 't') { for (let i = 0; i < (c === 'r' ? 2 : 3); i++) hit(name, st + i * (c === 'r' ? 0.5 : 2 / 3), (0.55 + i * 0.1) * levelOf(st)); continue; }
+        hit(name, st, (c === 'x' ? 0.88 : Number(c) / 9) * levelOf(st) * (1 + human(light ? 0.22 : 0.1)));
       }
     }
-    if (s.fill) { const f = origin + (s.bars - 1) * steps + steps / 2, main = ['snareLofi', 'nesSnare', 'snareBig', 'snare', 'clap'].find((n) => kit[n]) ?? 'snare'; for (let i = 0; i < steps / 2; i++) if (i % 2 === 0 || i > steps / 4) drums.add(drum(main === 'snare' && i >= steps / 4 ? (i % 2 ? 'tomLow' : 'tomHi') : main), Math.round(time(f + i) * SR), 0.35 + (i / steps) * 0.9, (i / steps - 0.25) * 0.8); }
-  }
+    const f = all - steps / 2, soft = levelOf(all - 1);
+    if (s.fill) { const roll = FILLS[(seedOf(song.id) + index) % FILLS.length]!; for (let i = 0; i < steps / 2; i++) { const c = roll[i % roll.length]!; if (c === '.') continue; const tom = main === 'snare' || main === 'snareBig'; hit(c === 'h' && tom ? 'tomHi' : c === 'l' && tom ? 'tomLow' : main ?? 'snare', f + i, (0.42 + (i / steps) * 0.85) * soft); } }
+    // 段落交界的小过门：三个渐强的弱音，提示要换段
+    else if (s.fill !== false && !s.cut && !s.lift && main && main !== 'clap' && next?.drums && s.bars >= 4) for (const [st, v] of [[all - 3, 0.22], [all - 2, 0.36], [all - 1, 0.5]] as const) hit(main, st, v * soft);
+    function levelOf(st: number) { return levelAt(s, st / all); }
+  });
+  const fx = loudness(effects); if (Number.isFinite(fx) && fx > -70) { gainAll(effects, db(-25 - fx)); dry.mix(effects, 1); wet.mix(effects, 0.2); }
   const drumLevel = loudness(drums);
   if (Number.isFinite(drumLevel) && drumLevel > -60) { gainAll(drums, db(-17 - drumLevel + (song.drumVol ?? 0))); compress(drums, -12, 2.5, 0.012, 0.12, 1.5); dry.mix(drums, 1); wet.mix(drums, song.drumRev ?? 0.06); }
 

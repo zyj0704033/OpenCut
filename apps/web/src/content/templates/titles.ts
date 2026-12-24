@@ -3,7 +3,7 @@ import type { Canvas2D } from '../text/paint.ts';
 import { around, fillRound, hGradient, line, shade, strokePart, type TemplateDef } from './kit.ts';
 
 const stroke = (color: string, width: number) => ({ color, width, opacity: 1 });
-const softShadow = { color: '#000000', opacity: 0.45, blur: 0.3, distance: 0.04, angle: 90 };
+const softShadow = { color: '#000000', opacity: 0.62, blur: 0.3, distance: 0.04, angle: 90 };
 
 export const titleTemplates: Record<string, TemplateDef> = {
   clean: { intro: 1300, build(k) {
@@ -14,15 +14,15 @@ export const titleTemplates: Record<string, TemplateDef> = {
     k.shape(-w / 2, y - 0.3, w, 0.6, { at: 300, ms: 700 }, (g, { p }) => fillRound(g, (-w / 2) * p, y - 0.25, w * p, 0.5, 0.25, '#ffffff'));
   } },
   split: { intro: 1200, build(k) {
-    const a = k.text(0, { size: 9.5, font: 'font_sans_black', in: 'roll_in', at: 250, ms: 750, out: 'roll_out', style: { lineHeight: 1.25 } });
-    const b = k.text(1, { size: 9.5, font: 'font_sans_black', in: 'roll_in', at: 420, ms: 750, out: 'roll_out', color: '#43e6d0', style: { lineHeight: 1.25 } });
+    const a = k.text(0, { size: 9.5, font: 'font_sans_black', in: 'roll_in', at: 250, ms: 750, out: 'roll_out', style: { lineHeight: 1.25, shadow: softShadow } });
+    const b = k.text(1, { size: 9.5, font: 'font_sans_black', in: 'roll_in', at: 420, ms: 750, out: 'roll_out', color: '#43e6d0', style: { lineHeight: 1.25, shadow: softShadow } });
     const w = Math.max(a.w, b.w) + 4;
     a.y = -a.h / 2 - 1.4; b.y = b.h / 2 + 1.4;
     k.shape(-w / 2, -0.35, w, 0.7, { ms: 600 }, (g, { p }) => fillRound(g, (-w / 2) * p, -0.35, w * p, 0.7, 0, '#ffffff'));
   } },
   frame: { intro: 1500, build(k) {
     const a = k.text(0, { size: 10, font: 'font_serif_black', in: 'blur_in', at: 500, ms: 900, style: { letterSpacing: 0.12, shadow: softShadow } });
-    const b = k.text(1, { size: 2.9, font: 'font_montserrat', in: 'fade_in', at: 1000, ms: 500, style: { letterSpacing: 0.4, shadow: softShadow } });
+    const b = k.text(1, { size: 3.5, font: 'font_montserrat', in: 'fade_in', at: 1000, ms: 500, style: { letterSpacing: 0.4, shadow: softShadow } });
     b.y = a.h / 2 + b.h / 2 + 0.6;
     const w = Math.max(a.w, b.w) + 14, top = -a.h / 2 - 4, h = b.y + b.h / 2 + 4 - top;
     k.shape(-w / 2, top, w, h, { ms: 1100, easing: 'easeInOut' }, (g, { p }) => {
@@ -31,9 +31,9 @@ export const titleTemplates: Record<string, TemplateDef> = {
     });
   } },
   number: { intro: 1100, build(k) {
-    const n = k.text(0, { size: 20, font: 'font_archivo', in: 'slide_up_in', ms: 650, color: '#ffffff00', style: { strokes: [stroke('#ffd84a', 0.018)], maxWidth: null, lineHeight: 1 } });
-    const a = k.text(1, { size: 7.6, font: 'font_sans_black', in: 'roll_in', at: 300, ms: 700, maxWidth: 58, style: { align: 'left' } });
-    const b = k.text(2, { size: 3.1, in: 'fade_in', at: 600, ms: 500, color: '#e4e7ec', maxWidth: 58, style: { align: 'left', shadow: softShadow } });
+    const n = k.text(0, { size: 20, font: 'font_archivo', in: 'slide_up_in', ms: 650, color: '#ffffff00', style: { strokes: [stroke('#ffd84a', 0.026)], maxWidth: null, lineHeight: 1, shadow: softShadow } });
+    const a = k.text(1, { size: 7.6, font: 'font_sans_black', in: 'roll_in', at: 300, ms: 700, maxWidth: 58, style: { align: 'left', shadow: softShadow } });
+    const b = k.text(2, { size: 3.4, in: 'fade_in', at: 600, ms: 500, color: '#f2f4f7', maxWidth: 58, style: { align: 'left', shadow: softShadow } });
     n.x = -n.w / 2 - 3; a.x = a.w / 2 + 3; b.x = b.w / 2 + 3;
     const total = a.h + b.h + 0.8; a.y = -total / 2 + a.h / 2; b.y = total / 2 - b.h / 2;
     k.shape(-0.3, -8, 0.6, 16, { at: 150, ms: 600 }, (g, { p }) => fillRound(g, -0.3, -8 * p, 0.6, 16 * p, 0.3, '#ffd84a'));
@@ -41,7 +41,7 @@ export const titleTemplates: Record<string, TemplateDef> = {
   magazine: { intro: 1500, build(k) {
     const a = k.text(0, { size: 23, font: 'font_playfair', in: 'fade_in', ms: 1000, style: { bold: true, letterSpacing: -0.02, lineHeight: 1, shadow: { ...softShadow, opacity: 0.3 } } });
     const b = k.text(1, { size: 5, font: 'font_serif', in: 'rise_in', at: 500, ms: 800, style: { letterSpacing: 0.2, shadow: softShadow } });
-    const c = k.text(2, { size: 2.6, font: 'font_montserrat', in: 'fade_in', at: 900, ms: 500, style: { letterSpacing: 0.3, shadow: softShadow } });
+    const c = k.text(2, { size: 3.2, font: 'font_montserrat', in: 'fade_in', at: 900, ms: 500, style: { letterSpacing: 0.3, shadow: softShadow } });
     b.y = a.h / 2 + b.h / 2 - 1; c.y = -a.h / 2 - 1.6;
     const y = b.y + b.h / 2 + 1.4, w = b.w;
     k.shape(-w / 2, y, w, 0.3, { at: 800, ms: 700 }, (g, { p }) => line(g, (-w / 2) * p, y, (w / 2) * p, y, '#ffffff', 0.25));
@@ -91,17 +91,17 @@ export const titleTemplates: Record<string, TemplateDef> = {
   cinema: { intro: 2300, build(k) {
     const gold = { angle: 90, stops: [{ offset: 0, color: '#fff6dc' }, { offset: 0.5, color: '#e8c98a' }, { offset: 1, color: '#a97b3a' }] };
     const a = k.text(0, { size: 9.6, font: 'font_cinzel', in: 'spread_in', ms: 1900, out: 'blur_out', style: { letterSpacing: 0.18, bold: true, gradient: gold, shadow: { ...softShadow, opacity: 0.7 } } });
-    const b = k.text(1, { size: 5.2, font: 'font_serif', in: 'fade_in', at: 1000, ms: 900, style: { letterSpacing: 0.5, shadow: softShadow } });
-    const c = k.text(2, { size: 2.5, font: 'font_serif', in: 'fade_in', at: 1500, ms: 800, color: '#d8d2c4', style: { letterSpacing: 0.3, shadow: softShadow } });
+    const b = k.text(1, { size: 5.8, font: 'font_serif', in: 'fade_in', at: 1000, ms: 900, style: { letterSpacing: 0.5, shadow: softShadow } });
+    const c = k.text(2, { size: 3.3, font: 'font_serif', in: 'fade_in', at: 1500, ms: 800, color: '#f1ead8', style: { letterSpacing: 0.24, bold: true, shadow: softShadow } });
     b.y = a.h / 2 + b.h / 2 + 3.4; c.y = b.y + b.h / 2 + c.h / 2 + 0.8;
     const y = a.h / 2 + 1.4, w = Math.min(a.w * 0.8, 60);
     k.shape(-w / 2, y - 0.2, w, 0.4, { at: 600, ms: 1300 }, (g, { p }) => { g.globalAlpha = p; fillRound(g, (-w / 2) * p, y - 0.12, w * p, 0.24, 0, hGradient(g, -w / 2, w / 2, '#e8c98a00', '#f3dcab', '#e8c98a00')); });
   } },
   documentary: { intro: 1500, build(k) {
     const a = k.text(0, { size: 10.5, font: 'font_serif_black', in: 'blur_in', at: 400, ms: 1000, style: { letterSpacing: 0.1, align: 'left', shadow: softShadow } });
-    const b = k.text(1, { size: 3.3, font: 'font_serif', in: 'fade_in', at: 900, ms: 600, color: '#e9e4d8', style: { letterSpacing: 0.16, align: 'left', shadow: softShadow } });
+    const b = k.text(1, { size: 4, font: 'font_serif', in: 'fade_in', at: 900, ms: 600, color: '#f6f1e6', style: { letterSpacing: 0.16, align: 'left', shadow: softShadow } });
     const h = a.h + b.h + 1; a.x = a.w / 2; b.x = b.w / 2; a.y = -h / 2 + a.h / 2; b.y = h / 2 - b.h / 2;
-    k.shape(-4, -h / 2, 0.7, h, { ms: 700 }, (g, { p }) => fillRound(g, -4, -h / 2, 0.7, h * p, 0, '#c43a2b'));
+    k.shape(-4, -h / 2, 0.7, h, { ms: 700 }, (g, { p }) => fillRound(g, -4, -h / 2, 1, h * p, 0, '#f4523f'));
   } },
   countdown: { intro: 0, build(k) {
     const from = Math.max(1, Math.min(10, parseInt(k.slot(0), 10) || 3)), r = 21;

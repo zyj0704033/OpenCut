@@ -3,7 +3,8 @@ import { ChevronDown, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { importFiles, pickFiles } from '@/app/import.ts';
 import { editor, markRecent, useEditor, useUi } from '@/store';
-import { Button, Empty, PopoverButton, SearchInput } from '@/ui';
+import { Button, Empty, PopoverButton, SearchInput, toast } from '@/ui';
+import { isFontReadable } from '../text/fonts.ts';
 import css from './content.module.css';
 import { drawFontName, enqueue } from './thumb.ts';
 
@@ -26,7 +27,7 @@ function List({ value, onPick }: { value: string; onPick(id: string): void }) {
   const recent = recents.map((id) => all.find((r) => r.id === id)).filter((r) => r !== undefined).slice(0, 5), q = text.trim().toLowerCase();
   const groups: [string, Entry[]][] = q ? [['', [...own.filter((f) => f.name.toLowerCase().includes(q)), ...(catalog.search({ kind: 'font', text: q }) as FontResource[]).map(entry)]]]
     : [['我的字体', own], ['最近使用', recent.map(entry)], ...catalog.categories('font').map((c): [string, Entry[]] => [c, all.filter((r) => r.category === c).map(entry)])];
-  const add = async () => { const files = await pickFiles({ accept: '.ttf,.otf,.woff,.woff2', multiple: true }); if (!files.length) return; const ids = await importFiles(files, { folder: '字体' }); if (ids[0]) onPick(ids[0]); };
+  const add = async () => { const files = await pickFiles({ accept: '.ttf,.otf,.woff,.woff2', multiple: true }); if (!files.length) return; const ok = await Promise.all(files.map(isFontReadable)), bad = files.filter((_, i) => !ok[i]); if (bad.length) toast.error(`${bad.map((f) => `「${f.name}」`).join('')}不是可用的字体文件`); const good = files.filter((_, i) => ok[i]); if (!good.length) return; const ids = await importFiles(good, { folder: '字体' }); if (ids[0]) onPick(ids[0]); };
   let marked = false;
   return (
     <div className={css.fontPicker}>
@@ -41,7 +42,7 @@ function List({ value, onPick }: { value: string; onPick(id: string): void }) {
 }
 /** 字体选择：每个字体用自身显示，点选后浮层保持打开便于连续试 */
 export function FontPicker({ value, onPick }: { value: string; onPick(id: string): void }) {
-  const name = useEditor((s) => catalog.getOf('font', value)?.name ?? s.draft.assets[value]?.name ?? '未知字体');
+  const name = useEditor((s) => catalog.getOf('font', value)?.name ?? s.draft.assets[value]?.name.replace(/\.\w+$/, '') ?? '未知字体');
   return (
     <PopoverButton label="选择字体" placement="bottom-end" button={({ ref, open, toggle }) => <button ref={ref} type="button" className={css.fontButton} aria-label="字体" aria-haspopup="listbox" aria-expanded={open} onClick={toggle}><span>{name}</span><ChevronDown size={13} /></button>}>
       {() => <List value={value} onPick={(id) => { onPick(id); if (catalog.get(id)) markRecent(id); }} />}

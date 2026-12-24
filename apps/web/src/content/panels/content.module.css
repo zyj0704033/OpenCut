@@ -83,3 +83,5 @@
 .library canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
 .slotRemove { position: absolute; top: 4px; right: 4px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: rgb(0 0 0 / 0.65); color: #fff; }
 .slotRemove:hover { background: var(--danger); }
+/* 与关键帧开关同宽，让各行滑杆对齐 */
+.keyGap { width: 38px; flex: none; }

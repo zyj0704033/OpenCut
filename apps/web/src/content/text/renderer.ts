@@ -73,6 +73,8 @@ export class TextRenderer {
       };
     }
     const l = layout!, highlight = clip.caption?.highlight ? clip.caption : null, moving = animations.length > 0;
+    // 字号、间距等带关键帧时每帧都不同，用轮换位图，不逐帧占缓存
+    const changing = Object.keys(clip.keyframes).some((path) => path.startsWith('text.'));
     let states: GlyphState[] | null = null, state = 'rest';
     const block: BlockState = { backgroundAlpha: 1, whole: restState() };
     if (moving || highlight) states = l.glyphs.map(restState);
@@ -84,6 +86,6 @@ export class TextRenderer {
     for (const a of animations) applyAnimation(a, l, states!, block);
     if (moving) state += animations.map((a) => `|${a.ref.resourceId}|${a.progress}|${a.elapsedMs}|${JSON.stringify(a.ref.params)}`).join('');
     const reach = animationReach(animations.map((a) => a.ref.resourceId), l.size, l.width, l.height), pad = textPadding(l) + (highlight && !moving ? l.size * 0.4 : 0), most = draft.canvas.width;
-    return { ...scene, padX: pad + Math.min(reach.x, most), padY: pad + Math.min(reach.y, most), state: `${scene.key}|${state}`, still: !moving, paint: (g, surface) => paintText(g, surface, l, states, block) };
+    return { ...scene, padX: pad + Math.min(reach.x, most), padY: pad + Math.min(reach.y, most), state: `${scene.key}|${state}`, still: !moving && !changing, paint: (g, surface) => paintText(g, surface, l, states, block) };
   }
 }

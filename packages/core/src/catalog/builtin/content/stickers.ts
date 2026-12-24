@@ -27,7 +27,7 @@ export const stickerResources: StickerResource[] = [
   ...group('指示', [
     ['arrow_bounce', '跳动箭头', '向下的粗箭头上下跳动，指向重点，可换颜色', '箭头 指示 重点 向下', { color: RED, size: 0.24 }], ['arrow_sketch', '手绘箭头', '向右的手绘箭头逐笔画出，可换颜色', '箭头 手绘 指示', { color: RED }],
     ['arrow_curve', '弯箭头', '手绘弯曲箭头，可换颜色', '箭头 手绘 弯曲 指示', { color: RED }], ['circle_sketch', '手绘圈', '手绘圆圈圈出重点，可换颜色', '圈 重点 标注 手绘', { color: RED }],
-    ['underline_sketch', '手绘下划线', '两笔手绘下划线，强调文字，可换颜色', '下划线 重点 手绘', { aspect: 5, size: 0.12, color: RED }], ['cross_sketch', '打叉', '手绘红叉，表示错误，可换颜色', '错误 叉 否定 不行', { color: RED, size: 0.24 }],
+    ['underline_sketch', '手绘下划线', '一笔刷出的粗下划线，强调文字，可换颜色', '下划线 重点 手绘', { aspect: 5, size: 0.12, color: RED }], ['cross_sketch', '打叉', '手绘红叉，表示错误，可换颜色', '错误 叉 否定 不行', { color: RED, size: 0.24 }],
     ['check_sketch', '打勾', '手绘对勾，表示正确，可换颜色', '正确 对勾 完成 可以', { color: '#21c45d', size: 0.24 }], ['burst_lines', '强调线', '向上散开的短线，突出下方主体，可换颜色', '强调 线条 注意 漫画', { color: '#ffd23d', size: 0.24 }],
     ['hand_click', '手指点击', '手指点一下并出现波纹', '点击 手指 按钮 引导'], ['target', '瞄准框', '准星框锁定目标，可换颜色', '瞄准 锁定 目标 框选', { color: RED }],
     ['magnifier', '放大镜', '放大镜来回移动', '搜索 放大 查找 细节'], ['exclaim', '感叹号', '跳动的粗感叹号，可换颜色', '注意 警告 惊讶', { color: '#ff3b30', size: 0.26 }],
@@ -71,6 +71,6 @@ export const stickerResources: StickerResource[] = [
   ]),
   ...group('边框', [
     ['viewfinder', '取景框', '相机取景框，红点闪烁', '相机 录制 边框 vlog', FULL], ['film_frame', '胶片边框', '黑色胶片齿孔边框', '胶片 复古 边框 电影', { ...FULL, still: true }], ['polaroid', '拍立得', '拍立得白边相框，中间透明', '相框 照片 复古', { size: 0.8, still: true }], ['neon_frame', '霓虹边框', '流动变色的霓虹灯框', '霓虹 边框 夜晚 派对', FULL],
-    ['comic_frame', '漫画分镜', '不规则白边与网点的漫画格', '漫画 边框 分镜', { ...FULL, still: true }], ['floral_frame', '花环边框', '对角花束与细线框', '花 婚礼 边框 浪漫', FULL], ['heart_frame', '爱心花环', '小爱心排成的心形框', '爱心 边框 浪漫', { size: 0.8 }], ['tape', '和纸胶带', '半透明斜纹胶带', '胶带 手账 装饰', { aspect: 4.4, size: 0.09, still: true }], ['divider', '花纹分隔线', '两侧展开的花纹线，可换颜色', '分隔线 装饰 优雅', { aspect: 3.8, size: 0.12, color: '#ffffff' }],
+    ['comic_frame', '漫画分镜', '不规则白边与网点的漫画格', '漫画 边框 分镜', { ...FULL, still: true }], ['floral_frame', '花环边框', '对角花束与细线框', '花 婚礼 边框 浪漫', FULL], ['heart_frame', '爱心花环', '小爱心排成的心形框', '爱心 边框 浪漫', { size: 0.8 }], ['tape', '和纸胶带', '半透明的爱心波点胶带，可换颜色', '胶带 手账 装饰', { aspect: 4.4, size: 0.09, still: true, color: '#ffc2cf' }], ['divider', '花纹分隔线', '两侧展开的花纹线，可换颜色', '分隔线 装饰 优雅', { aspect: 3.8, size: 0.12, color: '#ffffff' }],
   ]),
 ];

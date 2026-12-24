@@ -3,7 +3,7 @@ import { ease } from '@opencut/core';
 import { around, fillRound, hGradient, line, shade, type Kit, type TemplateDef, type TextNode } from './kit.ts';
 
 const stroke = (color: string, width: number) => ({ color, width, opacity: 1 });
-const softShadow = { color: '#000000', opacity: 0.5, blur: 0.3, distance: 0.04, angle: 90 };
+const softShadow = { color: '#000000', opacity: 0.62, blur: 0.3, distance: 0.04, angle: 90 };
 /** 文字左对齐到 x */
 const left = (n: TextNode, x: number, y: number) => { n.x = x + n.w / 2; n.y = y; };
 const back = (t: number) => ease('backOut', Math.max(0, Math.min(1, t)));
@@ -18,8 +18,8 @@ function bubble(g: Canvas2D, x: number, y: number, w: number, h: number, r: numb
 
 export const barTemplates: Record<string, TemplateDef> = {
   lower_name: { intro: 900, build(k) {
-    const a = k.text(0, { size: 6.2, font: 'font_sans_black', in: 'roll_in', at: 280, ms: 500, color: '#10131a' });
-    const b = k.text(1, { size: 3.4, in: 'slide_left_in', at: 480, ms: 450, style: { bold: true, letterSpacing: 0.08 } });
+    const a = k.text(0, { size: 7.4, font: 'font_sans_black', in: 'roll_in', at: 280, ms: 500, color: '#10131a' });
+    const b = k.text(1, { size: 4, in: 'slide_left_in', at: 480, ms: 450, style: { bold: true, letterSpacing: 0.08 } });
     const wa = a.w + 7, wb = b.w + 7, ha = a.h + 1.8, hb = b.h + 1.8; left(a, 3.5, 0); left(b, 3.5, ha / 2 + hb / 2);
     k.shape(0, -ha / 2, wa, ha, { ms: 450 }, (g, { p }) => fillRound(g, 0, -ha / 2, wa * p, ha, 0, '#ffffff'), a);
     k.shape(0, ha / 2, wb, hb, { at: 220, ms: 450 }, (g, { p }) => fillRound(g, 0, ha / 2, wb * p, hb, 0, hGradient(g, 0, wb, '#1b6dff', '#22b8ff')), a);
@@ -37,10 +37,12 @@ export const barTemplates: Record<string, TemplateDef> = {
     k.shape(0, -h / 2, tw, h, { ms: 320 }, (g, { p }) => { fillRound(g, 0, -h / 2, tw * p, h, 0, '#d81e2c'); }, tag);
   } },
   lower_line: { intro: 900, build(k) {
-    const a = k.text(0, { size: 6.4, font: 'font_sans', in: 'slide_left_in', at: 280, ms: 500, style: { bold: true, letterSpacing: 0.08, shadow: softShadow } });
-    const b = k.text(1, { size: 3.3, in: 'slide_left_in', at: 420, ms: 500, color: '#e6e9ef', style: { letterSpacing: 0.12, shadow: softShadow } });
+    const a = k.text(0, { size: 7.4, font: 'font_sans', in: 'slide_left_in', at: 280, ms: 500, style: { bold: true, letterSpacing: 0.08, shadow: softShadow } });
+    const b = k.text(1, { size: 3.9, in: 'slide_left_in', at: 420, ms: 500, color: '#e6e9ef', style: { letterSpacing: 0.12, shadow: softShadow } });
     const h = a.h + b.h + 0.6; left(a, 2.6, -h / 2 + a.h / 2); left(b, 2.6, h / 2 - b.h / 2);
-    k.shape(0, -h / 2, 0.55, h, { ms: 450 }, (g, { p }) => fillRound(g, 0, (-h / 2) * p, 0.55, h * p, 0.27, '#ffffff'), a);
+    k.shape(0, -h / 2, 0.55, h, { ms: 450 }, (g, { p }) => { const l = g.createLinearGradient(0, -h / 2, 0, h / 2); l.addColorStop(0, '#ffd23d'); l.addColorStop(1, '#ff5a5f'); g.shadowColor = '#00000080'; shade(g, 8); fillRound(g, 0, (-h / 2) * p, 0.9, h * p, 0.45, l); }, a);
+    // 名字下方向右伸展、渐隐的细线
+    const wide = Math.max(a.w, b.w) + 8; k.shape(0, h / 2 + 1, wide, 0.4, { at: 350, ms: 800 }, (g, { p }) => fillRound(g, 0, h / 2 + 1.2, wide * p, 0.28, 0, hGradient(g, 0, wide, '#ff5a5f', '#ffffffaa', '#ffffff00')));
   } },
   lower_social: { intro: 1000, build(k) {
     const a = k.text(0, { size: 4.6, font: 'font_sans', in: 'fade_in', at: 350, ms: 350, color: '#15171c', style: { bold: true } });
@@ -60,7 +62,7 @@ export const barTemplates: Record<string, TemplateDef> = {
   } },
   lower_location: { intro: 1000, build(k) {
     const a = k.text(0, { size: 5.6, font: 'font_sans', in: 'wipe_in', at: 420, ms: 550, style: { bold: true, letterSpacing: 0.04, shadow: softShadow } });
-    const b = k.text(1, { size: 2.7, font: 'font_space_mono', in: 'typewriter', at: 750, ms: 700, color: '#ffe9d6', style: { shadow: softShadow } });
+    const b = k.text(1, { size: 3.3, font: 'font_space_mono', in: 'typewriter', at: 750, ms: 700, color: '#ffe9d6', style: { shadow: softShadow } });
     const h = a.h + b.h + 0.4; left(a, 9, -h / 2 + a.h / 2); left(b, 9, h / 2 - b.h / 2);
     k.shape(0, -6, 6, 12, { ms: 650 }, (g, { t, p }) => {
       const q = ease('bounceOut', span(t, 0, 650)), y = 5 - (1 - q) * 22;
@@ -72,7 +74,7 @@ export const barTemplates: Record<string, TemplateDef> = {
   } },
   lower_hud: { intro: 800, build(k) {
     const a = k.text(0, { size: 6, font: 'font_sans', in: 'fade_in', at: 350, ms: 450, style: { bold: true, letterSpacing: 0.15, shadow: softShadow } });
-    const b = k.text(1, { size: 3, font: 'font_space_mono', in: 'typewriter', at: 500, ms: 700, style: { shadow: softShadow } });
+    const b = k.text(1, { size: 3.5, font: 'font_space_mono', in: 'typewriter', at: 500, ms: 700, style: { shadow: softShadow } });
     const w = Math.max(a.w, b.w) + 16, h = a.h + b.h + 13; a.y = -b.h / 2 + 1; b.y = a.y + a.h / 2 + b.h / 2 + 0.6;
     k.shape(-w / 2, -h / 2, w, h, { ms: 450 }, (g, { p, t }) => {
       const s = 1.12 - 0.12 * p; g.globalAlpha = p; g.scale(s, s); g.lineCap = 'square'; g.shadowColor = '#00000088'; shade(g, 6);
@@ -154,7 +156,7 @@ export const barTemplates: Record<string, TemplateDef> = {
     }, a);
   } },
   bubble_label: { intro: 900, build(k) {
-    const a = k.text(0, { size: 4.6, in: 'fade_in', at: 560, ms: 350, style: { bold: true } }), w = a.w + 7, h = a.h + 2.6, x0 = 14, y0 = -7;
+    const a = k.text(0, { size: 5.4, in: 'fade_in', at: 560, ms: 350, style: { bold: true } }), w = a.w + 7, h = a.h + 2.6, x0 = 14, y0 = -7;
     left(a, x0 + 3.5, y0);
     k.shape(-3, y0 - h / 2, x0 + w + 3, h / 2 - y0 + 3, { ms: 850, easing: 'linear' }, (g, { t, p }) => {
       const out = Math.min(1, p * 3), pulse = (t % 1500) / 1500; g.globalAlpha = out;

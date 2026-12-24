@@ -62,7 +62,9 @@ export function projectTemplateCalls(t: ProjectTemplateResource, draft: Draft, m
       ...place, ...span(x.at, x.beats), x: x.x ?? 0, y: x.y ?? 0, scale: x.scale ?? 1,
       ...(x.template ? { templateId: x.template, templateSlots: x.slots ?? [] } : { content: x.content ?? '', style: { fontSize: x.size ?? 8, ...(x.font ? { fontId: x.font } : {}), ...(x.vertical ? { direction: 'vertical' as const, align: 'left' as const } : {}) }, ...(x.style ? { presetId: x.style } : {}) }),
     }));
-    for (const [slot, id] of [['in', x.enter], ['out', x.exit], ['loop', x.loop]] as const) if (id) push({ name: 'set_animation', params: { clipIds: [`$${index}.clipId`], slot, resourceId: id } });
+    // 逐拍闪过的短字，进出场只占三分之一，留出看清的时间
+    const { durationMs: shown } = span(x.at, x.beats), short = (slot: string) => (slot !== 'loop' && shown < 900 ? { durationMs: Math.round(shown / 3) } : {});
+    for (const [slot, id] of [['in', x.enter], ['out', x.exit], ['loop', x.loop]] as const) if (id) push({ name: 'set_animation', params: { clipIds: [`$${index}.clipId`], slot, resourceId: id, ...short(slot) } });
   }
   const audio = (id: string, from: number, o: { volume: number; sourceStartMs?: number; durationMs?: number; fadeOutMs?: number }) => {
     const r = audioOf(catalog, id); if (!r) throw new Error(`没有音频 ${id}`);

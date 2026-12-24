@@ -9,33 +9,43 @@ interface SynthOptions {
   /** 截止频率：基频的倍数，加上固定赫兹 */
   cutoff: number; base?: number; q?: number; env?: number; ea?: number; ed?: number;
   vib?: number; vibRate?: number; glide?: number; drive?: number;
+  /** 合奏：每个声部各有自己的颤音速度、相位、音准漂移和起音先后，不再像一台合成器 */
+  ensemble?: boolean;
+  /** 弓毛擦弦声；起音最明显 */ bow?: number;
+  /** 琴体共鸣 */ body?: [freq: number, q: number, gainDb: number][];
 }
 /** 通用减法合成器：铺底、主奏、贝斯、铜管、弦乐都由它配出 */
 export const synth = (o: SynthOptions): Instrument => ({ midi, dur, vel, from, seed }) => {
   const n = Math.ceil((dur + o.r * 1.5) * SR), out = new Float32Array(n), f0 = hz(midi), start = from !== undefined && o.glide ? hz(from) : f0, random = rng(seed), voices = o.voices ?? 1;
   const phase = Array.from({ length: voices }, () => random()), ratio = Array.from({ length: voices }, (_, i) => 2 ** (((voices > 1 ? i / (voices - 1) - 0.5 : 0) * (o.detune ?? 12)) / 1200)), tri = new Float64Array(voices), filter = new Svf(), norm = 1 / Math.sqrt(voices);
+  const own = o.ensemble ? Array.from({ length: voices }, () => ({ rate: 0.86 + random() * 0.28, at: random() * TAU, drift: (random() - 0.5) * 0.0024, late: random() * 0.03, level: 0.8 + random() * 0.4 })) : null, wobble = new Float64Array(voices).fill(1);
+  const scrape = new Svf(); scrape.set(Math.min(6500, 1800 + f0 * 2), 0.8);
   let sub = random(), freq = f0;
   for (let i = 0; i < n; i++) {
     const t = i / SR;
     if ((i & 15) === 0) {
       freq = o.glide && start !== f0 ? f0 * (start / f0) ** Math.exp(-t / o.glide) : f0;
-      if (o.vib) freq *= 1 + o.vib * Math.min(1, t / 0.35) * Math.sin(TAU * (o.vibRate ?? 5.4) * t);
+      const depth = (o.vib ?? 0) * Math.min(1, Math.max(0, t - 0.08) / 0.35);
+      if (own) for (let v = 0; v < voices; v++) { const p = own[v]!; wobble[v] = 1 + depth * Math.sin(TAU * (o.vibRate ?? 5.4) * p.rate * t + p.at) + p.drift * Math.sin(t * 1.7 + p.at); }
+      else freq *= 1 + depth * Math.sin(TAU * (o.vibRate ?? 5.4) * t);
       const e = adsr(t, dur, o.ea ?? 0.002, o.ed ?? o.d, 0, o.r) * (o.env ?? 0) * (0.5 + vel * 0.5);
-      filter.set((f0 * o.cutoff + (o.base ?? 0)) * 2 ** e, o.q ?? 0.8);
+      filter.set((f0 * o.cutoff + (o.base ?? 0)) * (0.66 + vel * 0.44) * 2 ** e, o.q ?? 0.8);
     }
     let x = 0;
     for (let v = 0; v < voices; v++) {
-      const dt = (freq * ratio[v]!) / SR; let p = phase[v]! + dt; if (p >= 1) p -= 1; phase[v] = p;
-      if (o.osc === 'saw') x += 2 * p - 1 - blep(p, dt);
+      const dt = (freq * ratio[v]! * wobble[v]!) / SR, gain = own ? own[v]!.level * Math.min(1, Math.max(0, t - own[v]!.late) / 0.02) : 1; let p = phase[v]! + dt; if (p >= 1) p -= 1; phase[v] = p;
+      if (o.osc === 'saw') x += (2 * p - 1 - blep(p, dt)) * gain;
       else if (o.osc === 'sine') x += Math.sin(TAU * p);
       else { const w = o.pulse ?? 0.5; let q = p + 1 - w; if (q >= 1) q -= 1; const s = (p < w ? 1 : -1) + blep(p, dt) - blep(q, dt); if (o.osc === 'square') x += s - (2 * w - 1); else { tri[v] = tri[v]! * 0.9995 + s * dt * 4; x += tri[v]!; } }
     }
     x *= norm;
     if (o.sub) { sub += (freq * 0.5) / SR; if (sub >= 1) sub -= 1; x += Math.sin(TAU * sub) * o.sub; }
     if (o.noise) x += (random() * 2 - 1) * o.noise;
+    if (o.bow) { scrape.run(random() * 2 - 1); x += scrape.band * o.bow * (0.35 + 2.2 * Math.exp(-t / 0.05)); }
     filter.run(x);
     out[i] = filter.low * adsr(t, dur, o.a, o.d, o.s, o.r) * vel;
   }
+  for (const [freq, q, gain] of o.body ?? []) peak(out, freq, q, gain);
   if (o.drive) saturate(out, o.drive);
   return out;
 };
@@ -76,7 +86,7 @@ export const string = (o: { ring: number; bright: number; pick?: number; body?: 
 
 /** 钢琴：带非谐性的分音叠加，两段衰减，三弦微失谐 */
 export const piano = (soft = 0): Instrument => ({ midi, dur, vel, seed }) => {
-  const f = hz(midi), life = Math.min(9, 5.5 * (220 / f) ** 0.45), n = Math.ceil(Math.min(dur + 0.45, life) * SR), out = new Float32Array(n), random = rng(seed + midi), B = 0.00035 * (f / 261) ** 1.3, count = Math.min(18, Math.floor(9000 / f)), hard = (0.25 + vel * 0.75) * (1 - soft * 0.55);
+  const f = hz(midi), life = Math.min(9, 5.5 * (220 / f) ** 0.45), n = Math.ceil(Math.min(dur + 0.45, life) * SR), out = new Float32Array(n), random = rng(seed + midi), B = 0.00035 * (f / 261) ** 1.3, count = Math.min(f < 150 ? 34 : 22, Math.floor(9500 / f)), hard = (0.25 + vel * 0.75) * (1 - soft * 0.55);
   for (let k = 1; k <= Math.max(1, count); k++) {
     const fk = f * k * Math.sqrt(1 + B * k * k), amp = (k ** -(1.75 - hard * 0.85)) * (0.55 + 0.45 * Math.abs(Math.sin(Math.PI * k * 0.123))) * (fk > 6500 ? 0.3 : 1), fast = life * 0.12 / (1 + k * 0.22), slow = life * 0.42 / (1 + k * 0.32);
     for (const cents of k < 7 ? [-0.7, 0.8] : [0]) {
@@ -114,6 +124,7 @@ export const choir: Instrument = (note) => {
 /** 失真电吉他强力和弦 */
 export const powerGuitar: Instrument = (n) => { const a = string({ ring: 5, bright: 0.75, pick: 0.12, r: 0.06 }), out = a(n), five = a({ ...n, midi: n.midi + 7, seed: n.seed + 1 }), eight = a({ ...n, midi: n.midi + 12, seed: n.seed + 2 }); for (let i = 0; i < out.length; i++) out[i] = out[i]! + (five[i] ?? 0) * 0.8 + (eight[i] ?? 0) * 0.5; peak(out, 700, 0.8, 5); saturate(out, 9); lowpass(out, 3800, 0.8); lowpass(out, 5200); peak(out, 180, 1, 2); for (let i = 0; i < out.length; i++) out[i]! *= 0.4 * n.vel; return out; };
 
+const VIOLIN_BODY: [number, number, number][] = [[290, 3, 4], [480, 3, 3], [1050, 1.6, -4], [2700, 1.4, 5]], CELLO_BODY: [number, number, number][] = [[105, 3, 4], [220, 2.5, 3], [900, 1.4, -4], [2100, 1.6, 3]];
 const GUITAR_BODY: [number, number, number][] = [[105, 2.4, 6], [210, 2, 4], [420, 1.6, 2], [2600, 1.2, 2]];
 export const instruments = {
   piano: piano(), softPiano: piano(1),
@@ -126,8 +137,8 @@ export const instruments = {
   synthBass: synth({ osc: 'saw', sub: 0.8, a: 0.003, d: 0.25, s: 0.6, r: 0.06, cutoff: 2, base: 60, q: 1.3, env: 2, ed: 0.18, drive: 1.4 }), acid: synth({ osc: 'square', a: 0.003, d: 0.2, s: 0.4, r: 0.05, cutoff: 2, base: 80, q: 4, env: 3, ed: 0.16, drive: 1.5, glide: 0.03 }),
   sub: synth({ osc: 'sine', a: 0.006, d: 0.3, s: 0.9, r: 0.09, cutoff: 12, base: 200, drive: 1.5 }), eight: (n: Note) => { const g = synth({ osc: 'sine', a: 0.002, d: 1.6, s: 0.35, r: 0.18, cutoff: 14, base: 300, glide: 0.05, drive: 2.4 }); return g({ ...n, from: n.from ?? n.midi + 9 }); },
   pad: synth({ osc: 'saw', voices: 5, detune: 22, a: 0.5, d: 1, s: 0.85, r: 1, cutoff: 3, base: 350, vib: 0.002, vibRate: 0.7 }), warm: synth({ osc: 'tri', voices: 3, detune: 14, a: 0.35, d: 1, s: 0.9, r: 0.9, cutoff: 4, base: 300 }), glass: synth({ osc: 'square', pulse: 0.32, voices: 4, detune: 18, a: 0.8, d: 1, s: 0.8, r: 1.4, cutoff: 3, base: 500, env: 0.8, ea: 0.9, ed: 2 }),
-  strings: synth({ osc: 'saw', voices: 6, detune: 24, a: 0.16, d: 0.6, s: 0.88, r: 0.45, cutoff: 5, base: 900, vib: 0.0035, vibRate: 5.2 }), spicc: synth({ osc: 'saw', voices: 5, detune: 20, a: 0.012, d: 0.16, s: 0.2, r: 0.12, cutoff: 5, base: 900, env: 1, ed: 0.1, noise: 0.04 }), cello: synth({ osc: 'saw', voices: 3, detune: 10, a: 0.11, d: 0.5, s: 0.88, r: 0.32, cutoff: 5, base: 450, vib: 0.006, vibRate: 5, glide: 0.03 }), violin: synth({ osc: 'saw', voices: 2, detune: 7, a: 0.09, d: 0.4, s: 0.9, r: 0.25, cutoff: 5, base: 1200, vib: 0.008, vibRate: 5.7, glide: 0.03 }),
-  brass: synth({ osc: 'saw', voices: 4, detune: 14, a: 0.035, d: 0.35, s: 0.7, r: 0.14, cutoff: 1.6, base: 350, env: 2.3, ea: 0.05, ed: 0.5, vib: 0.003 }), horn: synth({ osc: 'saw', voices: 4, detune: 12, a: 0.1, d: 0.6, s: 0.8, r: 0.4, cutoff: 1.5, base: 250, env: 1.4, ea: 0.14, ed: 1, vib: 0.003 }),
+  strings: synth({ osc: 'saw', voices: 8, detune: 17, a: 0.16, d: 0.6, s: 0.88, r: 0.5, cutoff: 4.5, base: 1100, vib: 0.005, vibRate: 5.3, ensemble: true, bow: 0.05, body: VIOLIN_BODY }), spicc: synth({ osc: 'saw', voices: 6, detune: 16, a: 0.01, d: 0.16, s: 0.2, r: 0.14, cutoff: 4.5, base: 900, env: 1.1, ed: 0.1, ensemble: true, bow: 0.3, body: CELLO_BODY }), cello: synth({ osc: 'saw', voices: 4, detune: 9, a: 0.1, d: 0.5, s: 0.88, r: 0.34, cutoff: 5, base: 600, vib: 0.007, vibRate: 5, glide: 0.035, ensemble: true, bow: 0.08, body: CELLO_BODY }), violin: synth({ osc: 'saw', voices: 3, detune: 6, a: 0.085, d: 0.4, s: 0.9, r: 0.28, cutoff: 4.5, base: 1500, vib: 0.0095, vibRate: 5.8, glide: 0.035, ensemble: true, bow: 0.09, body: VIOLIN_BODY }),
+  brass: synth({ osc: 'saw', voices: 4, detune: 14, a: 0.035, d: 0.35, s: 0.7, r: 0.14, cutoff: 1.6, base: 350, env: 2.3, ea: 0.05, ed: 0.5, vib: 0.003, ensemble: true, body: [[600, 1.5, 3], [1300, 1.6, 3]] }), horn: synth({ osc: 'saw', voices: 4, detune: 12, a: 0.1, d: 0.6, s: 0.8, r: 0.4, cutoff: 1.5, base: 250, env: 1.4, ea: 0.14, ed: 1, vib: 0.0035, ensemble: true, body: [[380, 1.6, 4]] }),
   lead: synth({ osc: 'saw', voices: 3, detune: 14, a: 0.008, d: 0.3, s: 0.75, r: 0.14, cutoff: 6, base: 900, q: 1.1, env: 1, vib: 0.004, glide: 0.03 }), softLead: synth({ osc: 'tri', voices: 2, detune: 8, a: 0.02, d: 0.3, s: 0.8, r: 0.18, cutoff: 7, base: 400, vib: 0.005, glide: 0.04 }), superSaw: synth({ osc: 'saw', voices: 7, detune: 34, a: 0.008, d: 0.4, s: 0.8, r: 0.18, cutoff: 9, base: 1800 }),
   pluck: synth({ osc: 'saw', voices: 3, detune: 16, a: 0.002, d: 0.22, s: 0.05, r: 0.16, cutoff: 2, base: 200, env: 3.4, ed: 0.16, q: 1.1 }), stab: synth({ osc: 'saw', voices: 5, detune: 20, a: 0.003, d: 0.25, s: 0.15, r: 0.14, cutoff: 3, base: 400, env: 2, ed: 0.2 }), organ: synth({ osc: 'square', voices: 2, detune: 5, sub: 0.7, a: 0.008, d: 0.1, s: 0.95, r: 0.06, cutoff: 5, base: 500 }),
   square: synth({ osc: 'square', pulse: 0.25, a: 0.002, d: 0.12, s: 0.7, r: 0.04, cutoff: 40, base: 4000, vib: 0.004 }), square50: synth({ osc: 'square', a: 0.002, d: 0.1, s: 0.55, r: 0.03, cutoff: 40, base: 4000 }), triBass: synth({ osc: 'tri', a: 0.002, d: 0.2, s: 0.9, r: 0.03, cutoff: 20, base: 2000 }),

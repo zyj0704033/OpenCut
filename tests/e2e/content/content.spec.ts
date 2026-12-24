@@ -1,4 +1,6 @@
 import { call, type TextClip } from '@opencut/core';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test } from '../../support/app.ts';
 import type { Page } from '@playwright/test';
 
@@ -112,4 +114,68 @@ test('成片模板：放入素材后生成可编辑时间线，一步撤销', as
   expect(await inked(page, 2500)).toBeGreaterThan(0.3);
   await page.evaluate(() => window.opencut.editor.undo());
   expect((await page.evaluate(clips)).length).toBe(0);
+});
+
+const FONT = join(import.meta.dirname, '../../../apps/web/public/content/fonts/press-start-2p/1.woff2');
+test('导入自己的字体：立即生效、重开草稿仍在，损坏的文件给出提示', async ({ app, page }) => {
+  await app.newProject();
+  await app.run(call('add_text', { content: 'WIDE', atMs: 0, style: { fontSize: 20 } }));
+  const id = (await firstText(page)).id;
+  await page.evaluate((x) => window.opencut.stores.editor.setState({ selectedClipIds: [x] }), id);
+  // 像素字体比默认字体宽得多，用排版宽度判断是否真的换上了
+  const width = () => page.evaluate(() => { const d = window.opencut.draft(), c = d.tracks.flatMap((t) => t.clips).find((x) => x.type === 'text')!; return window.opencut.services().content.measure(d, c as never).width; });
+  await expect(page.getByTestId('selection-box')).toBeVisible();
+  const boxBefore = (await page.getByTestId('selection-box').boundingBox())!.width;
+  const before = await width(), look = () => page.evaluate(async () => [...new Uint8Array(await (await window.opencut.capture(1000, 180)).arrayBuffer())].reduce((h, b) => (h * 31 + b) | 0, 7)), was = await look();
+  await inspector(page).getByRole('button', { name: '字体', exact: true }).click();
+  const choose = async (files: { name: string; mimeType: string; buffer: Buffer }[]) => { const waiting = page.waitForEvent('filechooser'); await page.getByRole('button', { name: '导入字体文件' }).click(); await (await waiting).setFiles(files); };
+  await choose([{ name: '坏字体.ttf', mimeType: 'font/ttf', buffer: Buffer.from('这不是字体') }]);
+  await expect(page.getByText('「坏字体.ttf」不是可用的字体文件')).toBeVisible();
+  expect(Object.values((await app.draft()).assets).filter((a) => a.type === 'font')).toEqual([]);
+  await choose([{ name: '我的像素体.woff2', mimeType: 'font/woff2', buffer: readFileSync(FONT) }]);
+  await expect(page.getByRole('option', { name: '我的像素体', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(inspector(page).getByRole('button', { name: '字体', exact: true })).toHaveText('我的像素体');
+  const asset = Object.values((await app.draft()).assets).find((a) => a.type === 'font')!;
+  expect((await firstText(page)).text.style.fontId).toBe(asset.id);
+  expect(await look()).not.toBe(was);
+  await expect.poll(width).toBeGreaterThan(before * 1.3);
+  // 选框随新字宽重算
+  await expect.poll(async () => (await page.getByTestId('selection-box').boundingBox())!.width).toBeGreaterThan(boxBefore * 1.3);
+  const wide = await width();
+  await page.evaluate(async () => { const { id } = window.opencut.draft(); await window.opencut.closeProject(); sessionStorage.setItem('reopen', id); });
+  await page.reload();
+  await page.waitForFunction(() => window.opencut?.stores.app.getState().view === 'home');
+  await page.evaluate(() => window.opencut.openProject(sessionStorage.getItem('reopen')!));
+  await page.getByTestId('preview-canvas').waitFor();
+  await look();
+  await expect.poll(width).toBeCloseTo(wide, 0);
+});
+
+test('文字样式关键帧：字号在两处取不同值，中间平滑过渡', async ({ app, page }) => {
+  await app.newProject();
+  await app.run(call('add_text', { content: '变大', atMs: 0, durationMs: 2000, style: { fontSize: 8 } }));
+  await page.evaluate(() => window.opencut.stores.editor.setState({ selectedClipIds: [window.opencut.draft().tracks.flatMap((t) => t.clips)[0]!.id] }));
+  const panel = inspector(page), size = panel.getByLabel('字号数值');
+  await app.seek(0);
+  await panel.getByRole('button', { name: '字号关键帧' }).click();
+  await app.seek(1000);
+  await size.fill('30'); await size.press('Enter');
+  const clip = await firstText(page);
+  expect(clip.keyframes['text.style.fontSize']).toMatchObject([{ timeMs: 0, value: 8 }, { timeMs: 1000, value: 30 }]);
+  expect(clip.text.style.fontSize).toBe(8);
+  await expect(panel.getByRole('button', { name: '字号关键帧' })).toHaveAttribute('aria-pressed', 'true');
+  // 面板数值跟着播放头走，画面也随之变大
+  await app.seek(0); await expect(size).toHaveValue('8');
+  const [small, middle, large] = [await inked(page, 0), await inked(page, 500), await inked(page, 1000)];
+  expect(middle).toBeGreaterThan(small * 1.5); expect(large).toBeGreaterThan(middle * 1.3);
+  // 只改颜色不影响关键帧；双击名称重置则清除
+  await panel.getByRole('button', { name: '加粗' }).click();
+  expect((await firstText(page)).keyframes['text.style.fontSize']).toHaveLength(2);
+  await page.evaluate(() => window.opencut.editor.undo());
+  const glow = panel.locator('.ui-section', { has: page.getByRole('button', { name: '发光', exact: true }) }).locator('.ui-check');
+  await glow.click();
+  await panel.getByRole('button', { name: '发光强度关键帧' }).click();
+  expect((await firstText(page)).keyframes['text.style.glow.intensity']).toHaveLength(1);
+  await glow.click();
+  expect((await firstText(page)).keyframes['text.style.glow.intensity']).toBeUndefined();
 });

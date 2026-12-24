@@ -4,7 +4,7 @@ import type { Canvas2D } from '../text/paint.ts';
 import { around, fillRound, hGradient, line, shade, strokePart, type TemplateDef, type TextNode } from './kit.ts';
 
 const stroke = (color: string, width: number) => ({ color, width, opacity: 1 });
-const softShadow = { color: '#000000', opacity: 0.45, blur: 0.3, distance: 0.04, angle: 90 };
+const softShadow = { color: '#000000', opacity: 0.62, blur: 0.3, distance: 0.04, angle: 90 };
 const left = (n: TextNode, x: number, y: number) => { n.x = x + n.w / 2; n.y = y; };
 const span = (t: number, from: number, ms: number) => Math.max(0, Math.min(1, (t - from) / ms));
 const back = (t: number) => ease('backOut', Math.max(0, Math.min(1, t)));
@@ -39,10 +39,10 @@ export const sceneTemplates: Record<string, TemplateDef> = {
     }, a);
   } },
   variety_stamp: { intro: 450, build(k) {
-    const red = '#e0202f', a = k.text(0, { size: 12, font: 'font_sans_black', in: 'slam_in', ms: 420, color: red, rotation: -12, style: { letterSpacing: 0.06, lineHeight: 1.05 } });
+    const red = '#e0202f', a = k.text(0, { size: 12, font: 'font_sans_black', in: 'slam_in', ms: 420, color: red, rotation: -12, style: { letterSpacing: 0.06, lineHeight: 1.05, strokes: [stroke('#fff6ee', 0.035)] } });
     const w = a.w + 7, h = a.h + 4;
     k.shape(-w / 2 - 2, -h / 2 - 5, w + 4, h + 10, { ms: 240 }, (g, { t, p }) => {
-      const q = span(t, 0, 230); g.globalAlpha = Math.min(1, q * 2) * Math.min(1, p * 2 + (t < 400 ? 1 : 0)); around(g, 0, 0, 2.6 - 1.6 * q ** 3, -12); g.strokeStyle = red; g.lineWidth = 1.2; g.beginPath(); g.roundRect(-w / 2, -h / 2, w, h, 2.4); g.stroke(); g.lineWidth = 0.4; g.beginPath(); g.roundRect(-w / 2 + 1.5, -h / 2 + 1.5, w - 3, h - 3, 1.4); g.stroke();
+      const q = span(t, 0, 230); g.globalAlpha = Math.min(1, q * 2) * Math.min(1, p * 2 + (t < 400 ? 1 : 0)); around(g, 0, 0, 2.6 - 1.6 * q ** 3, -12); g.beginPath(); g.roundRect(-w / 2, -h / 2, w, h, 2.4); g.strokeStyle = '#fff6ee'; g.lineWidth = 2.3; g.stroke(); g.strokeStyle = red; g.lineWidth = 1.4; g.stroke(); g.lineWidth = 0.4; g.beginPath(); g.roundRect(-w / 2 + 1.5, -h / 2 + 1.5, w - 3, h - 3, 1.4); g.stroke();
     }, a);
     // 印泥磨损：在成稿上抠掉细碎斑点
     k.shape(-w / 2, -h / 2, w, h, { at: 1, ms: 1 }, (g) => { g.globalCompositeOperation = 'destination-out'; g.rotate((-12 * Math.PI) / 180); for (let i = 0; i < 110; i++) { g.globalAlpha = 0.25 + hash(i, 5) * 0.5; g.beginPath(); g.ellipse((hash(i) - 0.5) * (w + 2), (hash(i, 1) - 0.5) * (h + 2), 0.1 + hash(i, 2) * 0.3, 0.08 + hash(i, 3) * 0.14, hash(i, 4) * 3, 0, 7); g.fill(); } });
@@ -75,7 +75,7 @@ export const sceneTemplates: Record<string, TemplateDef> = {
   } },
   quote: { intro: 1700, build(k) {
     const a = k.text(0, { size: 7, font: 'font_serif', in: 'blur_in', at: 300, ms: 1100, maxWidth: Math.min(82, k.width - 14), style: { bold: true, lineHeight: 1.5, letterSpacing: 0.06, shadow: softShadow } });
-    const b = k.text(1, { size: 3.4, font: 'font_wenkai', in: 'fade_in', at: 1100, ms: 500, color: '#e9e4da', style: { letterSpacing: 0.08, shadow: softShadow } });
+    const b = k.text(1, { size: 4, font: 'font_wenkai', in: 'fade_in', at: 1100, ms: 500, color: '#fffaf0', style: { letterSpacing: 0.08, bold: true, shadow: softShadow } });
     b.y = a.h / 2 + b.h / 2 + 2;
     const q = k.text('“', { size: 20, font: 'font_abril', in: 'fade_in', ms: 500, color: '#ffcf6b', style: { lineHeight: 0.5 } }); q.y = -a.h / 2 - 2.6;
   } },
@@ -110,7 +110,7 @@ export const sceneTemplates: Record<string, TemplateDef> = {
 
   spring: { intro: 1500, build(k) {
     const a = k.text(0, { size: 16, font: 'font_mashan', in: 'blur_in', at: 250, ms: 1000, loop: 'shine', loopMs: 2600, style: { lineHeight: 1.1, gradient: GOLD, strokes: [stroke('#8a0f14', 0.045), stroke('#ffe7a8', 0.012)], shadow: { color: '#4a0004', opacity: 0.6, blur: 0.25, distance: 0.06, angle: 90 } } });
-    const b = k.text(1, { size: 4, font: 'font_xiaowei', in: 'spread_in', at: 800, ms: 700, color: '#ffeec2', style: { letterSpacing: 0.12, shadow: softShadow } }); b.y = a.h / 2 + b.h / 2 + 1.6;
+    const b = k.text(1, { size: 5.2, font: 'font_xiaowei', in: 'spread_in', at: 800, ms: 700, color: '#ffeec2', style: { letterSpacing: 0.12, shadow: softShadow } }); b.y = a.h / 2 + b.h / 2 + 1.6;
     const w = a.w / 2 + 13;
     k.shape(-w, -a.h / 2 - 2, w * 2, a.h + 4, { ms: 900 }, (g, { t, p }) => {
       const l = g.createRadialGradient(0, 0, 2, 0, 0, w); l.addColorStop(0, '#d3121ecc'); l.addColorStop(0.6, '#b00d1880'); l.addColorStop(1, '#b00d1800'); g.save(); g.globalAlpha = p; g.scale(1, (a.h / 2 + 9) / w); g.beginPath(); g.arc(0, 0, w, 0, 7); g.fillStyle = l; g.fill(); g.restore();
@@ -152,7 +152,7 @@ export const sceneTemplates: Record<string, TemplateDef> = {
   } },
 
   vlog_script: { intro: 1400, build(k) {
-    const a = k.text(0, { size: 13, font: 'font_pacifico', in: 'wipe_in', ms: 900, style: { lineHeight: 1.35, shadow: { ...softShadow, opacity: 0.35 } } }), b = k.text(1, { size: 4.2, font: 'font_longcang', in: 'typewriter', at: 850, ms: 700, style: { letterSpacing: 0.12, shadow: softShadow } });
+    const a = k.text(0, { size: 13, font: 'font_pacifico', in: 'wipe_in', ms: 900, style: { lineHeight: 1.35, shadow: { ...softShadow, opacity: 0.35 } } }), b = k.text(1, { size: 5.2, font: 'font_longcang', in: 'typewriter', at: 850, ms: 700, style: { letterSpacing: 0.12, shadow: softShadow } });
     const y = a.h / 2 + 0.6, w = a.w * 0.8; b.y = y + b.h / 2 + 2.6;
     k.shape(-w / 2, y - 1, w, 2, { at: 600, ms: 700, easing: 'easeInOut' }, (g, { p }) => { const c = new Path2D(), n = Math.max(4, Math.round(w / 5)); c.moveTo(-w / 2, y); for (let i = 0; i < n; i++) { const x = -w / 2 + (w * i) / n, d = w / n; c.quadraticCurveTo(x + d / 2, y + (i % 2 ? 1.6 : -1.6), x + d, y); } g.lineCap = 'round'; strokePart(g, c, w * 1.15, p, '#ffd84a', 0.7); });
   } },

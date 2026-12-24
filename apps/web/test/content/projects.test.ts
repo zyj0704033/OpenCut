@@ -2,6 +2,7 @@ import './canvas-stub.ts';
 import { audioAssetOf, call, catalog, clipEnd, createDraft, DraftEditor, mainTrack, type Asset, type Draft } from '@opencut/core';
 import { describe, expect, it } from 'vitest';
 import { beatMs, buildProjectCalls, templateDurationMs } from '@/content/projects/build.ts';
+import { songs } from '@/content/audio/studio/songs.ts';
 import { projectTemplates, type ProjectTemplate } from '@/content/projects/templates.ts';
 
 type Kind = 'image' | 'video' | 'short';
@@ -17,6 +18,21 @@ function apply(t: ProjectTemplate, kind: (i: number) => Kind = () => 'image', ed
 const all = (d: Draft) => d.tracks.flatMap((t) => t.clips);
 
 describe('成片模板', () => {
+  it('登记在内容目录，可以搜索', () => {
+    expect(projectTemplates.map((t) => t.id)).toEqual(catalog.list('projectTemplate').map((t) => t.id));
+    expect(catalog.search({ kind: 'projectTemplate', text: '旅行' }).map((t) => t.id)).toContain('project_travel');
+  });
+  it('一拍的短字留出看清的时间', () => {
+    const words = all(apply(projectTemplates.find((t) => t.id === 'project_beat')!).draft).filter((c) => c.type === 'text' && c.durationMs < 900);
+    expect(words.length).toBeGreaterThanOrEqual(4);
+    for (const c of words) if (c.type === 'text') expect(c.animations.in!.durationMs).toBeLessThan(c.durationMs * 0.4);
+  });
+  it('强调点落在配乐的段落起点', () => {
+    // 预告片的片名、卡点的爆发都要踩在音乐推起的那一拍
+    const starts = (id: string) => { const song = songs.find((s) => `music_${s.id}` === id)!; let bar = 0; return song.form.map((s) => { const at = bar * (song.steps ?? 16) / 4; bar += s.bars; return at; }); };
+    const trailer = projectTemplates.find((t) => t.id === 'project_trailer')!;
+    expect(starts(trailer.music)).toContain((trailer.musicBeat ?? 0) + 32);
+  });
   it('数量与引用', () => {
     expect(projectTemplates.length).toBeGreaterThanOrEqual(8);
     expect(new Set(projectTemplates.map((t) => t.id)).size).toBe(projectTemplates.length);

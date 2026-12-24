@@ -33,6 +33,11 @@ const covers = (s: Slice, code: number) => !s.ranges || s.ranges.some(([a, b]) =
 
 export interface FontUse { fontId: string; text: string }
 
+/** 浏览器能否读懂这个字体文件。扩展名对但内容损坏的，导入前就告诉用户 */
+export async function isFontReadable(file: Blob): Promise<boolean> {
+  try { await new FontFace('OC probe', await file.arrayBuffer()).load(); return true; } catch { return false; }
+}
+
 /** 字体按需加载：内置字体切成小片，只取用到的字所在的片；用户导入的字体整份加载。 */
 export class FontLibrary {
   private readonly families = new Map<string, Family>();
@@ -99,7 +104,8 @@ export class FontLibrary {
       if (!family) return;
       await family.pending;
       await Promise.all(this.needed(family.slices ?? [], text).map((s) => (s.pending ??= (s.state = 'loading', s.face.load().then(() => undefined, (error: unknown) => { console.warn('字体加载失败', error); })
-        .then(() => { s.state = 'done'; })))));
+        // 由文件内容直接建立的字体，浏览器不会发出加载完成事件，补发一次让选框等按新字宽重算
+        .then(() => { s.state = 'done'; if (!FONT_FILES[fontId]) this.set.dispatchEvent?.(new Event('loadingdone')); })))));
     }));
   }
 }

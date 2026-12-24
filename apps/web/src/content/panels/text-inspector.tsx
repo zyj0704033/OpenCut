@@ -2,6 +2,8 @@ import { TextBackgroundSchema, TextGlowSchema, TextShadowSchema, TextStrokeSchem
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowRightLeft, Ban, Bold, Italic, Plus, Strikethrough, Trash2, Type, Underline } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { dispatch, dispatchAll } from '@/store';
+import { propertyCalls, resetProperties } from '@/workspace/inspector/edit.ts';
+import { KeyframeToggle, useProperty } from '@/workspace/inspector/rows.tsx';
 import { Button, ColorField, Field, IconButton, Input, NumberField, PopoverButton, ResourceBrowser, Section, Segmented, Slider, Switch, TextArea } from '@/ui';
 import { ContentThumb, contentThumb } from './content-thumb.tsx';
 import css from './content.module.css';
@@ -21,9 +23,10 @@ export function TextInspector({ clips }: { clips: readonly Clip[] }) {
   const set = (patch: TextStylePatch, label: string, presetId?: string) => { dispatchAll(styleCalls(target, patch, presetId), { label }); };
   const edit = <T,>(patch: (v: T) => TextStylePatch, label: string) => live<T>((v) => styleCalls(target, patch(v)), label);
   /** 滑杆加数值框的一行 */
-  const row = (label: string, value: number, [min, max, step]: [number, number, number], patch: (v: number) => TextStylePatch, o: { display?: PropertyDisplay; reset?: number; digits?: number; hard?: [number, number]; /** 界面上的简短名称，所在分组已说明对象 */ short?: string } = {}): ReactNode => {
+  const row = (label: string, value: number, [min, max, step]: [number, number, number], patch: (v: number) => TextStylePatch, o: { display?: PropertyDisplay; reset?: number; digits?: number; hard?: [number, number]; /** 界面上的简短名称，所在分组已说明对象 */ short?: string; /** 可打关键帧的属性路径 */ path?: string } = {}): ReactNode => {
+    if (o.path) return <KeyRow key={label} clips={texts} target={target} path={o.path} label={label} still={value} range={[min, max, step]} patch={patch} {...o} />;
     const on = edit(patch, `修改${label}`);
-    return <Field key={label} label={o.short ?? label} {...(o.reset === undefined ? {} : { onReset: () => set(patch(o.reset!), `重置${label}`) })}><Slider label={label} value={value} min={min} max={max} step={step} origin={o.reset} {...on} /><NumberField label={`${label}数值`} value={value} min={o.hard?.[0] ?? min} max={o.hard?.[1] ?? max} step={step} display={o.display} digits={o.digits} {...on} /></Field>;
+    return <Field key={label} label={o.short ?? label} {...(o.reset === undefined ? {} : { onReset: () => set(patch(o.reset!), `重置${label}`) })}><Slider label={label} value={value} min={min} max={max} step={step} origin={o.reset} {...on} /><NumberField label={`${label}数值`} value={value} min={o.hard?.[0] ?? min} max={o.hard?.[1] ?? max} step={step} display={o.display} digits={o.digits} {...on} /><span className={css.keyGap} /></Field>;
   };
   const color = (label: string, value: string, patch: (v: string) => TextStylePatch, alpha = false) => <Field key={label} label="颜色"><ColorField label={label} value={value} alpha={alpha} {...edit(patch, `修改${label}`)} /></Field>;
   const toggle = (icon: typeof Bold, label: string, key: 'bold' | 'italic' | 'underline' | 'strikethrough') => { const Icon = icon; return <button type="button" className={css.toggle} title={label} aria-label={label} aria-pressed={style[key]} onClick={() => set({ [key]: !style[key] }, label)}><Icon size={15} /></button>; };
@@ -34,13 +37,13 @@ export function TextInspector({ clips }: { clips: readonly Clip[] }) {
       {single && <Content clip={clip} range={target.range} onRange={setRange} />}
       <Section title="文字">
         <Field label="字体"><FontPicker value={style.fontId} onPick={(fontId) => set({ fontId }, '更换字体')} /></Field>
-        {row('字号', style.fontSize, [1, 40, 0.5], (fontSize) => ({ fontSize }), { hard: [0.5, 100], digits: 1 })}
+        {row('字号', style.fontSize, [1, 40, 0.5], (fontSize) => ({ fontSize }), { path: 'text.style.fontSize', hard: [0.5, 100], digits: 1 })}
         <Field label="样式"><div className={css.toggles}>{toggle(Bold, '加粗', 'bold')}{toggle(Italic, '倾斜', 'italic')}{toggle(Underline, '下划线', 'underline')}{toggle(Strikethrough, '删除线', 'strikethrough')}</div></Field>
-        {row('字间距', style.letterSpacing, [-0.2, 1, 0.01], (letterSpacing) => ({ letterSpacing }), { ...percent, reset: 0, hard: [-0.5, 5] })}
-        {row('行间距', style.lineHeight, [0.8, 2.5, 0.05], (lineHeight) => ({ lineHeight }), { reset: 1.25, hard: [0.5, 5] })}
+        {row('字间距', style.letterSpacing, [-0.2, 1, 0.01], (letterSpacing) => ({ letterSpacing }), { ...percent, path: 'text.style.letterSpacing', reset: 0, hard: [-0.5, 5] })}
+        {row('行间距', style.lineHeight, [0.8, 2.5, 0.05], (lineHeight) => ({ lineHeight }), { path: 'text.style.lineHeight', reset: 1.25, hard: [0.5, 5] })}
         <Field label="对齐"><div className={css.toggles} role="radiogroup" aria-label="对齐">{ALIGN.map(({ value, label, icon: Icon }) => <button key={value} type="button" role="radio" aria-checked={style.align === value} aria-pressed={style.align === value} className={css.toggle} title={label} aria-label={label} onClick={() => set({ align: value }, label)}><Icon size={15} /></button>)}</div></Field>
         <Field label="方向"><Segmented label="文字方向" value={style.direction} options={[{ value: 'horizontal', label: '横排' }, { value: 'vertical', label: '竖排' }]} onChange={(direction) => set({ direction }, '文字方向')} /></Field>
-        {style.direction === 'horizontal' && row('弯曲', style.curve, [-360, 360, 5], (curve) => ({ curve }), { display: 'degree', reset: 0 })}
+        {style.direction === 'horizontal' && row('弯曲', style.curve, [-360, 360, 5], (curve) => ({ curve }), { path: 'text.style.curve', display: 'degree', reset: 0 })}
         <Field label="自动换行"><Switch label="自动换行" checked={style.maxWidth !== null} onChange={(v) => set({ maxWidth: v ? 0.9 : null }, '自动换行')} /></Field>
         {style.maxWidth !== null && row('换行宽度', style.maxWidth, [0.1, 1.2, 0.01], (maxWidth) => ({ maxWidth }), { ...percent, reset: 0.9, hard: [0.05, 2] })}
       </Section>
@@ -79,7 +82,7 @@ export function TextInspector({ clips }: { clips: readonly Clip[] }) {
           {color('阴影颜色', shadow.color, (v) => ({ shadow: { ...shadow, color: v } }))}
           {row('阴影不透明', shadow.opacity, [0, 1, 0.01], (opacity) => ({ shadow: { ...shadow, opacity } }), { ...percent, short: '不透明度' })}
           {row('模糊度', shadow.blur, [0, 1, 0.01], (blur) => ({ shadow: { ...shadow, blur } }), { ...percent, short: '模糊', hard: [0, 2] })}
-          {row('阴影距离', shadow.distance, [0, 0.6, 0.01], (distance) => ({ shadow: { ...shadow, distance } }), { ...percent, short: '距离', hard: [0, 2] })}
+          {row('阴影距离', shadow.distance, [0, 0.6, 0.01], (distance) => ({ shadow: { ...shadow, distance } }), { ...percent, path: 'text.style.shadow.distance', short: '距离', hard: [0, 2] })}
           {row('阴影角度', shadow.angle, [-180, 180, 5], (angle) => ({ shadow: { ...shadow, angle } }), { display: 'degree', short: '角度', hard: [-360, 360] })}
           {shadow.blur === 0 && <p className={css.hint}>模糊度为 0 时呈现立体厚度效果</p>}
         </>}
@@ -87,15 +90,15 @@ export function TextInspector({ clips }: { clips: readonly Clip[] }) {
       <Section title="发光" enabled={glow !== null} onToggle={(v) => set({ glow: v ? TextGlowSchema.parse({ color: '#ff4fd8' }) : null }, v ? '开启发光' : '关闭发光')}>
         {glow && <>
           {color('发光颜色', glow.color, (v) => ({ glow: { ...glow, color: v } }))}
-          {row('发光强度', glow.intensity, [0, 1, 0.01], (intensity) => ({ glow: { ...glow, intensity } }), { ...percent, short: '强度' })}
-          {row('发光范围', glow.radius, [0, 1.5, 0.01], (radius) => ({ glow: { ...glow, radius } }), { ...percent, short: '范围', hard: [0, 3] })}
+          {row('发光强度', glow.intensity, [0, 1, 0.01], (intensity) => ({ glow: { ...glow, intensity } }), { ...percent, path: 'text.style.glow.intensity', short: '强度' })}
+          {row('发光范围', glow.radius, [0, 1.5, 0.01], (radius) => ({ glow: { ...glow, radius } }), { ...percent, path: 'text.style.glow.radius', short: '范围', hard: [0, 3] })}
         </>}
       </Section>
       <Section title="背景" enabled={background !== null} onToggle={(v) => set({ background: v ? TextBackgroundSchema.parse({}) : null }, v ? '开启背景' : '关闭背景')}>
         {background && <>
           {color('背景颜色', background.color, (v) => ({ background: { ...background, color: v } }))}
           <Field label="形状"><Segmented label="背景形状" value={background.shape} options={[{ value: 'block', label: '整块' }, { value: 'line', label: '逐行' }]} onChange={(shape) => set({ background: { ...background, shape } }, '背景形状')} /></Field>
-          {row('背景不透明', background.opacity, [0, 1, 0.01], (opacity) => ({ background: { ...background, opacity } }), { ...percent, short: '不透明度' })}
+          {row('背景不透明', background.opacity, [0, 1, 0.01], (opacity) => ({ background: { ...background, opacity } }), { ...percent, path: 'text.style.background.opacity', short: '不透明度' })}
           {row('圆角', background.radius, [0, 1.5, 0.01], (radius) => ({ background: { ...background, radius } }), { ...percent, hard: [0, 3] })}
           {row('左右边距', background.paddingX, [0, 2, 0.01], (paddingX) => ({ background: { ...background, paddingX } }), { ...percent, hard: [0, 5] })}
           {row('上下边距', background.paddingY, [0, 2, 0.01], (paddingY) => ({ background: { ...background, paddingY } }), { ...percent, hard: [0, 5] })}
@@ -104,6 +107,20 @@ export function TextInspector({ clips }: { clips: readonly Clip[] }) {
         </>}
       </Section>
     </div>
+  );
+}
+interface KeyRowProps { clips: readonly TextClip[]; target: StyleTarget; path: string; label: string; /** 没有关键帧时的值，已计入选中文字的局部样式 */ still: number; range: [number, number, number]; patch(v: number): TextStylePatch; display?: PropertyDisplay; reset?: number; digits?: number; hard?: [number, number]; short?: string }
+/** 可打关键帧的数值行：没有关键帧时改整体或选中文字，有关键帧时写到播放头处 */
+function KeyRow({ clips, target, path, label, still, range: [min, max, step], patch, display, reset, digits, hard, short }: KeyRowProps) {
+  const { value, animated } = useProperty(clips, path), now = animated && !target.range ? (value as number) : still;
+  const on = live<number>((v) => (animated && !target.range ? propertyCalls(clips, { [path]: v }) : styleCalls(target, patch(v))), `修改${label}`);
+  const back = () => { if (animated) resetProperties(clips, [path], `重置${label}`); else dispatchAll(styleCalls(target, patch(reset!)), { label: `重置${label}` }); };
+  return (
+    <Field label={short ?? label} {...(reset === undefined ? {} : { onReset: back })}>
+      <Slider label={label} value={now} min={min} max={max} step={step} origin={reset} {...on} />
+      <NumberField label={`${label}数值`} value={now} min={hard?.[0] ?? min} max={hard?.[1] ?? max} step={step} display={display} digits={digits} {...on} />
+      {target.range ? <span className={css.keyGap} /> : <KeyframeToggle clips={clips} paths={[path]} label={label} />}
+    </Field>
   );
 }
 const spread = (colors: string[]) => colors.map((color, i) => ({ color, offset: i / (colors.length - 1) }));

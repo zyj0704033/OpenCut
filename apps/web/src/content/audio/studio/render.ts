@@ -26,7 +26,7 @@ function save(id: string, bus: Bus, bitrate: string): void {
   if (!process.env.KEEP_WAV) rmSync(file);
 }
 const jobs = [
-  ...(kind !== 'sfx' ? songs.map((s) => ({ id: `music_${s.id}`, run: () => { const r = renderSong(s); return { ...r, rate: '80k' }; } })) : []),
+  ...(kind !== 'sfx' ? songs.map((s) => ({ id: `music_${s.id}`, run: () => { const r = renderSong(s); return { ...r, rate: '96k' }; } })) : []),
   ...(kind !== 'music' ? Object.keys(effects).map((id) => ({ id: `sfx_${id}`, run: () => ({ ...renderEffect(id), rate: '64k' }) })) : []),
 ].filter((j) => !only || only.split(',').some((x) => j.id.includes(x))).filter((_, i) => i % count === index);
 for (const job of jobs) {
