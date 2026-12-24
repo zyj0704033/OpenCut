@@ -81,7 +81,7 @@ async function updateCover(draft: Draft): Promise<void> {
   const blob = await captureCover(draft, 360).catch(() => null);
   if (blob) await services().projects.setCover(draft.id, blob);
 }
-/** 补上缺失或过时的封面：直接关掉标签页时来不及生成。逐个进行，isActive 变假即停 */
+/** 更新缺失或过时的封面，由首页调用，因此离开编辑器不必等画面渲染。逐个进行，isActive 变假即停 */
 export async function refreshCovers(isActive: () => boolean, onUpdate: () => void): Promise<void> {
   const { projects } = services();
   for (const meta of await projects.list()) {
@@ -94,9 +94,7 @@ export async function refreshCovers(isActive: () => boolean, onUpdate: () => voi
 export async function closeProject(): Promise<void> {
   cancelPreview();
   services().media.player.pause();
-  const draft = editor.draft;
   await saveNow();
-  await updateCover(draft);
   releaseLock?.(); releaseLock = null;
   editorStore.setState({ projectId: null });
   appStore.setState({ view: 'home' });
