@@ -7,6 +7,7 @@ import { RATIO_VALUES, canvasSizeForAspect } from '../geometry.ts';
 import { alignToFrame, frameToMs, nearestFrame, clipEnd } from '../time.ts';
 import { makeClip } from '../factory.ts';
 import { defineCommand } from './define.ts';
+import { dropFollows } from './motion.ts';
 import { allSequences } from './normalize.ts';
 import { createTrack } from './ops.ts';
 import { TextInput, applyTextInput, textBody } from './text-input.ts';
@@ -154,6 +155,9 @@ export const projectCommands = [
         if (asBackground) ctx.draft.canvas.background = { type: 'color', color: '#000000' };
         if (asCover) ctx.draft.cover = null;
         delete ctx.draft.assets[id];
+        const gone = new Set(Object.values(ctx.draft.motions).filter((m) => m.assetId === id).map((m) => m.id));
+        dropFollows(ctx.draft, gone);
+        for (const m of gone) delete ctx.draft.motions[m];
       });
       return { removedClipIds: removed };
     },

@@ -1,4 +1,4 @@
-import { findClip, isPictureClip, isTimedClip, isVisualClip, type Clip } from '@opencut/core';
+import { findClip, hasMask, isPictureClip, isTimedClip, isVisualClip, type Clip } from '@opencut/core';
 import { useState } from 'react';
 import { dispatch, editorStore, selectedClips } from '@/store';
 import { Button, Checkbox, Dialog, openDialog } from '@/ui';
@@ -7,7 +7,7 @@ import css from './timeline.module.css';
 const GROUPS = [
   { id: 'transform', label: '位置大小', on: isVisualClip }, { id: 'crop', label: '裁剪', on: isPictureClip }, { id: 'blend', label: '不透明度与混合', on: isVisualClip }, { id: 'color', label: '调节', on: (c: Clip) => 'color' in c && c.color !== null },
   { id: 'filter', label: '滤镜', on: (c: Clip) => isPictureClip(c) && c.filter !== null }, { id: 'effects', label: '特效', on: (c: Clip) => isPictureClip(c) && c.effects.length > 0 },
-  { id: 'animations', label: '动画', on: (c: Clip) => isVisualClip(c) && Boolean(c.animations.in ?? c.animations.out ?? c.animations.loop) }, { id: 'mask', label: '蒙版', on: (c: Clip) => isPictureClip(c) && c.mask !== null },
+  { id: 'animations', label: '动画', on: (c: Clip) => isVisualClip(c) && Boolean(c.animations.in ?? c.animations.out ?? c.animations.loop) }, { id: 'mask', label: '蒙版', on: hasMask },
   { id: 'chromaKey', label: '色度抠图', on: (c: Clip) => isPictureClip(c) && c.chromaKey !== null }, { id: 'cutout', label: '智能抠像', on: (c: Clip) => isPictureClip(c) && c.cutout !== null },
   { id: 'background', label: '画布背景', on: (c: Clip) => isPictureClip(c) && c.background !== null }, { id: 'textStyle', label: '文字样式', on: (c: Clip) => c.type === 'text' }, { id: 'audio', label: '声音', on: isTimedClip },
 ] as const;

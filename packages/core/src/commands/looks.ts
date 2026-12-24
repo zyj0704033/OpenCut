@@ -1,30 +1,37 @@
 import { z } from 'zod';
 import {
-  ANIMATION_SLOTS, AnimationsSchema, BASIC_ADJUSTMENTS, ChromaKeySchema, Color, ColorAdjustSchema, CropSchema, CurvesSchema, CutoutSchema, EasingSchema,
-  FlipSchema, Fraction, HslSchema, Id, MaskSchema, Ms, ParamValue, ParamsSchema, SignedMs, TransformSchema, WheelsSchema,
-  hasAudioProps, isPictureClip, isVisualClip,
-  type Clip, type Easing, type PictureClip, type Track,
+  ANIMATION_SLOTS, AnimationsSchema, BASIC_ADJUSTMENTS, BeautySchema, ChromaKeySchema, Color, ColorAdjustSchema, CropSchema, CurvesSchema, CutoutSchema, EasingSchema,
+  FlipSchema, Fraction, HslSchema, Id, MAX_MASKS, MaskSchema, Ms, ParamValue, ParamsSchema, SignedMs, TransformSchema, WheelsSchema,
+  hasAudioProps, isFootageClip, isPictureClip, isVisualClip,
+  type Clip, type Easing, type Mask, type PictureClip, type Track,
 } from '../schema/index.ts';
 import { defaultParams } from '../catalog/types.ts';
 import { evaluateProperty } from '../evaluate.ts';
-import { getPropertyMeta, listProperties, readPath, writePath, type PropertyMeta } from '../properties.ts';
+import { getPropertyMeta, listProperties, readPath, resolvePath, writePath, type PropertyMeta } from '../properties.ts';
 import { alignToFrame, clipEnd } from '../time.ts';
 import type { CommandContext } from './context.ts';
 import { defineCommand } from './define.ts';
 import { plain } from './ops.ts';
 
 const ClipIds = z.array(Id).min(1);
+type Patch<S extends z.ZodRawShape> = { [K in keyof S]: z.ZodOptional<S[K] extends z.ZodDefault<infer T> ? T : S[K]> };
+/** 全部字段可省略，且省略时不填默认值（partial() 会填），用于「只改给出的项」 */
+const patchOf = <S extends z.ZodRawShape>(schema: z.ZodObject<S>) => z.object(Object.fromEntries(Object.entries(schema.shape).map(([k, v]) => [k, (v instanceof z.ZodDefault ? v.unwrap() as z.ZodType : v as z.ZodType).optional()])) as unknown as Patch<S>);
 
 /** 查属性定义；不存在时给出可用路径 */
 function propertyOf(ctx: CommandContext, clip: Clip, path: string, at: string): PropertyMeta {
   const meta = getPropertyMeta(clip, path, ctx.catalog);
   const root = path.split('.')[0]!;
-  const enable: Record<string, string> = { mask: 'set_mask', chromaKey: 'set_chroma_key', cutout: 'set_cutout', filter: 'set_filter' };
+  const enable: Record<string, string> = { chromaKey: 'set_chroma_key', cutout: 'set_cutout', filter: 'set_filter', stabilize: 'set_stabilization' };
   if (meta && enable[root] && root in clip && (clip as unknown as Record<string, unknown>)[root] === null) {
     ctx.fail('TYPE_MISMATCH', `片段 ${clip.id} 尚未启用 ${root}`, at, `先执行 ${enable[root]}`);
   }
   if (meta && path === 'color.lut.intensity' && readPath(clip, 'color.lut') == null) ctx.fail('TYPE_MISMATCH', `片段 ${clip.id} 没有 LUT`, at, '先用 set_color 设置 lut');
   if (meta) return meta;
+  if ((root === 'mask' || root === 'masks') && 'masks' in clip) {
+    ctx.fail(clip.masks.length ? 'NOT_FOUND' : 'TYPE_MISMATCH', clip.masks.length ? `片段 ${clip.id} 没有蒙版属性 ${path}` : `片段 ${clip.id} 尚未启用蒙版`, at,
+      clip.masks.length ? `写作 masks.<蒙版ID>.<属性>，现有蒙版：${clip.masks.map((m) => m.id).join(', ')}` : '先执行 set_mask 或 add_mask');
+  }
   const all = listProperties(clip, ctx.catalog).map((m) => m.path);
   const near = all.filter((p) => p.startsWith(root) || p.toLowerCase().includes(path.split('.').pop()!.toLowerCase()));
   return ctx.fail('INVALID_PARAMS', `片段 ${clip.id}（${clip.type}）没有属性 ${path}`, at, `可用属性：${(near.length ? near : all).slice(0, 40).join(', ')}`);
@@ -53,15 +60,23 @@ const dropKeyframes = (clip: Clip, ...prefixes: string[]) => {
   for (const path of Object.keys(clip.keyframes)) if (prefixes.some((p) => path === p || path.startsWith(`${p}.`))) delete clip.keyframes[path];
 };
 
-const ATTRIBUTE_GROUPS = ['transform', 'crop', 'blend', 'mask', 'chromaKey', 'cutout', 'color', 'filter', 'effects', 'animations', 'audio', 'speed', 'textStyle', 'background'] as const;
+const ATTRIBUTE_GROUPS = ['transform', 'crop', 'blend', 'mask', 'chromaKey', 'cutout', 'beauty', 'stabilize', 'color', 'filter', 'effects', 'animations', 'audio', 'speed', 'textStyle', 'background'] as const;
 const GROUP_FIELDS: Record<(typeof ATTRIBUTE_GROUPS)[number], string[]> = {
-  transform: ['transform', 'flip'], crop: ['crop'], blend: ['opacity', 'blendMode'], mask: ['mask'], chromaKey: ['chromaKey'], cutout: ['cutout'], color: ['color'],
+  transform: ['transform', 'flip'], crop: ['crop'], blend: ['opacity', 'blendMode'], mask: ['masks'], beauty: ['beauty'], stabilize: ['stabilize'], chromaKey: ['chromaKey'], cutout: ['cutout'], color: ['color'],
   filter: ['filter'], effects: ['effects'], animations: ['animations'], audio: ['audio'], speed: [], textStyle: ['text.style'], background: ['background'],
 };
 const DEFAULTS: Record<string, () => unknown> = {
   transform: () => TransformSchema.parse({}), flip: () => FlipSchema.parse({}), crop: () => CropSchema.parse({}), opacity: () => 1, blendMode: () => 'normal',
-  mask: () => null, chromaKey: () => null, cutout: () => null, filter: () => null, effects: () => [], animations: () => AnimationsSchema.parse({}), background: () => null,
+  masks: () => [], beauty: () => null, stabilize: () => null, chromaKey: () => null, cutout: () => null, filter: () => null, effects: () => [], animations: () => AnimationsSchema.parse({}), background: () => null,
 };
+
+/** 可由命令给出的蒙版字段；ID 自动生成，跟随用 set_follow 设置 */
+const MaskInput = patchOf(MaskSchema.omit({ id: true, follow: true }));
+export function maskOf(ctx: CommandContext, clipId: string, maskId: string): { clip: PictureClip; mask: Mask } {
+  const clip = ctx.expect(ctx.edit(clipId).clip, isPictureClip, '蒙版');
+  const mask = clip.masks.find((m) => m.id === maskId) ?? ctx.fail('NOT_FOUND', `片段 ${clipId} 没有蒙版 ${maskId}`, 'maskId', `现有蒙版：${clip.masks.map((m) => `${m.id}(${m.resourceId})`).join(', ') || '无，先用 add_mask 添加'}`);
+  return { clip, mask };
+}
 
 /** 可加转场的位置：与下一片段紧邻的画面片段 */
 function transitionHost(ctx: CommandContext, id: string, path: string): { clip: PictureClip; next: Clip; track: Track } {
@@ -76,13 +91,13 @@ export const lookCommands = [
   // ---------- 通用属性 ----------
   defineCommand({
     name: 'set_properties', title: '修改属性', timing: false,
-    description: '修改片段的任意属性，键为属性路径。常用：transform.x/y（画布边缘 ±0.5）、transform.scale、transform.rotation、opacity(0-1)、blendMode、flip.horizontal、crop.left、audio.volume(1 为原声)、audio.fadeInMs、color.brightness 等调色项(-100..100)、mask.feather、filter.intensity、effects.<特效ID>.params.<参数>、text.style.fontSize、disabled、name。全部路径可用 list_properties 查询。属性已有关键帧时：给 atMs 则在该时刻打/改关键帧，不给则清除关键帧并设为固定值。',
+    description: '修改片段的任意属性，键为属性路径。常用：transform.x/y（画布边缘 ±0.5）、transform.scale、transform.rotation、opacity(0-1)、blendMode、flip.horizontal、crop.left、audio.volume(1 为原声)、audio.fadeInMs、color.brightness 等调色项(-100..100)、masks.<蒙版ID>.feather、beauty.smooth 等美颜项、filter.intensity、effects.<特效ID>.params.<参数>（蒙版和特效的 ID 可用序号代替，如 masks.0.x）、text.style.fontSize、disabled、name。全部路径可用 list_properties 查询。属性已有关键帧时：给 atMs 则在该时刻打/改关键帧，不给则清除关键帧并设为固定值。',
     params: z.object({ clipIds: ClipIds, properties: z.record(z.string(), ParamValue), atMs: Ms.optional().describe('时间线时刻，用于已有关键帧的属性') }),
     execute(ctx, p) {
       p.clipIds.forEach((id, i) => {
         const { clip } = ctx.edit(id, `clipIds[${i}]`);
-        for (const [path, value] of Object.entries(p.properties)) {
-          const at = `properties.${path}`;
+        for (const [given, value] of Object.entries(p.properties)) {
+          const at = `properties.${given}`, path = resolvePath(clip, given);
           const meta = propertyOf(ctx, clip, path, at);
           checkValue(ctx, meta, value, at);
           if (clip.keyframes[path]?.length) {
@@ -131,6 +146,7 @@ export const lookCommands = [
           dropKeyframes(clip, field);
           const rename = new Map<string, string>();
           if (field === 'effects' && 'effects' in clip) for (const fx of clip.effects) { const old = fx.id; fx.id = ctx.newId('fx'); rename.set(old, fx.id); }
+          if (field === 'masks' && 'masks' in clip) for (const m of clip.masks) { const old = m.id; m.id = ctx.newId('mask'); rename.set(old, m.id); }
           for (const [path, frames] of Object.entries(source.keyframes)) {
             if (path !== field && !path.startsWith(`${field}.`)) continue;
             const parts = path.split('.');
@@ -149,8 +165,8 @@ export const lookCommands = [
     params: z.object({ clipId: Id, keyframes: z.array(z.object({ path: z.string(), timeMs: SignedMs, value: z.number().optional(), easing: EasingSchema.optional() })).min(1) }),
     execute(ctx, p) {
       const { clip } = ctx.edit(p.clipId);
-      p.keyframes.forEach((k, i) => {
-        const at = `keyframes[${i}]`;
+      p.keyframes.forEach((given, i) => {
+        const at = `keyframes[${i}]`, k = { ...given, path: resolvePath(clip, given.path) };
         const meta = propertyOf(ctx, clip, k.path, `${at}.path`);
         if (!meta.animatable) ctx.fail('TYPE_MISMATCH', `${k.path} 不支持关键帧`, `${at}.path`, '仅可动画的数值属性支持');
         if (k.timeMs < 0 || k.timeMs > clip.durationMs) ctx.fail('OUT_OF_RANGE', `关键帧时刻 ${k.timeMs}ms 超出片段（0-${clip.durationMs}ms）`, `${at}.timeMs`, 'timeMs 相对片段开头，不是时间线时刻');
@@ -168,7 +184,8 @@ export const lookCommands = [
     params: z.object({ clipId: Id, keyframes: z.array(z.object({ path: z.string(), timeMs: SignedMs, toMs: SignedMs.optional(), value: z.number().optional(), easing: EasingSchema.optional() })).min(1) }),
     execute(ctx, p) {
       const { clip } = ctx.edit(p.clipId);
-      const picked = p.keyframes.map((k, i) => {
+      const wanted = p.keyframes.map((k) => ({ ...k, path: resolvePath(clip, k.path) }));
+      const picked = wanted.map((k, i) => {
         const frame = clip.keyframes[k.path]?.find((f) => f.timeMs === k.timeMs)
           ?? ctx.fail('NOT_FOUND', `${k.path} 在 ${k.timeMs}ms 没有关键帧`, `keyframes[${i}]`, `现有时刻：${clip.keyframes[k.path]?.map((f) => f.timeMs).join(', ') || '无'}`);
         if (k.value !== undefined) checkValue(ctx, propertyOf(ctx, clip, k.path, `keyframes[${i}].path`), k.value, `keyframes[${i}].value`);
@@ -180,7 +197,7 @@ export const lookCommands = [
         if (k.toMs !== undefined) frame.timeMs = localAt(ctx, clip, k.toMs);
       }
       const moved = new Set(picked.map((x) => x.frame));
-      for (const path of new Set(p.keyframes.map((k) => k.path))) {
+      for (const path of new Set(wanted.map((k) => k.path))) {
         const byTime = new Map<number, (typeof picked)[number]['frame']>();
         // 移到已有关键帧上时，被移动的一方保留
         for (const f of clip.keyframes[path]!) if (!moved.has(f)) byTime.set(f.timeMs, f);
@@ -196,7 +213,7 @@ export const lookCommands = [
     execute(ctx, p) {
       const { clip } = ctx.edit(p.clipId);
       let count = 0;
-      for (const path of p.path === undefined ? Object.keys(clip.keyframes) : [p.path]) {
+      for (const path of p.path === undefined ? Object.keys(clip.keyframes) : [resolvePath(clip, p.path)]) {
         const frames = clip.keyframes[path];
         if (!frames) continue;
         const kept = frames.filter((k) => p.timeMs !== undefined && k.timeMs !== p.timeMs);
@@ -250,15 +267,56 @@ export const lookCommands = [
   }),
   defineCommand({
     name: 'set_mask', title: '设置蒙版', timing: false,
-    description: '给片段设置蒙版形状（kind=mask），替换已有蒙版；mask 传 null 移除。位置与尺寸相对片段画面，feather 羽化，invert 反转。',
-    params: z.object({ clipIds: ClipIds, mask: MaskSchema.partial().required({ resourceId: true }).nullable() }),
+    description: '让片段只用一个蒙版：没有则添加，已有则修改第一个（换形状时大小恢复默认，其余保留）并移除其余；mask 传 null 移除全部。resourceId 为 kind=mask 的形状。位置与尺寸相对片段画面，feather 羽化，invert 反转。需要多个形状组合时用 add_mask。返回各片段的蒙版 ID；之后可用 masks.<蒙版ID>.x 或 masks.0.x 改值、打关键帧。',
+    params: z.object({ clipIds: ClipIds, mask: MaskInput.required({ resourceId: true }).nullable() }),
     execute(ctx, p) {
       const resource = p.mask && ctx.resource('mask', p.mask.resourceId, 'mask.resourceId');
-      p.clipIds.forEach((id, i) => {
-        const clip = ctx.expect(ctx.edit(id, `clipIds[${i}]`).clip, isPictureClip, '蒙版', `clipIds[${i}]`);
-        if (!p.mask) { clip.mask = null; dropKeyframes(clip, 'mask'); return; }
-        clip.mask = MaskSchema.parse({ ...(clip.mask ? plain(clip.mask) : resource?.defaults), ...p.mask });
-      });
+      return {
+        maskIds: p.clipIds.flatMap((id, i) => {
+          const clip = ctx.expect(ctx.edit(id, `clipIds[${i}]`).clip, isPictureClip, '蒙版', `clipIds[${i}]`), first = clip.masks[0];
+          for (const m of clip.masks) if (!p.mask || m !== first) dropKeyframes(clip, `masks.${m.id}`);
+          clip.masks = p.mask ? [MaskSchema.parse({ ...(first ? plain(first) : { id: ctx.newId('mask') }), ...(first?.resourceId === p.mask.resourceId ? {} : { width: 0.5, height: 0.5, ...resource?.defaults }), ...p.mask, mode: p.mask.mode ?? 'add' })] : [];
+          return clip.masks.map((m) => m.id);
+        }),
+      };
+    },
+  }),
+  defineCommand({
+    name: 'add_mask', title: '添加蒙版', timing: false,
+    description: `在已有蒙版之上再加一个，最多 ${MAX_MASKS} 个，按顺序合并。mode：add 与已有区域相加（并集）；subtract 从已有区域挖掉；intersect 只留重叠部分；exclude 去掉重叠部分。例：先加圆形，再用 subtract 加一个小圆得到圆环。`,
+    params: z.object({ clipIds: ClipIds, mask: MaskInput.required({ resourceId: true }), index: z.number().int().min(0).optional().describe('插入到第几个，缺省放在最后') }),
+    execute(ctx, p) {
+      const resource = ctx.resource('mask', p.mask.resourceId, 'mask.resourceId');
+      return {
+        maskIds: p.clipIds.map((id, i) => {
+          const clip = ctx.expect(ctx.edit(id, `clipIds[${i}]`).clip, isPictureClip, '蒙版', `clipIds[${i}]`);
+          if (clip.masks.length >= MAX_MASKS) ctx.fail('OUT_OF_RANGE', `每个片段最多 ${MAX_MASKS} 个蒙版`, `clipIds[${i}]`, '先用 remove_mask 移除不需要的');
+          const mask = MaskSchema.parse({ id: ctx.newId('mask'), ...resource.defaults, ...p.mask });
+          clip.masks.splice(p.index ?? clip.masks.length, 0, mask);
+          return mask.id;
+        }),
+      };
+    },
+  }),
+  defineCommand({
+    name: 'update_mask', title: '调整蒙版', timing: false,
+    description: '修改某个蒙版的形状、合并方式、名称、启用状态或几何，只改给出的字段；index 调整它在合并顺序中的位置。改过的数值若有关键帧会一并清除，要保留关键帧请用 set_properties 的 atMs。',
+    params: z.object({ clipId: Id, maskId: Id, mask: MaskInput.default({}), index: z.number().int().min(0).optional() }),
+    execute(ctx, p) {
+      const { clip, mask } = maskOf(ctx, p.clipId, p.maskId);
+      if (p.mask.resourceId !== undefined) ctx.resource('mask', p.mask.resourceId, 'mask.resourceId');
+      for (const [key, value] of Object.entries(p.mask)) if (value !== undefined) { Object.assign(mask, { [key]: value }); dropKeyframes(clip, `masks.${mask.id}.${key}`); }
+      if (p.index !== undefined) { const [moved] = clip.masks.splice(clip.masks.findIndex((m) => m.id === mask.id), 1); clip.masks.splice(p.index, 0, moved!); }
+    },
+  }),
+  defineCommand({
+    name: 'remove_mask', title: '移除蒙版', timing: false,
+    description: '移除某个蒙版及其关键帧。',
+    params: z.object({ clipId: Id, maskId: Id }),
+    execute(ctx, p) {
+      const { clip, mask } = maskOf(ctx, p.clipId, p.maskId), { id } = mask;
+      dropKeyframes(clip, `masks.${id}`);
+      clip.masks = clip.masks.filter((m) => m.id !== id);
     },
   }),
   defineCommand({
@@ -282,6 +340,20 @@ export const lookCommands = [
         const clip = ctx.expect(ctx.edit(id, `clipIds[${i}]`).clip, isPictureClip, '智能抠像', `clipIds[${i}]`);
         clip.cutout = p.cutout;
         if (!p.cutout) dropKeyframes(clip, 'cutout');
+      });
+    },
+  }),
+
+  defineCommand({
+    name: 'set_beauty', title: '美颜', timing: false,
+    description: '美化视频或图片中的人脸，自动识别所有人脸，没有人脸则无变化。各项 0 为不变，1 为最强，只改给出的项：smooth 磨皮、brighten 美白、rosy 红润、brightEyes 亮眼、whitenTeeth 白牙、slimFace 瘦脸、bigEyes 大眼、slimNose 瘦鼻；chin 下巴（负为缩短，正为拉长）、mouth 嘴型（负为缩小，正为放大）取 -1 到 1。自然的效果通常在 0.2 到 0.5。beauty 传 null 关闭。各项也可用 beauty.<项> 打关键帧。',
+    params: z.object({ clipIds: ClipIds, beauty: patchOf(BeautySchema).nullable() }),
+    execute(ctx, p) {
+      p.clipIds.forEach((id, i) => {
+        const clip = ctx.expect(ctx.edit(id, `clipIds[${i}]`).clip, isFootageClip, '美颜', `clipIds[${i}]`);
+        if (!p.beauty) { clip.beauty = null; dropKeyframes(clip, 'beauty'); return; }
+        for (const key of Object.keys(p.beauty)) dropKeyframes(clip, `beauty.${key}`);
+        clip.beauty = BeautySchema.parse({ ...(clip.beauty ? plain(clip.beauty) : {}), ...p.beauty });
       });
     },
   }),
@@ -342,7 +414,7 @@ export const lookCommands = [
   // ---------- 动画、转场 ----------
   defineCommand({
     name: 'set_animation', title: '设置动画', timing: false,
-    description: '设置入场(in)、出场(out)或循环/组合(loop)动画，替换该位置已有动画；resourceId 传 null 移除。文字用 target=text 的动画，其他画面片段用 target=picture 的动画。',
+    description: '设置入场(in)、出场(out)或循环/组合(loop)动画，替换该位置已有动画；resourceId 传 null 移除。文字用 target=text 的动画，其他画面片段用 target=picture 的动画。片段与相邻片段之间有转场时，该侧的入场或出场动画不播放，由转场代替。',
     params: z.object({ clipIds: ClipIds, slot: z.enum(ANIMATION_SLOTS), resourceId: Id.nullable(), durationMs: Ms.min(1).optional(), params: ParamsSchema.default({}) }),
     execute(ctx, p) {
       const resource = p.resourceId === null ? null : ctx.resource('animation', p.resourceId);
@@ -360,8 +432,8 @@ export const lookCommands = [
   }),
   defineCommand({
     name: 'add_transition', title: '添加转场',
-    description: '在片段与其后紧邻片段之间加转场，替换已有转场。clipIds 传前一个片段；all=true 应用到主轨所有衔接处。转场以剪切点为中心，不改变总时长，时长上限为两侧较短片段的长度。',
-    params: z.object({ clipIds: z.array(Id).default([]), all: z.boolean().default(false), resourceId: Id, durationMs: Ms.min(1).optional(), params: ParamsSchema.default({}) }),
+    description: '在片段与其后紧邻片段之间加转场，替换已有转场。clipIds 传前一个片段；all=true 应用到主轨所有衔接处。转场以剪切点为中心，不改变总时长，时长上限为两侧较短片段的长度。两段原声默认在转场期间交叉淡化，audioCrossfade=false 则在剪切点直接切换。转场期间紧邻一侧的入场、出场动画不播放。',
+    params: z.object({ clipIds: z.array(Id).default([]), all: z.boolean().default(false), resourceId: Id, durationMs: Ms.min(1).optional(), params: ParamsSchema.default({}), audioCrossfade: z.boolean().optional().describe('缺省 true；替换已有转场时缺省沿用原设置') }),
     execute(ctx, p) {
       const resource = ctx.resource('transition', p.resourceId);
       let ids = p.clipIds;
@@ -375,7 +447,7 @@ export const lookCommands = [
         transitions: ids.map((id, i) => {
           const { clip, next } = transitionHost(ctx, id, `clipIds[${i}]`);
           const durationMs = Math.min(p.durationMs ?? resource.defaultDurationMs, clip.durationMs, next.durationMs);
-          const transition = { id: clip.transition?.id ?? ctx.newId('tr'), resourceId: resource.id, durationMs, params: { ...params } };
+          const transition = { id: clip.transition?.id ?? ctx.newId('tr'), resourceId: resource.id, durationMs, params: { ...params }, audioCrossfade: p.audioCrossfade ?? clip.transition?.audioCrossfade ?? true };
           clip.transition = transition;
           return { transitionId: transition.id, clipId: id, durationMs };
         }),
@@ -384,13 +456,14 @@ export const lookCommands = [
   }),
   defineCommand({
     name: 'update_transition', title: '调整转场',
-    description: '修改转场的时长或参数。clipId 为转场前一个片段。',
-    params: z.object({ clipId: Id, durationMs: Ms.min(1).optional(), params: ParamsSchema.default({}) }),
+    description: '修改转场的时长、参数或原声是否交叉淡化。clipId 为转场前一个片段。',
+    params: z.object({ clipId: Id, durationMs: Ms.min(1).optional(), params: ParamsSchema.default({}), audioCrossfade: z.boolean().optional() }),
     execute(ctx, p) {
       const { clip, next } = transitionHost(ctx, p.clipId, 'clipId');
       if (!clip.transition) return ctx.fail('NOT_FOUND', `${p.clipId} 上没有转场`, 'clipId', '用 add_transition 添加');
       if (p.durationMs !== undefined) clip.transition.durationMs = Math.min(p.durationMs, clip.durationMs, next.durationMs);
       Object.assign(clip.transition.params, ctx.params(ctx.resource('transition', clip.transition.resourceId).params, p.params));
+      if (p.audioCrossfade !== undefined) clip.transition.audioCrossfade = p.audioCrossfade;
       return { durationMs: clip.transition.durationMs };
     },
   }),

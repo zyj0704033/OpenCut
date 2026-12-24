@@ -1,6 +1,7 @@
 import type { Draft, Params, ResourceCatalog, SceneLayer, Size, StickerClip, TextClip } from '@opencut/core';
 import type { AssetFiles } from './storage.ts';
 import type { FrameSource, MediaFrame } from './media.ts';
+import type { FaceProvider } from './motion.ts';
 
 // ---------- 渲染器（A 实现；B 的播放与导出、D 的封面、F 的看图都通过它出画面） ----------
 
@@ -28,6 +29,8 @@ export interface RendererDeps {
   frames: FrameSource;
   content: ContentRenderer;
   mattes: MatteProvider;
+  /** 仅当片段的 beauty 有非零项时才请求 */
+  faces: FaceProvider;
   files: AssetFiles;
   catalog: ResourceCatalog;
 }

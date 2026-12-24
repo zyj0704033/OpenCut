@@ -1,4 +1,4 @@
-import { call, clipEnd, getPropertyMeta, catalog, type Clip, type CommandCall, type RawCall } from '@opencut/core';
+import { call, clipEnd, getPropertyMeta, keyframesOf, catalog, type Clip, type CommandCall, type RawCall } from '@opencut/core';
 import { useEffect, useRef } from 'react';
 import { cancelPreview, commitPreview, dispatchAll, editorStore, preview } from '@/store';
 import { tidyAll } from '../lib/gesture.ts';
@@ -30,13 +30,13 @@ export function useLiveEdit<T>(build: (value: T) => Calls, label?: string): { on
 export function propertyCalls(clips: readonly Clip[], values: Record<string, number | boolean | string>): CommandCall[] {
   const properties = tidyAll(values);
   const paths = Object.keys(properties);
-  if (!clips.some((c) => paths.some((p) => c.keyframes[p]))) return [call('set_properties', { clipIds: clips.map((c) => c.id), properties })];
+  if (!clips.some((c) => paths.some((p) => keyframesOf(c, p)))) return [call('set_properties', { clipIds: clips.map((c) => c.id), properties })];
   return clips.map((c) => call('set_properties', { clipIds: [c.id], properties, atMs: timeWithin(c) }));
 }
 export const setProperties = (clips: readonly Clip[], properties: Record<string, number | boolean | string>, label?: string): void => { dispatchAll(propertyCalls(clips, properties), label ? { label } : {}); };
 
 export const insideClip = (clip: Clip, timeMs: number): boolean => timeMs >= clip.startMs && timeMs <= clipEnd(clip);
-export const frameAt = (clip: Clip, path: string, timeMs: number, fps: number) => clip.keyframes[path]?.find((k) => Math.abs(k.timeMs - (timeMs - clip.startMs)) < 500 / fps);
+export const frameAt = (clip: Clip, path: string, timeMs: number, fps: number) => keyframesOf(clip, path)?.find((k) => Math.abs(k.timeMs - (timeMs - clip.startMs)) < 500 / fps);
 /** 重置：清除关键帧并恢复默认 */
 export const resetProperties = (clips: readonly Clip[], paths: readonly string[], label = '重置'): void => {
   dispatchAll([call('set_properties', { clipIds: clips.map((c) => c.id), properties: Object.fromEntries(paths.map((p) => [p, getPropertyMeta(clips[0]!, p, catalog)!.default])) })], { label });

@@ -1,5 +1,7 @@
 import type { ResourceCatalog } from './catalog/catalog.ts';
 import { ROOT, isPictureClip, isTimedClip, isVisualClip, type Clip, type Draft } from './schema/index.ts';
+import { motionEnd } from './motion.ts';
+import { BEAUTY_LABELS } from './properties.ts';
 import { getSequence } from './scene.ts';
 import { averageRate, clipEnd, sequenceDuration } from './time.ts';
 import { TRACK_LABELS } from './commands/context.ts';
@@ -46,6 +48,7 @@ function traits(clip: Clip, label: (id: string) => string): string[] {
     if (rotation) out.push(`旋转${round(rotation)}°`);
     if (clip.opacity !== 1) out.push(`不透明${round(clip.opacity)}`);
     if (clip.blendMode !== 'normal') out.push(`混合${clip.blendMode}`);
+    if (clip.follow) out.push(`跟随:${clip.follow.motionId}`);
     for (const [slot, name] of [['in', '入场'], ['out', '出场'], ['loop', '循环']] as const) { const a = clip.animations[slot]; if (a) out.push(`${name}:${label(a.resourceId)}`); }
   }
   if (isPictureClip(clip)) {
@@ -53,9 +56,11 @@ function traits(clip: Clip, label: (id: string) => string): string[] {
     if (c.left || c.top || c.right || c.bottom || c.angle) out.push('已裁切');
     if (clip.filter) out.push(`滤镜:${label(clip.filter.resourceId)}`);
     if (clip.color) out.push('已调色');
-    if (clip.mask) out.push(`蒙版:${label(clip.mask.resourceId)}`);
+    if (clip.masks.length) out.push(`蒙版:${clip.masks.map((m, i) => `${i ? { add: '+', subtract: '-', intersect: '∩', exclude: '⊕' }[m.mode] : m.mode === 'subtract' ? '-' : ''}${label(m.resourceId)}(${m.id}${m.enabled ? '' : ' 停用'}${m.follow ? ` 跟随${m.follow.motionId}` : ''})`).join('')}`);
     if (clip.chromaKey) out.push('绿幕抠图');
     if (clip.cutout) out.push('智能抠像');
+    if ('beauty' in clip && clip.beauty) { const on = Object.entries(clip.beauty).filter(([, v]) => v !== 0); if (on.length) out.push(`美颜:${on.map(([k, v]) => `${BEAUTY_LABELS[k as keyof typeof BEAUTY_LABELS]}${round(v)}`).join('/')}`); }
+    if (clip.type === 'video' && clip.stabilize) out.push(`防抖${round(clip.stabilize.strength)}`);
     for (const fx of clip.effects) out.push(`特效:${label(fx.resourceId)}(${fx.id})`);
   }
   const animated = Object.keys(clip.keyframes);
@@ -97,18 +102,21 @@ export function summarizeDraft(draft: Draft, options: SummaryOptions = {}): stri
       if (track.main && previousEnd !== null && clip.startMs > previousEnd && (i > 0 || fromMs === 0)) lines.push(`  (空隙 ${previousEnd}-${clip.startMs})`);
       const extra = traits(clip, label);
       lines.push(`  ${clip.id} ${clip.startMs}-${clipEnd(clip)} ${headline(clip, draft, label)}${extra.length ? ` | ${extra.join(' ')}` : ''}`);
-      if (isPictureClip(clip) && clip.transition) lines.push(`  ↳ 转场 ${label(clip.transition.resourceId)} ${clip.transition.durationMs}ms`);
+      if (isPictureClip(clip) && clip.transition) lines.push(`  ↳ 转场 ${label(clip.transition.resourceId)} ${clip.transition.durationMs}ms${clip.transition.audioCrossfade ? '' : ' 原声直切'}`);
       previousEnd = clipEnd(clip);
     });
     if (clips.length > maxClipsPerTrack) lines.push(`  … 另有 ${clips.length - maxClipsPerTrack} 个片段，用 fromMs/toMs 查看`);
   }
   if (sequence.markers.length) lines.push('## 标记', ...sequence.markers.map((m) => `  ${m.id} ${m.timeMs}${m.durationMs ? `-${m.timeMs + m.durationMs}` : ''} ${m.name || m.note}`.trimEnd()));
+  // 只列目标是谁、在哪段素材里，轨迹数据用 list_motions 按需查看
+  const targets = Object.values(draft.motions).filter((m) => m.kind === 'object');
+  if (targets.length) lines.push('## 跟踪目标', ...targets.map((m) => `  ${m.id} ${quote(m.name || '未命名')} 素材 ${m.assetId} 源${Math.round(m.startMs)}-${Math.round(motionEnd(m))}`));
   if (includeAssets) {
     lines.push('## 素材');
     const assets = Object.values(draft.assets);
     if (!assets.length) lines.push('  （无）');
     for (const a of assets) {
-      const facts = [a.type, a.durationMs ? `${a.durationMs}ms` : '', a.width ? `${a.width}x${a.height}` : '', a.type === 'video' ? (a.hasAudio ? '有声' : '无声') : ''].filter(Boolean).join(' ');
+      const facts = [a.type, a.durationMs ? `${a.durationMs}ms` : '', a.width ? `${a.width}x${a.height}` : '', a.type === 'video' ? (a.hasAudio ? '有声' : '无声') : '', a.analysis?.bpm ? `${round(a.analysis.bpm)}BPM ${a.analysis.beatsMs?.length ?? 0}拍` : ''].filter(Boolean).join(' ');
       lines.push(`  ${a.id} ${quote(a.name, 40)} ${facts}${a.analysis?.description ? ` — ${a.analysis.description}` : ''}`);
       if (includeTranscript && a.analysis?.transcript) for (const s of a.analysis.transcript) lines.push(`    ${s.startMs}-${s.endMs} ${s.text}`);
       if (includeTranscript && a.analysis?.shots) for (const s of a.analysis.shots) if (s.description) lines.push(`    镜头 ${s.startMs}-${s.endMs} ${s.description}`);

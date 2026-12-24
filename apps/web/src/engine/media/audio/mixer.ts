@@ -89,7 +89,7 @@ export class Mixer implements Stage {
   private at: number; private primed = false;
   constructor(draft: Draft, sequenceId: string, fromMs: number, sources: MixSources) {
     this.sources = sources; this.at = Math.round(fromMs * PER_MS);
-    this.waiting = collectAudio(draft, sequenceId).filter((s) => !s.audio.muted && s.endMs * PER_MS + SEAM > this.at);
+    this.waiting = collectAudio(draft, sequenceId, { crossfade: true }).filter((s) => !s.audio.muted && s.endMs * PER_MS + SEAM > this.at);
   }
   private async block(n: number): Promise<Stereo> {
     const out = stereo(n), from = this.at, jobs: Promise<void>[] = [];

@@ -1,4 +1,5 @@
 import type { Asset, Draft } from '@opencut/core';
+import type { CameraAnalyzer } from './motion.ts';
 
 // ---------- 帧来源（B 实现，A 消费） ----------
 
@@ -89,22 +90,35 @@ export interface MediaEngine {
   decodeAudio(asset: Asset, options?: { sampleRate?: number; mono?: boolean; fromMs?: number; toMs?: number }): Promise<PcmAudio | null>;
   /** 离线混音，与预览、导出同一条音频链路 */
   renderAudio(draft: Draft, options?: { sequenceId?: string; fromMs?: number; toMs?: number; sampleRate?: number; signal?: AbortSignal }): Promise<PcmAudio>;
+  /** 镜头运动分析，供防抖 */
+  readonly camera: CameraAnalyzer;
   readonly player: PlaybackController;
   readonly exporter: Exporter;
 }
 
 // ---------- 导出（B 实现，D 提供界面） ----------
 
+/** 只含声音的导出格式。m4a 为 AAC，仅在浏览器能编码 AAC 时出现在 getCapabilities().formats 中 */
+export const AUDIO_FORMATS = ['m4a', 'mp3', 'wav'] as const;
+export type AudioFormat = (typeof AUDIO_FORMATS)[number];
+export const isAudioFormat = (format: ExportOptions['format']): format is AudioFormat => (AUDIO_FORMATS as readonly string[]).includes(format);
+
 export interface ExportOptions {
   /** 文件名，不含扩展名 */
   name: string;
-  format: 'mp4' | 'webm' | 'gif' | 'mp3' | 'wav';
+  /** 为 AUDIO_FORMATS 之一时只导出声音，忽略画面相关的各项 */
+  format: 'mp4' | 'webm' | 'gif' | AudioFormat;
   width: number;
   height: number;
   fps: number;
   videoCodec: 'h264' | 'hevc' | 'vp9' | 'av1';
   videoBitrate: number;
+  /** wav 忽略此项 */
   audioBitrate: number;
+  /** 仅音频格式；缺省 48000 */
+  audioSampleRate?: 44100 | 48000;
+  /** 仅音频格式；1 为合并成单声道，缺省 2 */
+  audioChannels?: 1 | 2;
   /** 缺省导出全部 */
   range?: { startMs: number; endMs: number };
 }

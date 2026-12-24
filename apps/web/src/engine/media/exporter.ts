@@ -53,7 +53,7 @@ export function createExporter(deps: MediaDeps, engine: { library: MediaLibrary;
     const mix = async (): Promise<MixSession> => { const s = await engine.audio.open(draft, ROOT, startMs); cleanups.push(() => s.close()); return s; };
     const open = (width: number, height: number): { renderer: Renderer; canvas: OffscreenCanvas } => {
       const canvas = new OffscreenCanvas(width, height), frames = new MediaFrameSource(engine.library, { ahead: 10 });
-      const renderer = deps.render.createRenderer(canvas, { frames, content: deps.content, mattes: deps.mattes, files: deps.files, catalog });
+      const renderer = deps.render.createRenderer(canvas, { frames, content: deps.content, mattes: deps.mattes, faces: deps.faces, files: deps.files, catalog });
       cleanups.push(() => { renderer.dispose(); frames.dispose(); });
       renderer.resize(width, height);
       return { renderer, canvas };

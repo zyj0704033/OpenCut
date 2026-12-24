@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import { BlendModeSchema, Fraction, Id, KeyframeSchema, Ms, ParamsSchema } from './common.ts';
 import {
-  AnimationsSchema, BackgroundSchema, ChromaKeySchema, ColorAdjustSchema, CropSchema, CutoutSchema, EffectSchema,
-  FilterRefSchema, FlipSchema, MaskSchema, TransformSchema, TransitionSchema,
+  AnimationsSchema, BackgroundSchema, BeautySchema, ChromaKeySchema, ColorAdjustSchema, CropSchema, CutoutSchema, EffectSchema,
+  FilterRefSchema, FlipSchema, MAX_MASKS, MaskSchema, TransformSchema, TransitionSchema,
 } from './looks.ts';
+import { FollowSchema, StabilizeSchema } from './motion.ts';
 import { CaptionSchema, TextBodySchema } from './text.ts';
 
 export const MIN_RATE = 0.1;
@@ -66,12 +67,15 @@ const visual = {
   opacity: Fraction.default(1),
   blendMode: BlendModeSchema.default('normal'),
   animations: AnimationsSchema.prefault({}),
+  /** 跟随已跟踪的目标移动 */
+  follow: FollowSchema.nullable().default(null),
 };
 const picture = {
   ...visual,
   crop: CropSchema.prefault({}),
   flip: FlipSchema.prefault({}),
-  mask: MaskSchema.nullable().default(null),
+  /** 按顺序合并，见 combineMasks */
+  masks: z.array(MaskSchema).max(MAX_MASKS).default([]),
   chromaKey: ChromaKeySchema.nullable().default(null),
   cutout: CutoutSchema.nullable().default(null),
   color: ColorAdjustSchema.nullable().default(null),
@@ -81,6 +85,8 @@ const picture = {
   background: BackgroundSchema.nullable().default(null),
   transition: TransitionSchema.nullable().default(null),
 };
+/** 实拍画面独有 */
+const footage = { beauty: BeautySchema.nullable().default(null) };
 const timed = {
   source: SourceRangeSchema,
   speed: SpeedSchema.prefault({ mode: 'constant' }),
@@ -89,13 +95,14 @@ const timed = {
 };
 
 export const VideoClipSchema = z.object({
-  ...base, type: z.literal('video'), assetId: Id, ...timed, ...picture,
+  ...base, type: z.literal('video'), assetId: Id, ...timed, ...picture, ...footage,
+  stabilize: StabilizeSchema.nullable().default(null),
   /** 定格：整个片段显示素材的这一帧，此时 source/speed 不生效且无声 */
   freezeMs: Ms.nullable().default(null),
   /** 音频已分离到其他片段，本片段不再出声 */
   audioDetached: z.boolean().default(false),
 });
-export const ImageClipSchema = z.object({ ...base, type: z.literal('image'), assetId: Id, ...picture });
+export const ImageClipSchema = z.object({ ...base, type: z.literal('image'), assetId: Id, ...picture, ...footage });
 export const CompoundClipSchema = z.object({ ...base, type: z.literal('compound'), compoundId: Id, ...timed, ...picture });
 export const AudioClipSchema = z.object({
   ...base, type: z.literal('audio'), assetId: Id, ...timed,
@@ -132,12 +139,15 @@ export type FilterClip = z.infer<typeof FilterClipSchema>;
 export type AdjustmentClip = z.infer<typeof AdjustmentClipSchema>;
 /** 有画面素材、支持裁剪/蒙版/抠像/调色/转场的片段 */
 export type PictureClip = VideoClip | ImageClip | CompoundClip;
+/** 可能拍到人脸、支持美颜的片段 */
+export type FootageClip = VideoClip | ImageClip;
 /** 有自己位置和大小、可在画布上拖动的片段 */
 export type VisualClip = PictureClip | TextClip | StickerClip;
 /** 有素材时间、可变速的片段 */
 export type TimedClip = VideoClip | CompoundClip | AudioClip;
 
 export const isPictureClip = (c: Clip): c is PictureClip => c.type === 'video' || c.type === 'image' || c.type === 'compound';
+export const isFootageClip = (c: Clip): c is FootageClip => c.type === 'video' || c.type === 'image';
 export const isVisualClip = (c: Clip): c is VisualClip => isPictureClip(c) || c.type === 'text' || c.type === 'sticker';
 export const isTimedClip = (c: Clip): c is TimedClip => c.type === 'video' || c.type === 'compound' || c.type === 'audio';
 export const hasAudioProps = isTimedClip;

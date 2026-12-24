@@ -248,7 +248,7 @@ export function createPlayer(deps: MediaDeps, library: MediaLibrary, audio: Audi
       renderer?.dispose(); frames?.dispose(); renderer = null; frames = null; canvas = next;
       if (!next) { pause(); clearTimeout(settle); return; }
       frames = new MediaFrameSource(library, { ahead: 6, proxy: true });
-      renderer = deps.render.createRenderer(next, { frames, content: deps.content, mattes: deps.mattes, files: deps.files, catalog });
+      renderer = deps.render.createRenderer(next, { frames, content: deps.content, mattes: deps.mattes, faces: deps.faces, files: deps.files, catalog });
       renderer.onRestored(repaint);
       renderer.resize(size.width, size.height);
       void paint(playbackStore.getState().timeMs);

@@ -13,7 +13,7 @@ describe('示例工程', () => {
   it('覆盖主要能力，且没有多余的空轨', () => {
     const picture = clips.filter((c) => 'chromaKey' in c);
     expect(picture.some((c) => c.chromaKey)).toBe(true);
-    expect(picture.some((c) => c.mask && c.keyframes['mask.width'])).toBe(true);
+    expect(picture.some((c) => c.masks[0] && c.keyframes[`masks.${c.masks[0].id}.width`])).toBe(true);
     expect(picture.some((c) => 'speed' in c && c.speed.mode === 'curve')).toBe(true);
     for (const type of ['compound', 'text', 'sticker', 'filter', 'effect', 'adjustment', 'audio'] as const) expect(clips.some((c) => c.type === type), type).toBe(true);
     expect(draft.tracks.every((t) => t.clips.length > 0)).toBe(true);

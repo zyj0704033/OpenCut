@@ -1,26 +1,8 @@
-import { cropFraction, type Box, type Crop, type Size } from '@opencut/core';
+import { cropFraction, cropZoom, type Box, type Crop, type Size } from '@opencut/core';
 import type { Motion } from './animations.ts';
 
+export { cropZoom };
 type Vec3 = [number, number, number];
-
-/**
- * 裁剪框内的画面旋转 angle 后，为不露出空角所需的最小放大倍数。
- * 围绕裁剪框中心旋转；已裁掉的边缘有余量时会先用余量，因此常为 1。
- */
-export function cropZoom(crop: Crop, size: Size): number {
-  if (!crop.angle) return 1;
-  const f = cropFraction(crop), a = (crop.angle * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
-  const w = f.width * size.width, h = f.height * size.height;
-  const center = [(crop.left + f.width / 2) * size.width, (crop.top + f.height / 2) * size.height] as const;
-  let zoom = 1;
-  for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
-    // 框角在素材中的位置（反向旋转）；要求缩小到素材边界以内
-    const x = (sx * w) / 2, y = (sy * h) / 2, u = x * c + y * s, v = -x * s + y * c;
-    if (Math.abs(u) > 1e-6) zoom = Math.max(zoom, Math.abs(u) / Math.max(1, u > 0 ? size.width - center[0] : center[0]));
-    if (Math.abs(v) > 1e-6) zoom = Math.max(zoom, Math.abs(v) / Math.max(1, v > 0 ? size.height - center[1] : center[1]));
-  }
-  return zoom;
-}
 
 /**
  * 输出 uv（裁剪、旋转、翻转后的画面，左上为原点）→ 纹理 uv 的仿射变换，列主序 3x3。

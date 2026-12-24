@@ -18,14 +18,14 @@ class ColorProbe {
   private readonly canvas = new OffscreenCanvas(16, 16);
   private readonly copy = new OffscreenCanvas(16, 16);
   private readonly frames = services().media.createFrameSource();
-  private readonly renderer = (({ render, content, mattes, files }) => render.createRenderer(this.canvas, { frames: this.frames, content, mattes, files, catalog }))(services());
+  private readonly renderer = (({ render, content, mattes, faces, files }) => render.createRenderer(this.canvas, { frames: this.frames, content, mattes, faces, files, catalog }))(services());
   dispose(): void { this.renderer.dispose(); this.frames.dispose(); }
 
   /** 返回「给定调色取值 → 画面观感」的函数 */
   clip(draft: Draft, clip: VideoClip | ImageClip): (values: LookValues) => Promise<Look> {
     const asset = assetOf(draft, clip), { width, height } = smallSize(asset, 160);
     const main = draft.tracks.find((t) => t.main)!;
-    const bare = { ...clip, startMs: 0, transform: { x: 0, y: 0, scale: 1, stretchX: 1, stretchY: 1, rotation: 0 }, opacity: 1, animations: { in: null, out: null, loop: null }, mask: null, chromaKey: null, cutout: null, filter: null, effects: [], keyframes: {}, transition: null, background: null, color: null, linkId: null, groupId: null, disabled: false } as VideoClip | ImageClip;
+    const bare = { ...clip, startMs: 0, transform: { x: 0, y: 0, scale: 1, stretchX: 1, stretchY: 1, rotation: 0 }, opacity: 1, animations: { in: null, out: null, loop: null }, masks: [], follow: null, beauty: null, chromaKey: null, cutout: null, filter: null, effects: [], keyframes: {}, transition: null, background: null, color: null, linkId: null, groupId: null, disabled: false } as VideoClip | ImageClip;
     const f = cropFraction(clip.crop), size = { width: Math.max(16, Math.round(width * f.width)), height: Math.max(16, Math.round(height * f.height)) };
     const base: Draft = { ...draft, canvas: { ...draft.canvas, ratio: 'custom', width: size.width * 8, height: size.height * 8 }, tracks: [{ ...main, hidden: false, locked: false, clips: [bare] }], markers: [], cover: null };
     const { canvas, copy, renderer } = this;

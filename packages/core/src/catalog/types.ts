@@ -1,8 +1,8 @@
-import type { Asset, Params, TextStylePatch } from '../schema/index.ts';
+import type { Asset, Draft, Params, TextStylePatch } from '../schema/index.ts';
 
 export const RESOURCE_KINDS = [
   'filter', 'effect', 'transition', 'animation', 'mask', 'sticker', 'textStyle', 'textTemplate',
-  'font', 'music', 'sfx', 'voiceEffect', 'speedCurve',
+  'font', 'music', 'sfx', 'voiceEffect', 'speedCurve', 'projectTemplate',
 ] as const;
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
 
@@ -50,10 +50,36 @@ export interface AudioResource extends ResourceBase { kind: 'music' | 'sfx'; dur
 export interface VoiceEffectResource extends ResourceBase { kind: 'voiceEffect' }
 export interface SpeedCurveResource extends ResourceBase { kind: 'speedCurve'; /** x 为片段内 0..1 的素材位置 */ points: { x: number; rate: number }[] }
 
+/** 成片模板的一个镜头位 */
+export interface TemplateSlot {
+  label: string;
+  /** 时长，以配乐的拍计，剪切点因此总落在拍上 */
+  beats: number;
+  /** 缓慢运镜 */
+  move?: 'in' | 'out' | 'left' | 'right' | 'up' | 'down';
+  /** 与下一段之间的转场 */
+  transition?: string; transitionMs?: number;
+  /** 入场动画与片段特效 */
+  enter?: string; effect?: string;
+}
+/** 从第几拍开始、持续几拍 */
+export interface TemplateSpan { at: number; beats: number; x?: number; y?: number; scale?: number }
+export interface TemplateText extends TemplateSpan { template?: string; slots?: string[]; content?: string; style?: string; font?: string; size?: number; /** 竖排 */ vertical?: boolean; enter?: string; exit?: string; loop?: string }
+/** 占位图的题材，由内容库绘制 */
+export type TemplateScene = 'mountains' | 'city' | 'table' | 'flowers' | 'stage' | 'party';
+/** 成片模板：只引用资源目录里的 ID，由 apply_project_template 展开为普通片段，套用后每一处都可继续编辑 */
+export interface ProjectTemplateResource extends ResourceBase {
+  kind: 'projectTemplate'; ratio: Draft['canvas']['ratio'];
+  music: string; /** 从配乐第几拍取用 */ musicBeat?: number; musicVolume?: number; /** 素材原声音量，缺省压低让位给配乐 */ voiceVolume?: number;
+  palette: [string, string]; scene: TemplateScene;
+  filter?: [id: string, intensity: number]; slots: TemplateSlot[]; texts: TemplateText[];
+  stickers?: (TemplateSpan & { id: string; params?: Params })[]; effects?: { id: string; at: number; beats: number; params?: Params }[]; sounds?: { id: string; at: number; volume?: number }[];
+}
+
 export type Resource =
   | FilterResource | EffectResource | TransitionResource | AnimationResource | MaskResource | StickerResource
-  | TextStyleResource | TextTemplateResource | FontResource | AudioResource | VoiceEffectResource | SpeedCurveResource;
-export type ResourceOf<K extends ResourceKind> = Extract<Resource, { kind: K }>;
+  | TextStyleResource | TextTemplateResource | FontResource | AudioResource | VoiceEffectResource | SpeedCurveResource | ProjectTemplateResource;
+export type ResourceOf<K extends ResourceKind> = Resource extends infer R ? (R extends { kind: infer Q } ? (K extends Q ? R : never) : never) : never;
 
 /** 内置音频登记为素材时的信息。配乐全曲匀速且从第一拍开始，节拍可直接算出 */
 export function audioAssetOf(r: AudioResource): Omit<Asset, 'id' | 'addedAtMs' | 'folder'> {

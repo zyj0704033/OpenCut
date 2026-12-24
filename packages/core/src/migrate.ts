@@ -7,6 +7,21 @@ type Json = Record<string, unknown>;
 export const migrations: Record<number, (draft: Json) => Json> = {
   // 0：里程碑前的草稿没有 schemaVersion、settings 等字段，默认值即可补齐
   0: (draft) => ({ ...draft, schemaVersion: 1 }),
+  // 1：单个 mask 变为 masks 数组，关键帧路径随之改写；旧转场没有声音淡化，保持原来听到的效果
+  1: (draft) => {
+    let nextId = typeof draft.nextId === 'number' ? draft.nextId : 1;
+    const clip = (c: Json): Json => {
+      const { mask, transition, keyframes = {}, ...rest } = c, out: Json = { ...rest };
+      if ('transition' in c) out.transition = transition ? { ...(transition as Json), audioCrossfade: false } : null;
+      const id = mask ? `mask_${nextId++}` : null;
+      if (mask) out.masks = [{ ...(mask as Json), id }];
+      out.keyframes = Object.fromEntries(Object.entries(keyframes as Json).flatMap(([path, frames]) => (!path.startsWith('mask.') ? [[path, frames]] : id ? [[`masks.${id}.${path.slice(5)}`, frames]] : [])));
+      return out;
+    };
+    const tracks = (list: unknown) => (Array.isArray(list) ? list.map((t: Json) => ({ ...t, ...(Array.isArray(t.clips) ? { clips: t.clips.map((c: Json) => clip(c)) } : {}) })) : list);
+    const compounds = Object.fromEntries(Object.entries((draft.compounds ?? {}) as Record<string, Json>).map(([id, c]) => [id, { ...c, tracks: tracks(c.tracks) }]));
+    return { ...draft, tracks: tracks(draft.tracks), compounds, nextId, schemaVersion: 2 };
+  },
 };
 
 export class DraftLoadError extends Error {

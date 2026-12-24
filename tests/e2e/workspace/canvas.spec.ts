@@ -107,17 +107,17 @@ test('蒙版手柄与裁剪', async ({ app, page }, info) => {
   const canvas = (await page.getByTestId('preview-canvas').boundingBox())!;
   const p = await canvasPoint(page, 0.5, 0.5);
   await drag(page, { x: p.x + 20, y: p.y + 20 }, { x: p.x + 20 + canvas.width * 0.1, y: p.y + 20 });
-  let { mask } = await clip<'video'>(app, id);
+  let mask = (await clip<'video'>(app, id)).masks[0];
   expect(mask!.x).toBeCloseTo(0.1, 2); expect(mask!.y).toBe(0);
   await dragBy(page.locator('[data-mask-handle="右边"]'), canvas.width * 0.05, 0);
-  mask = (await clip<'video'>(app, id)).mask;
+  mask = (await clip<'video'>(app, id)).masks[0];
   expect(mask!.width).toBeCloseTo(0.6, 2); expect(mask!.height).toBe(0.5);
   await dragBy(page.locator('[data-mask-handle="羽化"]'), 0, canvas.height * 0.1);
-  mask = (await clip<'video'>(app, id)).mask;
+  mask = (await clip<'video'>(app, id)).masks[0];
   expect(mask!.feather).toBeCloseTo(0.2, 1);
   await app.screenshot(info.outputPath('mask.png'));
   await page.locator('[data-tile="mask_rectangle"]').locator('..').getByRole('button', { name: '无' }).click();
-  expect((await clip<'video'>(app, id)).mask).toBeNull();
+  expect((await clip<'video'>(app, id)).masks).toEqual([]);
 
   // 裁剪：先选 1:1，再拖右边缩窄
   await inspector(page).getByRole('radio', { name: '基础' }).click();

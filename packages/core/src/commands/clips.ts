@@ -1,12 +1,13 @@
 import { z } from 'zod';
 import {
-  AssetSchema, ClipSchema, CompoundSchema, Id, MAX_RATE, MIN_RATE, Ms, ParamsSchema, ROOT, TRACK_TYPES,
-  isTimedClip, trackTypeForClip,
-  type AudioClip, type Clip, type Compound, type Draft, type Speed, type TimedClip, type Track,
+  AssetSchema, ClipSchema, CompoundSchema, Id, MAX_RATE, MIN_RATE, MotionSchema, Ms, ParamsSchema, ROOT, TRACK_TYPES,
+  isPictureClip, isTimedClip, isVisualClip, trackTypeForClip,
+  type AudioClip, type Clip, type Compound, type Draft, type Follow, type Speed, type TimedClip, type Track,
 } from '../schema/index.ts';
 import { defaultParams } from '../catalog/types.ts';
 import { DEFAULT_DURATION_MS, makeClip } from '../factory.ts';
 import { findClip, mainTrack } from '../scene.ts';
+import { clipBeats } from '../beats.ts';
 import { alignToFrame, alignedDuration, clipEnd, clipToSourceTime, contains, sourceToClipTime, sourceToTimelineDuration } from '../time.ts';
 import type { CommandContext } from './context.ts';
 import { defineCommand } from './define.ts';
@@ -67,8 +68,16 @@ export const ClipboardSchema = z.object({
   items: z.array(z.object({ clip: ClipSchema, main: z.boolean(), trackType: z.enum(TRACK_TYPES), trackOrder: z.number().int() })).min(1),
   assets: z.record(z.string(), AssetSchema),
   compounds: z.record(z.string(), CompoundSchema),
+  /** 所带素材的运动数据，防抖与跟随粘贴到别的草稿后仍有效 */
+  motions: z.record(z.string(), MotionSchema).default({}),
 });
 export type Clipboard = z.infer<typeof ClipboardSchema>;
+
+/** 片段及其蒙版上的跟随设置 */
+export function forEachFollow(clip: Clip, visit: (f: Follow) => void): void {
+  if (isVisualClip(clip) && clip.follow) visit(clip.follow);
+  if (isPictureClip(clip)) for (const m of clip.masks) if (m.follow) visit(m.follow);
+}
 
 /** 复制选中片段（含所需素材与复合内容），可跨草稿粘贴。没有可复制内容时返回 null。 */
 export function copyClips(draft: Draft, clipIds: readonly string[]): Clipboard | null {
@@ -89,8 +98,12 @@ export function copyClips(draft: Draft, clipIds: readonly string[]): Clipboard |
     }
   };
   found.forEach((f) => gather(f.clip));
+  const used = new Set<string>();
+  const uses = (clip: Clip) => { forEachFollow(clip, (f) => used.add(f.motionId)); if (clip.type === 'compound') compounds[clip.compoundId]?.tracks.forEach((t) => t.clips.forEach(uses)); };
+  found.forEach((f) => uses(f.clip));
+  const motions = Object.fromEntries(Object.entries(draft.motions).filter(([id, m]) => assets[m.assetId] && (m.kind === 'camera' || used.has(id))));
   return {
-    assets, compounds,
+    assets, compounds, motions,
     items: found.sort((a, b) => a.trackIndex - b.trackIndex || a.clip.startMs - b.clip.startMs)
       .map((f) => ({ clip: { ...f.clip, startMs: f.clip.startMs - origin }, main: f.track.main, trackType: f.track.type, trackOrder: f.trackIndex })),
   };
@@ -108,6 +121,16 @@ function paste(ctx: CommandContext, board: Clipboard, atMs: number, sequenceId: 
     ctx.draft.assets[id] = { ...asset, id };
     assetIds.set(asset.id, id);
   }
+  // 同一草稿内粘贴时数据已在，跨草稿时一并带入
+  const motionIds = new Map<string, string>();
+  for (const m of Object.values(board.motions ?? {})) {
+    const assetId = assetIds.get(m.assetId);
+    if (!assetId) continue;
+    const same = Object.values(ctx.draft.motions).find((x) => x.assetId === assetId && x.kind === m.kind && x.startMs === m.startMs && x.data === m.data);
+    const id = same?.id ?? ctx.newId('motion');
+    if (!same) ctx.draft.motions[id] = { ...m, id, assetId };
+    motionIds.set(m.id, id);
+  }
   // 剪贴板内的复合内容先以临时 ID 放入草稿，克隆片段时会再复制一份，临时内容随后清理
   const temporary = new Map<string, string>();
   for (const id of Object.keys(board.compounds)) temporary.set(id, ctx.newId('compound'));
@@ -118,6 +141,7 @@ function paste(ctx: CommandContext, board: Clipboard, atMs: number, sequenceId: 
     if ('color' in c && c.color?.lut) c.color.lut.assetId = swap(c.color.lut.assetId);
     if ('background' in c && c.background?.type === 'image') c.background.assetId = swap(c.background.assetId);
     if (c.type === 'text') c.text.style.fontId = swap(c.text.style.fontId);
+    forEachFollow(c, (f) => { f.motionId = motionIds.get(f.motionId) ?? f.motionId; });
     if (c.type === 'compound') c.compoundId = temporary.get(c.compoundId) ?? c.compoundId;
     return c;
   };
@@ -158,7 +182,7 @@ export const clipCommands = [
       durationMs: Ms.min(1).optional().describe('图片时长，或限制视频/音频取用的时长'),
     }),
     execute(ctx, p) {
-      const asset = ctx.draft.assets[p.assetId] ?? (/^(music|sfx)_/.test(p.assetId) ? ctx.audioResource(p.assetId) : ctx.asset(p.assetId));
+      const asset = ctx.playable(p.assetId);
       const id = ctx.newId('clip');
       let clip: Clip;
       if (asset.type === 'image') clip = makeClip({ id, type: 'image', assetId: asset.id, startMs: 0, durationMs: duration(p.durationMs, asset.durationMs || DEFAULT_DURATION_MS.image) });
@@ -475,18 +499,18 @@ export const clipCommands = [
   }),
   defineCommand({
     name: 'replace_clip_asset', title: '替换素材',
-    description: '把片段换成另一个素材，保留位置、时长、特效、动画和关键帧。新素材不够长时片段会缩短。视频与图片可互换；音频只能换音频。',
+    description: '把片段换成另一个素材，保留位置、时长、特效、动画和关键帧。新素材不够长时片段会缩短。视频与图片可互换；音频只能换音频，内置音乐、音效可直接写资源 ID。换成图片时去掉防抖，声音片段的踩点会清空。',
     params: z.object({ clipId: Id, assetId: Id, sourceStartMs: Ms.default(0) }),
     execute(ctx, p) {
       const { clip, track } = ctx.edit(p.clipId);
-      const asset = ctx.asset(p.assetId);
+      const asset = ctx.playable(p.assetId);
       const visual = clip.type === 'video' || clip.type === 'image';
       if (!(visual && (asset.type === 'video' || asset.type === 'image')) && !(clip.type === 'audio' && asset.type === 'audio')) ctx.fail('TYPE_MISMATCH', `不能用 ${asset.type} 素材替换${clip.id}`, 'assetId', visual ? '选择视频或图片素材' : '选择音频素材');
       const index = track.clips.findIndex((c) => c.id === clip.id);
       const old = plain(clip) as Clip & Record<string, unknown>;
       const next: Record<string, unknown> = { ...old, type: asset.type, assetId: asset.id };
       if (asset.type === 'image') {
-        for (const key of ['source', 'speed', 'reversed', 'audio', 'freezeMs', 'audioDetached']) delete next[key];
+        for (const key of ['source', 'speed', 'reversed', 'audio', 'freezeMs', 'audioDetached', 'stabilize']) delete next[key];
         next.keyframes = Object.fromEntries(Object.entries(old.keyframes).filter(([k]) => !k.startsWith('audio.')));
       } else {
         const rate = isTimedClip(old) && old.speed.mode === 'constant' ? old.speed.rate : 1;
@@ -494,7 +518,7 @@ export const clipCommands = [
         const source = { startMs: from, durationMs: Math.max(1, Math.min(asset.durationMs - from, Math.round(old.durationMs * rate))) };
         const speed: Speed = { mode: 'constant', rate };
         Object.assign(next, { source, speed, durationMs: Math.min(old.durationMs, alignedDuration(old.startMs, sourceToTimelineDuration(source, speed), ctx.fps)) });
-        if (asset.type === 'video') next.freezeMs = null; else next.beatsMs = [];
+        if (asset.type === 'video') next.freezeMs = null; else if (old.assetId !== asset.id) next.beatsMs = [];
       }
       track.clips[index] = ClipSchema.parse(next);
       return { durationMs: next.durationMs as number };
@@ -721,12 +745,14 @@ export const clipCommands = [
   }),
   defineCommand({
     name: 'set_beats', title: '设置踩点', timing: false,
-    description: '设置音频片段的节拍点（素材绝对毫秒），时间线吸附会用到。',
-    params: z.object({ clipId: Id, beatsMs: z.array(Ms).max(20000) }),
+    description: '在音频片段上显示节拍点，时间线吸附会用到。不给 beatsMs 时使用素材自带的节拍（内置配乐都有），every 为每隔几拍取一个；给出 beatsMs（素材绝对毫秒）则用它，空数组为清除。返回时间线上的节拍时刻，可直接用于卡点剪辑。',
+    params: z.object({ clipId: Id, beatsMs: z.array(Ms).max(20000).optional(), every: z.number().int().min(1).max(32).default(1).describe('如 4 表示只取每小节第一拍') }),
     execute(ctx, p) {
       const { clip } = ctx.edit(p.clipId);
       if (clip.type !== 'audio') return ctx.fail('TYPE_MISMATCH', '只有音频片段可以踩点', 'clipId');
-      clip.beatsMs = [...new Set(p.beatsMs)].sort((a, b) => a - b);
+      const beats = p.beatsMs ?? ctx.asset(clip.assetId).analysis?.beatsMs ?? ctx.fail('NOT_FOUND', `素材 ${clip.assetId} 还没有节拍数据`, 'beatsMs', '先用 mark_beats 检测节拍，或换用内置配乐');
+      clip.beatsMs = [...new Set(beats)].sort((a, b) => a - b).filter((_, i) => i % p.every === 0);
+      return { atMs: clipBeats(ctx.draft, plain(clip) as AudioClip) };
     },
   }),
 ];

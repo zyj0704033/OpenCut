@@ -1,4 +1,4 @@
-import type { Clip, Sequence, Speed, SourceRange, TimedClip } from './schema/index.ts';
+import type { Clip, Draft, Sequence, Speed, SourceRange, TimedClip } from './schema/index.ts';
 
 // ---------- 帧网格 ----------
 
@@ -15,6 +15,20 @@ export function alignedDuration(startMs: number, durationMs: number, fps: number
   const frames = Math.max(1, nearestFrame(durationMs, fps));
   return frameToMs(first + frames, fps) - frameToMs(first, fps);
 }
+
+/** 帧网格上的毫秒值还原为精确时刻，避免 33ms 与 33.33ms 之差导致取错素材帧 */
+export function exactMs(ms: number, fps: number): number {
+  const n = Math.round((ms * fps) / 1000);
+  return frameToMs(n, fps) === ms ? (n * 1000) / fps : ms;
+}
+/** 所在时间线的时刻 → 片段内的精确时刻（浮点） */
+export const localTime = (draft: Pick<Draft, 'canvas'>, clip: Pick<Clip, 'startMs'>, timeMs: number): number =>
+  exactMs(timeMs, draft.canvas.fps) - exactMs(clip.startMs, draft.canvas.fps);
+
+/**
+ * 取素材帧的统一规则：显示时间戳 <= sourceMs + 该容差 的最后一帧。素材入点是整数毫秒，必须容忍取整误差。
+ */
+export const FRAME_TOLERANCE_MS = 0.75;
 
 /** HH:MM:SS:FF */
 export function formatTimecode(ms: number, fps: number): string {

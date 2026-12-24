@@ -2,11 +2,13 @@ import type { z } from 'zod';
 import type { CommandDef } from './define.ts';
 import { clipCommands } from './clips.ts';
 import { lookCommands } from './looks.ts';
+import { motionCommands } from './motion.ts';
 import { projectCommands } from './project.ts';
+import { templateCommands } from './template.ts';
 import { textCommands } from './text.ts';
 
 /** 全部命令。新增命令只需加进对应分组数组，校验、界面类型和 AI 工具自动得到。 */
-export const commandList = [...projectCommands, ...clipCommands, ...lookCommands, ...textCommands] as const;
+export const commandList = [...projectCommands, ...clipCommands, ...lookCommands, ...motionCommands, ...textCommands, ...templateCommands] as const;
 
 type AnyCommand = (typeof commandList)[number];
 export type CommandName = AnyCommand['name'];

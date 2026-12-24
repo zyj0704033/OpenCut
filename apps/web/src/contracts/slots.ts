@@ -3,6 +3,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { Clip } from '@opencut/core';
 import type { ContentRenderer, MatteProvider, RenderEngine } from './render.ts';
 import type { MediaEngine } from './media.ts';
+import type { FaceProvider, ObjectTracker } from './motion.ts';
 import type { AssetFiles, ProjectStore } from './storage.ts';
 
 /** 左侧资源面板的一个标签页 */
@@ -47,6 +48,8 @@ export interface AppServices {
   media: MediaEngine;
   content: ContentRenderer;
   mattes: MatteProvider;
+  faces: FaceProvider;
+  tracker: ObjectTracker;
   files: AssetFiles;
   projects: ProjectStore;
 }

@@ -1,9 +1,9 @@
 import { ease } from './easing.ts';
 import {
-  ColorAdjustSchema, HslSchema, WheelsSchema,
+  BeautySchema, ColorAdjustSchema, HslSchema, WheelsSchema,
   type AnimationRef, type AnimationSlot, type Clip, type Keyframe, type TimedClip, isVisualClip,
 } from './schema/index.ts';
-import { readProperty } from './properties.ts';
+import { keyframesOf, readProperty } from './properties.ts';
 import type { ResourceCatalog } from './catalog/catalog.ts';
 
 /** 关键帧序列（按 timeMs 递增）在某时刻的值；首帧之前、末帧之后保持端点值。 */
@@ -19,14 +19,14 @@ export function sampleKeyframes(frames: readonly Keyframe[], localMs: number): n
 
 /** 某属性在片段内时刻的数值（关键帧优先，否则静态值，再否则默认值）。 */
 export function evaluateProperty(clip: Clip, path: string, localMs: number, catalog?: ResourceCatalog): number {
-  const frames = clip.keyframes[path];
+  const frames = keyframesOf(clip, path);
   if (frames?.length) return sampleKeyframes(frames, localMs);
   const value = readProperty(clip, path, catalog);
   return typeof value === 'number' ? value : 0;
 }
 
 const CONTAINERS: Record<string, unknown> = {
-  color: ColorAdjustSchema.parse({}), 'color.hsl': HslSchema.parse({}), 'color.wheels': WheelsSchema.parse({}),
+  beauty: BeautySchema.parse({}), color: ColorAdjustSchema.parse({}), 'color.hsl': HslSchema.parse({}), 'color.wheels': WheelsSchema.parse({}),
 };
 function assign(node: unknown, keys: string[], at: number, value: number): unknown {
   if (at === keys.length) return value;
@@ -58,10 +58,13 @@ export interface ActiveAnimation {
   durationMs: number;
 }
 
+/** 因紧邻转场而让位、不播放的动画，由 replacedAnimations 得出 */
+export interface ReplacedAnimations { in: boolean; out: boolean }
+
 /** 当前生效的入场、出场、循环动画。循环动画在入场结束后开始、出场开始时停止。 */
-export function activeAnimations(clip: Clip, localMs: number): ActiveAnimation[] {
+export function activeAnimations(clip: Clip, localMs: number, replaced?: ReplacedAnimations): ActiveAnimation[] {
   if (!isVisualClip(clip)) return [];
-  const { in: enter, out: exit, loop } = clip.animations;
+  const { loop } = clip.animations, enter = replaced?.in ? null : clip.animations.in, exit = replaced?.out ? null : clip.animations.out;
   if (!enter && !exit && !loop) return [];
   let inMs = enter?.durationMs ?? 0, outMs = exit?.durationMs ?? 0;
   const squeeze = Math.min(1, clip.durationMs / Math.max(1, inMs + outMs));
@@ -82,12 +85,12 @@ export function activeAnimations(clip: Clip, localMs: number): ActiveAnimation[]
 
 // ---------- 音量 ----------
 
-/** 片段在某时刻的线性增益：音量关键帧 × 淡入淡出 × 静音。 */
-export function evaluateGain(clip: TimedClip, localMs: number): number {
+/** 片段在某时刻的线性增益：音量关键帧 × 淡入淡出 × 静音。skip 为由转场交叉淡化接管的一侧，不再叠加淡入淡出 */
+export function evaluateGain(clip: TimedClip, localMs: number, skip?: { in: boolean; out: boolean }): number {
   const { audio } = clip;
   if (audio.muted || localMs < 0 || localMs > clip.durationMs) return 0;
   let gain = evaluateProperty(clip, 'audio.volume', localMs);
-  if (audio.fadeInMs > 0) gain *= Math.min(1, localMs / audio.fadeInMs);
-  if (audio.fadeOutMs > 0) gain *= Math.min(1, (clip.durationMs - localMs) / audio.fadeOutMs);
+  if (audio.fadeInMs > 0 && !skip?.in) gain *= Math.min(1, localMs / audio.fadeInMs);
+  if (audio.fadeOutMs > 0 && !skip?.out) gain *= Math.min(1, (clip.durationMs - localMs) / audio.fadeOutMs);
   return gain;
 }

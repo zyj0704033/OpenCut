@@ -267,7 +267,7 @@ export class WebglRenderer implements Renderer {
       }
     } else return target;
     const opacity = 'opacity' in clip ? clip.opacity : 1, picture = isPictureClip(clip) ? clip : null;
-    const quad = { surface, box, scene, motion, opacity, mask: picture?.mask ?? null, crop: direct ? picture!.crop : null, flip: direct || clip.type === 'sticker' ? (clip as PictureClip | StickerClip).flip : null };
+    const quad = { surface, box, scene, motion, opacity, mask: picture?.masks.find((m) => m.enabled) ?? null, crop: direct ? picture!.crop : null, flip: direct || clip.type === 'sticker' ? (clip as PictureClip | StickerClip).flip : null };
     if (mode === 'normal' && motion.blur <= 0) painter.layer(target, quad);
     else {
       let own = device.cleared(target.width, target.height);

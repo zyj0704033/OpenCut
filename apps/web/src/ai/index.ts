@@ -1,11 +1,13 @@
 import { AudioLines, Captions, Mic, ScanText, Sparkles, SwatchBook } from 'lucide-react';
-import type { AppRegistry, MatteProvider } from '@/contracts';
+import type { AppRegistry, FaceProvider, MatteProvider, ObjectTracker } from '@/contracts';
 import { editorStore, selectedClips, uiStore } from '@/store';
 import { installCutoutPrebuild } from './cutout-prebuild.ts';
+import { faces } from './faces.ts';
 import { hasSound } from './features/common.ts';
 import { isFootage } from './features/picture.ts';
 import { mattes } from './matte.ts';
 import { runSmartTool } from './run.ts';
+import { tracker } from './tracker.ts';
 import { AssistantButton } from './ui/assistant-button.tsx';
 import { AssistantPanel } from './ui/assistant-panel.tsx';
 import { CaptionEditor, isCaption } from './ui/caption-editor.tsx';
@@ -16,6 +18,8 @@ import { openSpeechEditor } from './ui/speech-editor.tsx';
 import { openVoiceover } from './ui/voiceover-dialog.tsx';
 
 export const createMatteProvider = (): MatteProvider => mattes;
+export const createFaceProvider = (): FaceProvider => faces;
+export const createObjectTracker = (): ObjectTracker => tracker;
 
 const selection = () => selectedClips();
 const sounding = () => selection().filter(hasSound(editorStore.getState().draft));

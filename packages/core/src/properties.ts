@@ -1,8 +1,8 @@
 import type { PropertyDisplay, ParamDef } from './catalog/types.ts';
 import type { ResourceCatalog } from './catalog/catalog.ts';
 import {
-  BASIC_ADJUSTMENTS, BLEND_MODES, HSL_CHANNELS, WHEELS, ColorAdjustSchema, HslSchema, WheelsSchema, CurvesSchema,
-  type Clip, type ClipType,
+  BASIC_ADJUSTMENTS, BLEND_MODES, HSL_CHANNELS, WHEELS, BeautySchema, ColorAdjustSchema, HslSchema, WheelsSchema, CurvesSchema,
+  type Beauty, type Clip, type ClipType, type Keyframe, type MaskMode,
 } from './schema/index.ts';
 
 export interface PropertyMeta {
@@ -19,9 +19,10 @@ export interface PropertyMeta {
   animatable: boolean;
 }
 export type PropertyGroup =
-  | 'transform' | 'crop' | 'blend' | 'mask' | 'chromaKey' | 'cutout' | 'color' | 'filter' | 'effects' | 'audio' | 'text' | 'params' | 'general';
+  | 'transform' | 'crop' | 'blend' | 'mask' | 'chromaKey' | 'cutout' | 'beauty' | 'stabilize' | 'color' | 'filter' | 'effects' | 'audio' | 'text' | 'params' | 'general';
 
 const PICTURE: ClipType[] = ['video', 'image', 'compound'];
+const FOOTAGE: ClipType[] = ['video', 'image'];
 const VISUAL: ClipType[] = [...PICTURE, 'text', 'sticker'];
 const TIMED: ClipType[] = ['video', 'compound', 'audio'];
 const ALL: ClipType[] = [...VISUAL, 'audio', 'effect', 'filter', 'adjustment'];
@@ -57,14 +58,21 @@ bool([...PICTURE, 'sticker'], 'transform', 'flip.vertical', '垂直翻转', fals
 for (const [k, l] of [['left', '左裁剪'], ['top', '上裁剪'], ['right', '右裁剪'], ['bottom', '下裁剪']] as const) num(PICTURE, 'crop', `crop.${k}`, l, 0, 0.99, 0, 0.001, 'percent');
 num(PICTURE, 'crop', 'crop.angle', '裁剪旋转', -45, 45, 0, 0.1, 'degree');
 
-num(PICTURE, 'mask', 'mask.x', '蒙版 X', -5, 5, 0, 0.001);
-num(PICTURE, 'mask', 'mask.y', '蒙版 Y', -5, 5, 0, 0.001);
-num(PICTURE, 'mask', 'mask.width', '蒙版宽', 0, 10, 0.5, 0.01, 'percent');
-num(PICTURE, 'mask', 'mask.height', '蒙版高', 0, 10, 0.5, 0.01, 'percent');
-num(PICTURE, 'mask', 'mask.rotation', '蒙版旋转', -36000, 36000, 0, 1, 'degree');
-num(PICTURE, 'mask', 'mask.feather', '羽化', 0, 1, 0, 0.01, 'percent');
-num(PICTURE, 'mask', 'mask.roundness', '圆角', 0, 1, 0, 0.01, 'percent');
-bool(PICTURE, 'mask', 'mask.invert', '反转蒙版', false);
+export const MASK_MODE_LABELS: Record<MaskMode, string> = { add: '相加', subtract: '相减', intersect: '相交', exclude: '排除重叠' };
+// 每个蒙版各有一份，实际路径为 masks.<蒙版ID>.x；此处以 masks.* 登记
+num(PICTURE, 'mask', 'masks.*.x', '蒙版 X', -5, 5, 0, 0.001);
+num(PICTURE, 'mask', 'masks.*.y', '蒙版 Y', -5, 5, 0, 0.001);
+num(PICTURE, 'mask', 'masks.*.width', '蒙版宽', 0, 10, 0.5, 0.01, 'percent');
+num(PICTURE, 'mask', 'masks.*.height', '蒙版高', 0, 10, 0.5, 0.01, 'percent');
+num(PICTURE, 'mask', 'masks.*.rotation', '蒙版旋转', -36000, 36000, 0, 1, 'degree');
+num(PICTURE, 'mask', 'masks.*.feather', '羽化', 0, 1, 0, 0.01, 'percent');
+num(PICTURE, 'mask', 'masks.*.roundness', '圆角', 0, 1, 0, 0.01, 'percent');
+bool(PICTURE, 'mask', 'masks.*.invert', '反转蒙版', false);
+
+choice(PICTURE, 'mask', 'masks.*.mode', '合并方式', (['add', 'subtract', 'intersect', 'exclude'] as const).map((m) => [m, MASK_MODE_LABELS[m]]));
+num(PICTURE, 'mask', 'masks.*.opacity', '蒙版强度', 0, 1, 1, 0.01, 'percent');
+bool(PICTURE, 'mask', 'masks.*.enabled', '启用蒙版', true);
+table.set('masks.*.name', { types: PICTURE, group: 'mask', path: 'masks.*.name', label: '蒙版名称', type: 'string', default: '', animatable: false });
 
 color(PICTURE, 'chromaKey', 'chromaKey.color', '抠除颜色', '#00ff00');
 num(PICTURE, 'chromaKey', 'chromaKey.similarity', '强度', 0, 1, 0.4, 0.01, 'percent');
@@ -75,6 +83,12 @@ bool(PICTURE, 'cutout', 'cutout.invert', '反选', false);
 num(PICTURE, 'cutout', 'cutout.feather', '边缘羽化', 0, 1, 0.1, 0.01, 'percent');
 num(PICTURE, 'cutout', 'cutout.expand', '边缘扩展', -1, 1, 0, 0.01, 'percent');
 num(PICTURE, 'filter', 'filter.intensity', '滤镜强度', 0, 1, 1, 0.01, 'percent');
+
+export const BEAUTY_LABELS: Record<keyof Beauty, string> = {
+  smooth: '磨皮', brighten: '美白', rosy: '红润', brightEyes: '亮眼', whitenTeeth: '白牙', slimFace: '瘦脸', bigEyes: '大眼', slimNose: '瘦鼻', chin: '下巴', mouth: '嘴型',
+};
+for (const k of Object.keys(BEAUTY_LABELS) as (keyof Beauty)[]) num(FOOTAGE, 'beauty', `beauty.${k}`, BEAUTY_LABELS[k], k === 'chin' || k === 'mouth' ? -1 : 0, 1, 0, 0.01, 'percent');
+num(['video'], 'stabilize', 'stabilize.strength', '防抖强度', 0, 1, 0.5, 0.01, 'percent', false);
 
 export const ADJUSTMENT_LABELS: Record<(typeof BASIC_ADJUSTMENTS)[number], string> = {
   temperature: '色温', tint: '色调', saturation: '饱和度', vibrance: '自然饱和度', brightness: '亮度', contrast: '对比度', exposure: '光感',
@@ -124,11 +138,30 @@ function fromParam(def: ParamDef, path: string, group: PropertyGroup): PropertyM
   }
 }
 
+/**
+ * 规范路径。蒙版和特效可用序号代替 ID：masks.0.x 为第一个蒙版的 x，方便同一批命令里引用刚添加的蒙版，
+ * 也方便多选时统一操作；mask.x 等同于 masks.0.x。找不到对应元素时原样返回。
+ */
+export function resolvePath(clip: Clip, path: string): string {
+  const match = /^(?:(masks|effects)\.(\d+)|mask)\.(.+)$/.exec(path);
+  if (!match) return path;
+  const root = match[1] ?? 'masks', list = (clip as unknown as Record<string, { id: string }[] | undefined>)[root], item = list?.[Number(match[2] ?? 0)];
+  return item ? `${root}.${item.id}.${match[3]}` : path;
+}
+
+/** 某属性的关键帧，路径可用序号写法；没有则为 undefined */
+export const keyframesOf = (clip: Clip, path: string): Keyframe[] | undefined => clip.keyframes[resolvePath(clip, path)];
+
 /** 查某片段上某路径的属性定义；路径不适用于该片段时返回 undefined。 */
 export function getPropertyMeta(clip: Clip, path: string, catalog?: ResourceCatalog): PropertyMeta | undefined {
   const entry = table.get(path);
-  if (entry) return entry.types.includes(clip.type) ? entry : undefined;
+  if (entry) return entry.types.includes(clip.type) && !path.includes('*') ? entry : undefined;
+  path = resolvePath(clip, path);
   const parts = path.split('.');
+  if (parts[0] === 'masks' && parts.length === 3 && 'masks' in clip && clip.masks.some((m) => m.id === parts[1])) {
+    const found = table.get(`masks.*.${parts[2]}`);
+    return found && { ...found, path };
+  }
   if (parts[0] === 'effects' && parts[2] === 'params' && parts.length === 4 && 'effects' in clip) {
     const fx = clip.effects.find((e) => e.id === parts[1]);
     const def = fx && catalog?.get(fx.resourceId)?.params?.find((p) => p.key === parts[3]);
@@ -141,16 +174,18 @@ export function getPropertyMeta(clip: Clip, path: string, catalog?: ResourceCata
   return undefined;
 }
 
-/** 某片段当前全部可编辑属性。未启用的可选功能（蒙版、色度抠图等）对应的属性不列出；调色属性总是列出。 */
+/** 某片段当前全部可编辑属性。未启用的可选功能（蒙版、色度抠图等）对应的属性不列出；调色与美颜属性总是列出。 */
 export function listProperties(clip: Clip, catalog?: ResourceCatalog): PropertyMeta[] {
   const record = clip as unknown as Record<string, unknown>;
   const out: PropertyMeta[] = [...table.values()].filter((e) => {
     if (!e.types.includes(clip.type)) return false;
     const root = e.path.split('.')[0]!;
-    if (['mask', 'chromaKey', 'cutout', 'filter'].includes(root)) return record[root] !== null;
+    if (root === 'masks') return false;
+    if (['chromaKey', 'cutout', 'filter', 'stabilize'].includes(root)) return record[root] !== null;
     if (e.path.startsWith('color.lut')) return Boolean((record.color as { lut?: unknown } | null)?.lut);
     return true;
   });
+  if ('masks' in clip) for (const m of clip.masks) for (const e of table.values()) if (e.path.startsWith('masks.*.')) out.push({ ...e, path: e.path.replace('*', m.id) });
   if ('effects' in clip) for (const fx of clip.effects) {
     for (const def of catalog?.get(fx.resourceId)?.params ?? []) out.push(fromParam(def, `effects.${fx.id}.params.${def.key}`, 'effects'));
   }
@@ -171,7 +206,7 @@ function step(node: unknown, key: string): unknown {
 /** 读路径上的静态值；中间节点缺失时返回 undefined。数组节点按元素 id 寻址。 */
 export function readPath(clip: Clip, path: string): unknown {
   let node: unknown = clip;
-  for (const key of path.split('.')) node = step(node, key);
+  for (const key of resolvePath(clip, path).split('.')) node = step(node, key);
   return node;
 }
 /** 静态值，缺失时取属性默认值 */
@@ -182,14 +217,15 @@ export function readProperty(clip: Clip, path: string, catalog?: ResourceCatalog
 }
 
 const containers: Record<string, () => unknown> = {
+  beauty: () => BeautySchema.parse({}),
   color: () => ColorAdjustSchema.parse({}),
   'color.hsl': () => HslSchema.parse({}),
   'color.wheels': () => WheelsSchema.parse({}),
   'color.curves': () => CurvesSchema.parse({}),
 };
-/** 就地写入。调色的可空分组会自动创建；其他缺失的容器返回 false。 */
+/** 就地写入。调色、美颜的可空分组会自动创建；其他缺失的容器返回 false。 */
 export function writePath(clip: Clip, path: string, value: unknown): boolean {
-  const keys = path.split('.');
+  const keys = resolvePath(clip, path).split('.');
   let node: unknown = clip;
   for (let i = 0; i < keys.length - 1; i++) {
     let next = step(node, keys[i]!);

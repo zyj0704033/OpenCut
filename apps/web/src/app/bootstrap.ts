@@ -1,4 +1,4 @@
-import { register as registerAi, createMatteProvider } from '@/ai';
+import { register as registerAi, createFaceProvider, createMatteProvider, createObjectTracker } from '@/ai';
 import { register as registerContent, createContentRenderer, resolveResource } from '@/content';
 import { createMediaEngine } from '@/engine/media';
 import { createRenderEngine } from '@/engine/render';
@@ -22,8 +22,9 @@ export async function bootstrap(): Promise<void> {
   const render = createRenderEngine();
   const content = createContentRenderer({ files });
   const mattes = createMatteProvider();
-  const media = createMediaEngine({ files, render, content, mattes });
-  const services: AppServices = { render, media, content, mattes, files, projects };
+  const faces = createFaceProvider();
+  const media = createMediaEngine({ files, render, content, mattes, faces });
+  const services: AppServices = { render, media, content, mattes, faces, tracker: createObjectTracker(), files, projects };
   setServices(services);
 
   registry.actions(appActions);

@@ -1,4 +1,4 @@
-import type { Canvas, Clip, Crop, VisualClip } from './schema/index.ts';
+import type { Canvas, Clip, Crop, Flip, VisualClip } from './schema/index.ts';
 import { isPictureClip } from './schema/index.ts';
 
 export interface Size { width: number; height: number }
@@ -9,6 +9,46 @@ export interface Box extends Size { cx: number; cy: number; rotation: number }
 export const cropFraction = (crop: Crop): Size => ({
   width: Math.max(0.01, 1 - crop.left - crop.right), height: Math.max(0.01, 1 - crop.top - crop.bottom),
 });
+
+/**
+ * 裁剪框内的画面旋转 angle 后，为不露出空角所需的最小放大倍数。
+ * 围绕裁剪框中心旋转；已裁掉的边缘有余量时会先用余量，因此常为 1。
+ */
+export function cropZoom(crop: Crop, size: Size): number {
+  if (!crop.angle) return 1;
+  const f = cropFraction(crop), a = (crop.angle * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  const w = f.width * size.width, h = f.height * size.height;
+  const center = [(crop.left + f.width / 2) * size.width, (crop.top + f.height / 2) * size.height] as const;
+  let zoom = 1;
+  for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
+    // 框角在素材中的位置（反向旋转）；要求缩小到素材边界以内
+    const x = (sx * w) / 2, y = (sy * h) / 2, u = x * c + y * s, v = -x * s + y * c;
+    if (Math.abs(u) > 1e-6) zoom = Math.max(zoom, Math.abs(u) / Math.max(1, u > 0 ? size.width - center[0] : center[0]));
+    if (Math.abs(v) > 1e-6) zoom = Math.max(zoom, Math.abs(v) / Math.max(1, v > 0 ? size.height - center[1] : center[1]));
+  }
+  return zoom;
+}
+
+/** 防抖对素材画面的修正：绕画面中心放大 scale、顺时针旋转 rotation 度，再平移 (x, y)（占画面宽、高的比例） */
+export interface FrameShift { x: number; y: number; rotation: number; scale: number }
+
+/**
+ * 素材画面上的点（0..1，显示方向）→ 片段画面坐标（防抖、裁剪、裁剪旋转、翻转之后；中心 0，边缘 ±0.5）。
+ * 与渲染取样互为逆变换，人脸关键点、跟踪目标都用它换算。size 为素材显示尺寸。
+ */
+export function sourceToPicture(p: Point, clip: { crop: Crop; flip: Flip }, size: Size, shift: FrameShift | null = null): Point {
+  let x = (p.x - 0.5) * size.width, y = (p.y - 0.5) * size.height;
+  if (shift) {
+    const q = rotatePoint({ x, y }, shift.rotation);
+    x = q.x * shift.scale + shift.x * size.width; y = q.y * shift.scale + shift.y * size.height;
+  }
+  const { crop, flip } = clip, f = cropFraction(crop), zoom = cropZoom(crop, size);
+  const q = rotatePoint({ x: x - (crop.left + f.width / 2 - 0.5) * size.width, y: y - (crop.top + f.height / 2 - 0.5) * size.height }, crop.angle);
+  return {
+    x: ((q.x * zoom) / (f.width * size.width)) * (flip.horizontal ? -1 : 1),
+    y: ((q.y * zoom) / (f.height * size.height)) * (flip.vertical ? -1 : 1),
+  };
+}
 
 /**
  * 片段在画布上的外框，渲染与画布手柄共用。
@@ -30,20 +70,20 @@ export function clipBox(clip: VisualClip, canvas: Pick<Canvas, 'width' | 'height
   };
 }
 
-const rotate = (p: Point, degrees: number): Point => {
+export const rotatePoint = (p: Point, degrees: number): Point => {
   const r = (degrees * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
   return { x: p.x * c - p.y * s, y: p.x * s + p.y * c };
 };
 /** 左上、右上、右下、左下 */
 export function boxCorners(box: Box): [Point, Point, Point, Point] {
   const corner = (sx: number, sy: number): Point => {
-    const p = rotate({ x: (sx * box.width) / 2, y: (sy * box.height) / 2 }, box.rotation);
+    const p = rotatePoint({ x: (sx * box.width) / 2, y: (sy * box.height) / 2 }, box.rotation);
     return { x: box.cx + p.x, y: box.cy + p.y };
   };
   return [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
 }
 /** 画布点 → 外框内坐标（中心为原点，未旋转，像素） */
-export const toBoxSpace = (box: Box, p: Point): Point => rotate({ x: p.x - box.cx, y: p.y - box.cy }, -box.rotation);
+export const toBoxSpace = (box: Box, p: Point): Point => rotatePoint({ x: p.x - box.cx, y: p.y - box.cy }, -box.rotation);
 export function hitBox(box: Box, p: Point, padding = 0): boolean {
   const q = toBoxSpace(box, p);
   return Math.abs(q.x) <= box.width / 2 + padding && Math.abs(q.y) <= box.height / 2 + padding;

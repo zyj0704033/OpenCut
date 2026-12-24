@@ -175,6 +175,7 @@ export function cleanup(draft: Draft, before: Draft, hadClips: ReadonlySet<strin
 
 /** 草稿约束检查，返回第一个问题。用于执行后自检与加载外部草稿。 */
 export function checkInvariants(draft: Draft): string | null {
+  for (const id in draft.motions) { const m = draft.motions[id]!; if (m.id !== id || !draft.assets[m.assetId]) return `运动数据 ${id} 引用了不存在的素材`; }
   const ids = new Set<string>();
   const unique = (id: string) => { if (ids.has(id)) return false; ids.add(id); return true; };
   for (const [id, sequence] of allSequences(draft)) {

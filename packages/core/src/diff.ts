@@ -1,11 +1,11 @@
-import { ROOT, type Clip, type Draft, type Sequence, type Track } from './schema/index.ts';
+import { ROOT, type Clip, type Draft, type Motion, type Sequence, type Track } from './schema/index.ts';
 import { clipEnd, formatSeconds } from './time.ts';
 import { getPropertyMeta } from './properties.ts';
 import { CLIP_LABELS, TRACK_LABELS } from './commands/context.ts';
 
 export interface DraftChange {
   kind: 'added' | 'removed' | 'changed';
-  entity: 'clip' | 'track' | 'asset' | 'marker' | 'compound' | 'canvas' | 'settings' | 'cover' | 'draft';
+  entity: 'clip' | 'track' | 'asset' | 'marker' | 'compound' | 'motion' | 'canvas' | 'settings' | 'cover' | 'draft';
   id: string;
   /** 发生变化的字段路径（kind=changed） */
   fields: string[];
@@ -42,7 +42,7 @@ function describe(before: unknown, after: unknown, fields: string[]): string {
 /** 没有单独属性定义的字段，按所在部分归类 */
 const PARTS: [prefix: string, label: string][] = [
   ['text.content', '文字内容'], ['text.template', '模板文字'], ['text', '文字样式'], ['caption', '字幕高亮'], ['keyframes', '关键帧'], ['speed', '变速'], ['reversed', '倒放'], ['freezeMs', '定格'], ['filter', '滤镜'], ['effects', '特效'],
-  ['animations', '动画'], ['transition', '转场'], ['mask', '蒙版'], ['chromaKey', '色度抠图'], ['cutout', '智能抠像'], ['color', '调色'], ['crop', '裁剪'], ['flip', '翻转'], ['background', '背景'], ['audio.voiceEffect', '变声'], ['audio', '声音'], ['transform', '位置大小'],
+  ['animations', '动画'], ['transition', '转场'], ['masks', '蒙版'], ['follow', '运动跟踪'], ['stabilize', '防抖'], ['beauty', '美颜'], ['chromaKey', '色度抠图'], ['cutout', '智能抠像'], ['color', '调色'], ['crop', '裁剪'], ['flip', '翻转'], ['background', '背景'], ['audio.voiceEffect', '变声'], ['audio', '声音'], ['transform', '位置大小'],
   ['beatsMs', '节拍点'], ['assetId', '素材'], ['resourceId', '资源'], ['params', '参数'], ['linkId', '联动'], ['groupId', '编组'], ['source', '取用区间'],
 ];
 function summarize(before: Clip, after: Clip, fields: readonly string[]): string {
@@ -107,6 +107,18 @@ function byId(entity: DraftChange['entity'], label: string, a: { id: string; nam
   for (const x of a) if (!next.has(x.id)) out.push({ kind: 'removed', entity, id: x.id, fields: [], text: `删除${label} ${x.id} ${x.name}`.trim(), ...extra });
 }
 
+/** 只说明增删改，数据本身不展开 */
+function diffMotions(a: Draft['motions'], b: Draft['motions'], out: DraftChange[]): void {
+  if (a === b) return;
+  const title = (m: Motion) => (m.kind === 'camera' ? `素材 ${m.assetId} 的镜头分析 ${m.id}` : `跟踪目标 ${m.id}${m.name ? `「${m.name}」` : ''}`);
+  for (const id in b) {
+    const old = a[id], m = b[id]!;
+    if (!old) out.push({ kind: 'added', entity: 'motion', id, fields: [], text: `新增${title(m)}` });
+    else if (old !== m) { const fields = (Object.keys(m) as (keyof Motion)[]).filter((k) => JSON.stringify(old[k]) !== JSON.stringify(m[k])); if (fields.length) out.push({ kind: 'changed', entity: 'motion', id, fields, text: fields.includes('data') ? `更新${title(m)}` : `${title(old)}改为「${m.name}」` }); }
+  }
+  for (const id in a) if (!b[id]) out.push({ kind: 'removed', entity: 'motion', id, fields: [], text: `删除${title(a[id]!)}` });
+}
+
 /** 两个草稿版本之间的变化清单，供 AI 方案预览、历史记录和审阅。依赖结构共享，未变部分直接跳过。 */
 export function diffDrafts(before: Draft, after: Draft): DraftChange[] {
   const out: DraftChange[] = [];
@@ -117,6 +129,7 @@ export function diffDrafts(before: Draft, after: Draft): DraftChange[] {
     if (fields.length) out.push({ kind: 'changed', entity: key, id: key, fields, text: `${label}：${key === 'cover' ? (after.cover ? '已更新' : '已移除') : describe(before[key], after[key], fields)}` });
   }
   byId('asset', '素材', Object.values(before.assets), Object.values(after.assets), out);
+  diffMotions(before.motions, after.motions, out);
   diffSequence(ROOT, before, after, out);
   for (const c of Object.values(after.compounds)) {
     const old = before.compounds[c.id];

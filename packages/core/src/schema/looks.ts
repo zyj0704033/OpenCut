@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Adjust, Color, Fraction, Id, Ms, ParamsSchema } from './common.ts';
+import { FollowSchema } from './motion.ts';
 
 /** 画面变换。x/y 为中心点相对画布中心的偏移（归一化，画布边缘 ±0.5）。 */
 export const TransformSchema = z.object({
@@ -28,8 +29,16 @@ export type Crop = z.infer<typeof CropSchema>;
 export const FlipSchema = z.object({ horizontal: z.boolean().default(false), vertical: z.boolean().default(false) });
 export type Flip = z.infer<typeof FlipSchema>;
 
+export const MASK_MODES = ['add', 'subtract', 'intersect', 'exclude'] as const;
+export type MaskMode = (typeof MASK_MODES)[number];
+export const MAX_MASKS = 8;
 /** 蒙版。坐标系为裁剪后的片段画面：中心 (0,0)，边缘 ±0.5；width/height 为占画面宽高的比例。 */
 export const MaskSchema = z.object({
+  id: Id,
+  name: z.string().max(100).default(''),
+  enabled: z.boolean().default(true),
+  /** 与前面各蒙版的结果如何合并：相加、相减、相交、排除重叠。计算规则见 combineMasks */
+  mode: z.enum(MASK_MODES).default('add'),
   /** 资源目录中 kind=mask 的 ID，决定形状 */
   resourceId: Id,
   x: z.number().min(-5).max(5).default(0),
@@ -41,6 +50,9 @@ export const MaskSchema = z.object({
   /** 圆角，仅矩形类形状使用 */
   roundness: Fraction.default(0),
   invert: z.boolean().default(false),
+  /** 该蒙版的作用强度 */
+  opacity: Fraction.default(1),
+  follow: FollowSchema.nullable().default(null),
 });
 export type Mask = z.infer<typeof MaskSchema>;
 
@@ -71,6 +83,23 @@ export const CutoutSchema = z.object({
   }).nullable().default(null),
 });
 export type Cutout = z.infer<typeof CutoutSchema>;
+
+/**
+ * 美颜美型，作用于画面中的每张人脸，0 为不变。人脸关键点由 FaceProvider 实时给出，不存入草稿。
+ * smooth 至 whitenTeeth 只改颜色与质感，slimFace 至 mouth 改变形状。
+ */
+export const BeautySchema = z.object({
+  smooth: Fraction.default(0), brighten: Fraction.default(0), rosy: Fraction.default(0),
+  brightEyes: Fraction.default(0), whitenTeeth: Fraction.default(0),
+  slimFace: Fraction.default(0), bigEyes: Fraction.default(0), slimNose: Fraction.default(0),
+  /** 负为缩短，正为拉长 */
+  chin: z.number().min(-1).max(1).default(0),
+  /** 负为缩小，正为放大 */
+  mouth: z.number().min(-1).max(1).default(0),
+});
+export type Beauty = z.infer<typeof BeautySchema>;
+export const BEAUTY_SKIN = ['smooth', 'brighten', 'rosy', 'brightEyes', 'whitenTeeth'] as const;
+export const BEAUTY_SHAPE = ['slimFace', 'bigEyes', 'slimNose', 'chin', 'mouth'] as const;
 
 export const HSL_CHANNELS = ['red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'purple', 'magenta'] as const;
 export type HslChannel = (typeof HSL_CHANNELS)[number];
@@ -150,6 +179,8 @@ export type Animations = z.infer<typeof AnimationsSchema>;
 /** 转场挂在前一个片段上，作用于它与紧邻的下一个片段之间，以剪切点为中心，不改变总时长。 */
 export const TransitionSchema = z.object({
   id: Id, resourceId: Id, durationMs: Ms.min(1), params: ParamsSchema.default({}),
+  /** 两段原声在转场期间交叉淡化；false 为在剪切点直接切换 */
+  audioCrossfade: z.boolean().default(true),
 });
 export type Transition = z.infer<typeof TransitionSchema>;
 

@@ -13,9 +13,11 @@ export interface CommandDef<N extends string = string, S extends z.ZodType = z.Z
   /** 是否作为 AI 工具导出；仅界面内部数据搬运类命令为 false */
   ai: boolean;
   execute(ctx: CommandContext, params: z.output<S>): R;
+  /** 组合命令：execute 只做检查并给出结果，随后依次执行这里返回的命令。整体仍是一条命令，一起成功或失败 */
+  expand?(ctx: CommandContext, params: z.output<S>): { name: string; params: unknown }[];
 }
 export function defineCommand<const N extends string, S extends z.ZodType, R>(
   def: Omit<CommandDef<N, S, R>, 'timing' | 'ai'> & { timing?: boolean; ai?: boolean },
 ): CommandDef<N, S, R> {
-  return { timing: true, ai: true, ...def };
+  return { timing: true, ai: true, ...def } as CommandDef<N, S, R>;
 }

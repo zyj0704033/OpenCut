@@ -29,11 +29,17 @@ export class CommandContext {
   /** 内置音乐、音效对应的素材，草稿里没有就登记一份 */
   audioResource(id: string, path = 'assetId'): Asset {
     const found = Object.values(this.draft.assets).find((a) => a.source.kind === 'resource' && a.source.resourceId === id);
-    if (found) return found;
+    const known = this.catalog.getOf('music', id);
+    // 旧草稿或外部登记的配乐可能缺节拍，用到时补上
+    if (found) { if (known && !found.analysis?.beatsMs?.length) found.analysis = { ...audioAssetOf(known).analysis, ...found.analysis }; return found; }
     const r = this.catalog.getOf('music', id) ?? this.catalog.getOf('sfx', id) ?? this.fail('NOT_FOUND', `没有音乐或音效 ${id}`, path, '用 search_resources 查找，kind 为 music 或 sfx');
     const assetId = this.newId('asset');
     this.draft.assets[assetId] = { ...audioAssetOf(r), id: assetId, folder: '', addedAtMs: 0 };
     return this.draft.assets[assetId]!;
+  }
+  /** 素材 ID，或 music_ / sfx_ 开头的内置资源 ID。无论从哪条命令加入，配乐都带上时长与节拍 */
+  playable(id: string, path = 'assetId'): Asset {
+    return this.draft.assets[id] ?? (/^(music|sfx)_/.test(id) ? this.audioResource(id, path) : this.asset(id, path));
   }
   compound(id: string): Compound { return this.draft.compounds[id] ?? this.fail('NOT_FOUND', `复合片段内容 ${id} 不存在`); }
   /** 只读地找片段 */
@@ -89,5 +95,5 @@ export const TRACK_LABELS: Record<Track['type'], string> = {
 };
 export const KIND_LABELS: Record<ResourceKind, string> = {
   filter: '滤镜', effect: '特效', transition: '转场', animation: '动画', mask: '蒙版', sticker: '贴纸', textStyle: '花字', textTemplate: '文字模板',
-  font: '字体', music: '音乐', sfx: '音效', voiceEffect: '变声', speedCurve: '曲线变速',
+  font: '字体', music: '音乐', sfx: '音效', voiceEffect: '变声', speedCurve: '曲线变速', projectTemplate: '成片模板',
 };

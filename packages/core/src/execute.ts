@@ -82,9 +82,15 @@ export function executeCommands(draft: Draft, calls: readonly RawCall[], catalog
       const working = immer.createDraft(committed) as Draft;
       const ctx = new CommandContext(working, catalog);
       const linkage = command.timing ? captureLinkage(committed) : null;
-      const result = command.execute(ctx, parsed.data as never);
+      const result = command.execute(ctx, parsed.data as never), steps = command.expand?.(ctx, parsed.data as never);
       results.push(plain(result) ?? {});
       committed = immer.finishDraft(working) as Draft;
+      if (steps) {
+        const inner = executeCommands(committed, steps, catalog, { quick: true });
+        // 内部步骤的位置对调用方没有意义，只保留原因
+        if (!inner.ok) throw new CommandError(inner.error.code, inner.error.message, '', inner.error.hint);
+        committed = inner.draft;
+      }
       if (calls.length > 1) for (const id of usedTracks(committed)) hadClips.add(id);
       if (linkage) committed = normalize(committed, ctx.linkageHandled ? null : linkage, produce);
     }
@@ -104,7 +110,7 @@ export function executeCommands(draft: Draft, calls: readonly RawCall[], catalog
 /** 只对变化过的片段做完整 schema 校验，保证草稿始终可保存、可重新打开 */
 function validateChanged(before: Draft, after: Draft, quick = false): string | null {
   if (before === after) return null;
-  if (before.tracks !== after.tracks || before.compounds !== after.compounds || before.assets !== after.assets || before.canvas !== after.canvas) {
+  if (before.tracks !== after.tracks || before.compounds !== after.compounds || before.assets !== after.assets || before.motions !== after.motions || before.canvas !== after.canvas) {
     const problem = checkInvariants(after);
     if (problem) return problem;
   }

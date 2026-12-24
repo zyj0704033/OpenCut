@@ -48,7 +48,7 @@ export function CanvasOverlay({ origin, scale, area }: { origin: Point; scale: n
   const toCanvas = (e: { clientX: number; clientY: number }): Point => { const b = root.current!.getBoundingClientRect(); return { x: (e.clientX - b.left - origin.x) / scale, y: (e.clientY - b.top - origin.y) / scale }; };
   const selected = items.filter((i) => selectedIds.includes(i.clip.id));
   const single = selectedIds.length === 1 && selected[0] && !selected[0].locked ? selected[0] : null;
-  const maskItem = maskPage && (tab === 'visual' || (tab === null && single?.clip.type !== 'text')) && single && isPictureClip(single.now) && single.now.mask ? single : null;
+  const maskItem = maskPage && (tab === 'visual' || (tab === null && single?.clip.type !== 'text')) && single && isPictureClip(single.now) && single.now.masks[0] ? single : null;
 
   const set = (clip: VisualClip, properties: Record<string, number>): CommandCall => call('set_properties', { clipIds: [clip.id], atMs: timeMs, properties: tidyAll(properties) });
   const clearFeedback = () => setFeedback(null);

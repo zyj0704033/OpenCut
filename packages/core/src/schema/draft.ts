@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import { Color, Fraction, Id, Ms } from './common.ts';
 import { BackgroundSchema } from './looks.ts';
+import { MotionSchema } from './motion.ts';
 import { ClipSchema, StickerClipSchema, TextClipSchema, type ClipType } from './clip.ts';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export const RATIOS = ['original', '16:9', '9:16', '1:1', '4:3', '3:4', '2.35:1', '1.85:1', '21:9', '5.8inch', 'custom'] as const;
 export const FPS_OPTIONS = [24, 25, 30, 50, 60] as const;
@@ -124,6 +125,8 @@ export const DraftSchema = z.object({
   canvas: CanvasSchema.prefault({}),
   settings: SettingsSchema.prefault({}),
   assets: z.record(z.string(), AssetSchema).default({}),
+  /** 素材的运动分析数据，体积较大，不进入摘要和变化说明 */
+  motions: z.record(z.string(), MotionSchema).default({}),
   /** 从下到上：audio 轨 → 主轨 → 其余画面轨 */
   tracks: z.array(TrackSchema),
   markers: z.array(MarkerSchema).default([]),

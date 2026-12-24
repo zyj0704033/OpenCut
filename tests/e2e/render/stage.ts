@@ -84,7 +84,7 @@ export async function shoot(page: Page, jobs: { draft: Draft; timeMs: number }[]
       const stage: Stage_ = { canvas, matte: false, files, renderer: null as never };
       stage.renderer = render.createRenderer(canvas, {
         frames: { getFrame: async (r) => frame(r as never), peekFrame: (r) => frame(r as never), retain() {}, dispose() {} },
-        content, mattes: { getMatte: async () => (stage.matte ? matte : null), peekMatte: () => (stage.matte ? matte : null) },
+        content, mattes: { getMatte: async () => (stage.matte ? matte : null), peekMatte: () => (stage.matte ? matte : null) }, faces: { getFaces: async () => [], peekFaces: () => [] },
         files: { get: async (a: { source: { kind: string; key?: string } }) => (a.source.key && files[a.source.key] ? new Blob([files[a.source.key]!]) : null) } as never,
         catalog: { get: (id: string) => byId.get(id), getOf: (kind: string, id: string) => (byId.get(id)?.kind === kind ? byId.get(id) : undefined) } as never,
       });

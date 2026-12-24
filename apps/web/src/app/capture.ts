@@ -13,8 +13,8 @@ interface Stage { canvas: OffscreenCanvas; frames: FrameSource; renderer: Render
 let stage: Stage | null = null, idle: ReturnType<typeof setTimeout> | undefined, queue: Promise<unknown> = Promise.resolve();
 function acquire(): Stage {
   if (stage) return stage;
-  const { render, media, content, mattes, files } = services(), canvas = new OffscreenCanvas(2, 2), frames = media.createFrameSource();
-  stage = { canvas, frames, renderer: render.createRenderer(canvas, { frames, content, mattes, files, catalog }) };
+  const { render, media, content, mattes, faces, files } = services(), canvas = new OffscreenCanvas(2, 2), frames = media.createFrameSource();
+  stage = { canvas, frames, renderer: render.createRenderer(canvas, { frames, content, mattes, faces, files, catalog }) };
   return stage;
 }
 function release(): void { stage?.renderer.dispose(); stage?.frames.dispose(); stage = null; }

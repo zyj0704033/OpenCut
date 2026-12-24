@@ -148,21 +148,21 @@ function ChromaColor({ clips, value }: { clips: readonly Clip[]; value: string }
 
 const MASK_KEYS = ['x', 'y', 'width', 'height', 'rotation', 'feather'] as const;
 function MaskPage({ clips }: { clips: readonly PictureClip[] }) {
-  const clip = clips[0]!, ids = clips.map((c) => c.id), mask: Mask | null = clip.mask, masked = clips.filter((c) => c.mask), resource = mask ? catalog.getOf('mask', mask.resourceId) : undefined;
+  const clip = clips[0]!, ids = clips.map((c) => c.id), mask: Mask | null = clip.masks[0] ?? null, masked = clips.filter((c) => c.masks.length), resource = mask ? catalog.getOf('mask', mask.resourceId) : undefined;
   const canvas = useEditor((s) => s.draft.canvas), linear = mask?.resourceId === 'mask_linear', band = mask?.resourceId === 'mask_mirror';
   return (
     <>
       <div className={css.block}><ResourceGrid resources={catalog.list('mask')} activeId={mask?.resourceId ?? null} onPick={(resourceId) => dispatch('set_mask', { clipIds: ids, mask: { resourceId } }, { label: `蒙版：${catalog.get(resourceId)!.name}` })} onNone={() => mask && dispatch('set_mask', { clipIds: ids, mask: null }, { label: '移除蒙版' })} /></div>
       {mask && (
-        <Section title={`${resource?.name ?? ''}蒙版`} actions={<><button type="button" className={css.textAction} onClick={() => dispatchAll([call('set_mask', { clipIds: masked.map((c) => c.id), mask: null }), call('set_mask', { clipIds: masked.map((c) => c.id), mask: { resourceId: mask.resourceId } })], { label: '重置蒙版' })}>重置</button><KeyframeToggle clips={masked} paths={MASK_KEYS.map((k) => `mask.${k}`)} label="蒙版" /></>}>
-          <PropertyRow clips={masked} path="mask.x" label="位置 X" range={[-0.5, 0.5]} unit={{ factor: canvas.width, digits: 0 }} />
-          <PropertyRow clips={masked} path="mask.y" label="位置 Y" range={[-0.5, 0.5]} unit={{ factor: canvas.height, digits: 0 }} />
-          <PropertyRow clips={masked} path="mask.rotation" label="旋转" range={[-180, 180]} />
-          {!linear && !band && <PropertyRow clips={masked} path="mask.width" label="宽度" range={[0, 1.5]} />}
-          {!linear && <PropertyRow clips={masked} path="mask.height" label={band ? '间距' : '高度'} range={[0, 1.5]} />}
-          <PropertyRow clips={masked} path="mask.feather" />
-          {resource?.supportsRoundness && <PropertyRow clips={masked} path="mask.roundness" />}
-          <PropertyRow clips={masked} path="mask.invert" label="反转" />
+        <Section title={`${resource?.name ?? ''}蒙版`} actions={<><button type="button" className={css.textAction} onClick={() => dispatchAll([call('set_mask', { clipIds: masked.map((c) => c.id), mask: null }), call('set_mask', { clipIds: masked.map((c) => c.id), mask: { resourceId: mask.resourceId } })], { label: '重置蒙版' })}>重置</button><KeyframeToggle clips={masked} paths={MASK_KEYS.map((k) => `masks.0.${k}`)} label="蒙版" /></>}>
+          <PropertyRow clips={masked} path="masks.0.x" label="位置 X" range={[-0.5, 0.5]} unit={{ factor: canvas.width, digits: 0 }} />
+          <PropertyRow clips={masked} path="masks.0.y" label="位置 Y" range={[-0.5, 0.5]} unit={{ factor: canvas.height, digits: 0 }} />
+          <PropertyRow clips={masked} path="masks.0.rotation" label="旋转" range={[-180, 180]} />
+          {!linear && !band && <PropertyRow clips={masked} path="masks.0.width" label="宽度" range={[0, 1.5]} />}
+          {!linear && <PropertyRow clips={masked} path="masks.0.height" label={band ? '间距' : '高度'} range={[0, 1.5]} />}
+          <PropertyRow clips={masked} path="masks.0.feather" />
+          {resource?.supportsRoundness && <PropertyRow clips={masked} path="masks.0.roundness" />}
+          <PropertyRow clips={masked} path="masks.0.invert" label="反转" />
           <p className={css.tip}>也可以直接在画面上拖动蒙版、改大小、旋转和羽化。</p>
         </Section>
       )}

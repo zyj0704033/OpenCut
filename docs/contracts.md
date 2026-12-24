@@ -13,8 +13,8 @@
 | B 媒体 | `apps/web/src/engine/media/**`、`packages/core/src/catalog/builtin/audio.ts` | `createMediaEngine(deps)` |
 | C 时间线 | `apps/web/src/timeline/**` | `register(app)` |
 | D 工作区 | `apps/web/src/workspace/**` | `register(app)` |
-| E 内容库 | `apps/web/src/content/**`、`packages/core/src/catalog/builtin/content/**`、`apps/web/public/content/**` | `register(app)`、`createContentRenderer(deps)`、`resolveResource(id)`、成片模板与示例工程 |
-| F 智能 | `apps/web/src/ai/**`、`apps/web/public/ai/**`、`packages/cli/**`（命令行与 MCP 服务） | `register(app)`、`createMatteProvider()` |
+| E 内容库 | `apps/web/src/content/**`、`packages/core/src/catalog/builtin/content/**`、`apps/web/public/content/**` | `register(app)`、`createContentRenderer(deps)`、`resolveResource(id)`、示例工程；成片模板在 `catalog/builtin/content/project-templates.ts` |
+| F 智能 | `apps/web/src/ai/**`、`apps/web/public/ai/**`、`packages/cli/**`（命令行与 MCP 服务） | `register(app)`、`createMatteProvider()`、`createFaceProvider()`、`createObjectTracker()` |
 
 每个区域的测试放在 `apps/web/test/<区域>/*.test.ts`（单元）和 `tests/e2e/<区域>/*.spec.ts`（浏览器），区域名为 `render media timeline workspace content ai`。
 
@@ -33,7 +33,7 @@ timeline(C) workspace(D) content 面板(E) ai(F)
       ▼                                                ▼
  media.player(B) ──► Renderer(A) ◄── ContentRenderer(E)   storage
  media.exporter(B) ─┘    ▲   ▲
-            FrameSource(B)   MatteProvider(F)
+            FrameSource(B)   MatteProvider / FaceProvider(F)
 ```
 
 预览、导出、封面、AI 看图都调用同一个 `Renderer`；声音都走 `renderAudio` / 播放共用的同一套处理。
@@ -46,9 +46,14 @@ timeline(C) workspace(D) content 面板(E) ai(F)
 |---|---|
 | 帧网格 | `alignToFrame` `frameToMs` `msToFrame` `formatTimecode` |
 | 变速映射 | `clipToSourceTime` `sourceToClipTime` `clipRateAt` `averageRate` |
-| 某时刻取值 | `evaluateProperty` `evaluateClip` `evaluateGain` `activeAnimations` |
+| 某时刻取值 | `resolveClip(draft, sequenceId, clip, timeMs)`（关键帧 + 跟随，画布与命中判断用它）；`evaluateProperty` `evaluateClip` `evaluateGain` `activeAnimations` |
 | 某时刻画面 | `buildScene(draft, sequenceId, timeMs)` → 从下到上的图层，关键帧、变速、定格、倒放、转场余量、复合片段都已换算 |
-| 声音与解码计划 | `collectAudio` `collectVideo`，复合片段已展开 |
+| 声音与解码计划 | `collectAudio` `collectVideo`，复合片段已展开；混音传 `{ crossfade: true }` |
+| 蒙版 | `combineMasks` `activeMasks` `hasMask` |
+| 防抖 | `stabilizeAt` `stabilizeZoom` `stabilizeCoverage`；`encodeCamera` |
+| 跟踪 | `objectsIn` `targetOnCanvas` `maskTarget` `ownTransform` `ownMask`；`encodeObject` |
+| 人脸 | `FACE_PARTS` `facePoint` `facePartPoints` `faceFromMesh` `sourceToPicture` |
+| 节拍 | `clipBeats(draft, clip)`：片段的踩点，没有则为素材自带节拍 |
 | 几何 | `clipBox(clip, canvas, contentSize)`：渲染与画布手柄**必须**共用；`hitBox` `boxCorners` |
 | 吸附 | `collectSnapPoints` `snapRange` `nearestSnap`（时间）；`snapBox` `snapRotation`（画布） |
 | 裁剪范围 | `trimBounds(draft, clip)` |
@@ -64,7 +69,13 @@ timeline(C) workspace(D) content 面板(E) ai(F)
 
 **转场**挂在前一个片段的 `transition` 上，以剪切点为中心，不改变总时长。主轨转场时，每个片段的画布背景随片段一起移动。
 
-**内置配乐与音效**：`add_clip` 的 `assetId` 可直接写 `music_…` / `sfx_…`，核心自动登记素材并带上时长与节拍。
+**内置配乐与音效**：`add_clip`、`replace_clip_asset` 的 `assetId` 可直接写 `music_…` / `sfx_…`，核心自动登记素材并带上时长与节拍；`add_asset`、粘贴、模板同样如此。`set_beats` 不给 `beatsMs` 即用自带节拍踩点。
+
+**属性路径**：蒙版和特效可用序号代替 ID，如 `masks.0.x`、`effects.0.params.intensity`；`mask.x` 等同 `masks.0.x`。读写函数和命令都接受，但 `clip.keyframes` 的键总是 ID，界面查关键帧用 `keyframesOf(clip, path)`。
+
+**入出场动画与转场**：片段与邻居之间有转场时，紧邻的一侧不播放入场或出场动画，由转场代替，画面不会被藏起；动画设置保留，删除转场后恢复。`buildScene` 已处理，界面用 `replacedAnimations(clips, index)` 提示。
+
+**转场中的原声**：`transition.audioCrossfade`（新转场默认开）时，两段在转场窗口内用选区外余量交叉淡化，余量不足则缩短，没有余量则直切；该侧的淡入淡出让位。只作用于视频轨片段自带的声音，已分离的音频不受影响。分析声音内容（字幕、静音）时不要传 `crossfade`。
 
 **拖动预览**：`preview()` 用 `quick` 试运行，跳过逐片段的完整校验；提交时仍会校验。同一批命令里被搬空的轨道自动清除，只有显式 `add_track` 的空轨道会保留。
 
@@ -140,9 +151,9 @@ onUp:   commitPreview();        // 或 cancelPreview()
 
 **取帧规则**（B）：取「显示时间戳 ≤ `sourceMs` + `FRAME_TOLERANCE_MS`」的最后一帧。`stream` 为片段 ID，同一素材的两个片段各自解码；同一片段在画面中出现多次（复合片段被复用）时为 `片段ID#n`，`retain` 只看 `#` 之前的部分；背景图片为 `background:素材ID`。帧在同一 `stream` 下一次请求前有效，A 收到即上传，不 close。`getFrame` 在任何情况下（包括流被 `retain` 释放）都必须结束。
 
-**画面片段处理顺序**（A）：取帧并转正 → 裁剪与旋转 → 翻转 → 色度抠图 → 智能抠像 → 调节 → LUT → 滤镜 → 片段特效 → 蒙版 → 动画与变换 → 不透明度 → 混合模式。特效、滤镜、调节轨作用于其下方已合成的整幅画面。`bypassLooks` 跳过调节、LUT、滤镜和所有特效。
+**画面片段处理顺序**（A）：取帧并转正 → 防抖 → 裁剪与旋转 → 翻转 → 色度抠图 → 智能抠像 → 美颜（先形变后磨皮美白） → 调节 → LUT → 滤镜 → 片段特效 → 蒙版 → 动画与变换 → 不透明度 → 混合模式。特效、滤镜、调节轨作用于其下方已合成的整幅画面。`bypassLooks` 跳过美颜、调节、LUT、滤镜和所有特效。
 
-**裁剪旋转**：`crop.angle` 绕裁剪框中心旋转，仅在四角会露空时放大（`cropZoom`，由 `@/engine/render` 导出）。贴纸的翻转由 A 处理。
+**裁剪旋转**：`crop.angle` 绕裁剪框中心旋转，仅在四角会露空时放大（`cropZoom`，在 core）。贴纸的翻转由 A 处理。
 
 **蒙版几何**（A 画，D 画手柄）：坐标系为裁剪后的片段画面，中心 (0,0)、边缘 ±0.5。先平移到 `(x, y)` 再按像素空间旋转 `rotation`。
 
@@ -150,6 +161,8 @@ onUp:   commitPreview();        // 或 cancelPreview()
 - `mirror`：保留 |局部 y| < `height`/2 的带；
 - `circle` `rectangle` `heart` `star`：内接于 `width × height` 的框（分别乘画面宽、高）；
 - `feather` = 1 时过渡宽度为画面短边的一半，向内外各一半；`roundness` = 1 时圆角为框短边的一半；`invert` 取反。
+
+一个片段最多 8 个蒙版，从第一个起依次合并，`combineMasks` 是计算标准。设已有结果为 a，本蒙版为 b（已乘 `opacity`）：`add` a+b−ab，`subtract` a(1−b)，`intersect` ab（`opacity` 降低时向不裁切过渡），`exclude` a+b−2ab。第一个为 `add`、`exclude` 时从空白开始，为 `subtract`、`intersect` 时从整幅画面开始。`enabled` 为 false 的跳过。
 
 **智能抠像**：F 的遮罩 R 通道为前景不透明度，A 负责羽化、扩张、反选和描边。没有遮罩（返回 null）时按未抠像显示。
 
@@ -161,7 +174,34 @@ onUp:   commitPreview();        // 或 cancelPreview()
 
 **持久化**（基础，已完成）：草稿存 IndexedDB，素材文件按内容指纹存 OPFS。`files.get(asset)` 统一处理本地文件、内置资源和 URL。内置音乐音效的 `source.kind` 为 `resource`，文件由 E 的 `resolveResource` 提供。
 
-## 7. 运行与测试
+## 7. 第二轮功能：谁做什么
+
+草稿字段、命令、求值、迁移和测试已在 core 完成。下表是各区要补的实现；区名对应关系：picture = A，media = B，editor = C + D，content = E，ai = F。
+
+| 功能 | core 已提供 | picture | media | editor | content | ai |
+|---|---|---|---|---|---|---|
+| 多蒙版 | `clip.masks[]`；`add_mask` `update_mask` `remove_mask` `set_mask` | 按 `combineMasks` 合并 | — | 蒙版列表、合并方式、选中蒙版的手柄 | — | — |
+| 防抖 | `clip.stabilize`；`save_motion` `set_stabilization`；`SceneLayer.stabilize` | 取样时套用修正 | `media.camera.analyze` | 开关、强度、分析进度、裁切提示 | — | 工具 `stabilize_video` |
+| 跟踪 | `clip.follow` `mask.follow`；`set_follow` `rename_motion` `remove_motions`；查询 `list_motions` | 无需改动，`clip` 已代入 | — | 画布框选目标、进度、绑定与解绑 | — | `services().tracker`、工具 `track_object` |
+| 美颜 | `clip.beauty`；`set_beauty` | 磨皮美白与形变着色器 | — | 「美颜」设置 | — | `services().faces` |
+| 转场原声 | 区间与增益 | — | 混音已接入，补听感与播放一致性测试 | 转场面板开关 | — | — |
+| 仅音频导出 | `contracts/media.ts` 的 `AudioFormat` 等 | — | `m4a`、采样率、声道 | 导出对话框 | — | — |
+| 成片模板 | 类型 `projectTemplate`；`apply_project_template` | — | — | 首页入口照旧 | 模板内容与面板；空槽占位图 | 智能工具 `apply_template` 可保留，用于没有素材时补占位图 |
+| 配乐节拍 | 见 §3 | — | — | 用 `clipBeats` 显示与吸附 | 音频面板 | 提示词说明可直接卡点 |
+
+`apps/web/src/ai/{faces,tracker}.ts` 与 `engine/media/camera.ts` 目前只有满足接口的空结果，由 ai 与 media 替换；接口和要求见 `contracts/motion.ts`。这三处就绪前，编辑器不要放出对应入口。
+
+**运动数据**存于 `draft.motions`，归素材所有：片段分割、复制、裁剪都不必改它。`camera` 供防抖，`object` 为一个跟踪目标。数据经量化压缩（30 帧约 200 字节），不进入摘要、变化说明和 `get_clip`；要看轨迹用 `list_motions`。新代码输出 `draft` 给模型前也要避开它。
+
+**防抖**：`analyze` 的范围取片段选区；`strength` 随时可改，不必重新分析。同一份数据共用一个放大倍数，因此分割后画面大小不变。`stabilizeCoverage` < 1 表示片段延长到了未分析的部分，应提示重新分析。修正在裁剪之前，作用于素材画面：绕中心放大 `scale`、顺时针转 `rotation`、再平移 `(x, y)`（占素材宽高）。抠像遮罩、人脸点也来自素材画面，要套用同一修正。
+
+**跟踪**：流程为框选 → `tracker.track` → `save_motion`（`kind: 'object'`）→ `set_follow`。跟随后，片段自己的 `transform`（含关键帧）表示「目标处于绑定时位置」的摆放，显示位置由 `resolveClip` 算出。拖动跟随中的片段时，用 `ownTransform(想要的变换, follow, targetOnCanvas(…), canvas)` 换算后再写入；蒙版用 `maskTarget` 与 `ownMask`。目标按所在片段此刻的位置、裁剪、变速、防抖计算；目标片段被分割后自动接续，看不到目标时停在最后位置。目标与跟随者须在同一时间线，只把其中一个放进复合片段会解除效果。
+
+**人脸**：`faces.getFaces` 与 `mattes.getMatte` 用法相同，仅在 `beauty` 有非零项时请求。点位布局见 core 的 `faces.ts`，坐标为素材画面 0..1，用 `sourceToPicture` 换到片段画面。
+
+**仅音频导出**：`format` 为 `AUDIO_FORMATS` 之一时忽略画面参数。`m4a` 只在能编码 AAC 时出现在 `getCapabilities().formats`；不要用 Opus 冒充。
+
+## 8. 运行与测试
 
 ```bash
 npm run dev                # http://127.0.0.1:8700，PORT=… 换端口；本机文件监听名额不足，加 POLL=1 才能热更新

@@ -18,8 +18,9 @@ function outline(kind: string): Point[] {
 /** 蒙版在画布上的手柄：移动、旋转、大小、羽化、圆角 */
 export function MaskHandles({ item, origin, scale, toCanvas, timeMs, onFeedback }: { item: CanvasItem; origin: Point; scale: number; toCanvas(e: { clientX: number; clientY: number }): Point; timeMs: number; onFeedback(f: Feedback | null): void }) {
   const draft = useEditor((s) => s.draft);
-  if (!isPictureClip(item.now) || !item.now.mask) return null;
-  const { mask } = item.now, frame = maskFrame(draft, item), kind = mask.resourceId;
+  const mask = isPictureClip(item.now) ? item.now.masks[0] : undefined;
+  if (!mask) return null;
+  const frame = maskFrame(draft, item), kind = mask.resourceId;
   const line = kind === 'mask_linear', band = kind === 'mask_mirror', short = Math.min(frame.width, frame.height);
   // 屏幕像素换算成蒙版局部像素，保证手柄间距与缩放无关
   const unit = frame.width / Math.max(1e-6, frame.box.width) / scale;
@@ -36,7 +37,7 @@ export function MaskHandles({ item, origin, scale, toCanvas, timeMs, onFeedback 
       move(m): CommandCall[] {
         const to = { x: from.x + m.x / scale, y: from.y + m.y / scale }, r = move(from, to, m);
         onFeedback({ guides: [], text: r.text, at: to });
-        return [call('set_properties', { clipIds: [item.clip.id], atMs: timeMs, properties: Object.fromEntries(Object.entries(r.patch).map(([k, v]) => [`mask.${k}`, tidy(v)])) })];
+        return [call('set_properties', { clipIds: [item.clip.id], atMs: timeMs, properties: Object.fromEntries(Object.entries(r.patch).map(([k, v]) => [`masks.${mask.id}.${k}`, tidy(v)])) })];
       },
     });
   };

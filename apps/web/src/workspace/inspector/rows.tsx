@@ -1,4 +1,4 @@
-import { call, catalog, evaluateProperty, getPropertyMeta, readProperty, type Clip, type ParamDef, type Params, type PropertyDisplay, type PropertyMeta } from '@opencut/core';
+import { call, catalog, evaluateProperty, getPropertyMeta, keyframesOf, readProperty, type Clip, type ParamDef, type Params, type PropertyDisplay, type PropertyMeta } from '@opencut/core';
 import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { services } from '@/app/services.ts';
@@ -23,7 +23,7 @@ export function Row({ label, title, children, onReset, dirty, keyframe, tall }: 
 export function KeyframeToggle({ clips, paths, label = '' }: { clips: readonly Clip[]; paths: readonly string[]; label?: string }) {
   const fps = useEditor((s) => s.draft.canvas.fps), clip = clips[0]!;
   const state = usePlayback((s) => {
-    if (!paths.some((p) => clip.keyframes[p])) return 'none';
+    if (!paths.some((p) => keyframesOf(clip, p))) return 'none';
     return paths.every((p) => frameAt(clip, p, s.timeMs, fps)) ? 'on' : 'some';
   });
   const toggle = () => {
@@ -35,7 +35,7 @@ export function KeyframeToggle({ clips, paths, label = '' }: { clips: readonly C
   };
   const jump = (direction: 1 | -1) => {
     const now = playbackStore.getState().timeMs - clip.startMs, half = 500 / fps;
-    const times = [...new Set(paths.flatMap((p) => clip.keyframes[p]?.map((k) => k.timeMs) ?? []))].filter((t) => t >= 0 && t <= clip.durationMs && (direction > 0 ? t > now + half : t < now - half)).sort((a, b) => a - b);
+    const times = [...new Set(paths.flatMap((p) => keyframesOf(clip, p)?.map((k) => k.timeMs) ?? []))].filter((t) => t >= 0 && t <= clip.durationMs && (direction > 0 ? t > now + half : t < now - half)).sort((a, b) => a - b);
     const to = direction > 0 ? times[0] : times[times.length - 1];
     if (to !== undefined) void services().media.player.seek(clip.startMs + to);
   };
@@ -50,9 +50,9 @@ export function KeyframeToggle({ clips, paths, label = '' }: { clips: readonly C
 
 /** 当前值；多选时 mixed 表示各片段不一致。仅在有关键帧时随播放头更新 */
 export function useProperty(clips: readonly Clip[], path: string): { value: number | boolean | string; mixed: boolean; animated: boolean } {
-  const animated = clips.some((c) => c.keyframes[path]);
+  const animated = clips.some((c) => keyframesOf(c, path));
   const timeMs = usePlayback((s) => (animated ? s.timeMs : 0));
-  const values = clips.map((c) => (c.keyframes[path] ? evaluateProperty(c, path, Math.min(c.durationMs, Math.max(0, timeMs - c.startMs)), catalog) : readProperty(c, path, catalog)!));
+  const values = clips.map((c) => (keyframesOf(c, path) ? evaluateProperty(c, path, Math.min(c.durationMs, Math.max(0, timeMs - c.startMs)), catalog) : readProperty(c, path, catalog)!));
   return { value: values[0]!, mixed: values.some((v) => (typeof v === 'number' ? Math.abs(v - (values[0] as number)) > 1e-6 : v !== values[0])), animated };
 }
 

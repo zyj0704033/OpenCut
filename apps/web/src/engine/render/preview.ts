@@ -1,4 +1,4 @@
-import { catalog, resolveParams, type Box, type Mask, type Params } from '@opencut/core';
+import { MaskSchema, catalog, resolveParams, type Box, type Mask, type Params } from '@opencut/core';
 import { motionOf } from './animations.ts';
 import { Device, type Target } from './device.ts';
 import { EFFECTS } from './effects.ts';
@@ -69,7 +69,7 @@ class PreviewStudio {
       // 动画缩小一圈展示，才能看出它相对画布的运动
       const inset = mask || slot === 'loop' ? 1 : 0.86, box: Box = { cx: w / 2, cy: h / 2, width: w * inset, height: h * inset, rotation: 0 };
       const motion = motionOf(mask ? [] : [{ slot, ref: { resourceId: r.id, durationMs: 1, params }, progress: r.progress }]);
-      const shape: Mask | null = mask ? { resourceId: r.id, x: 0, y: 0, width: r.id === 'mask_mirror' ? 1 : 0.72, height: r.id === 'mask_mirror' ? 0.44 : 0.72, rotation: r.id === 'mask_linear' || r.id === 'mask_mirror' ? -24 : 0, feather: 0, roundness: r.id === 'mask_rectangle' ? 0.2 : 0, invert: false } : null;
+      const shape: Mask | null = mask ? MaskSchema.parse({ id: r.id, resourceId: r.id, x: 0, y: 0, width: r.id === 'mask_mirror' ? 1 : 0.72, height: r.id === 'mask_mirror' ? 0.44 : 0.72, rotation: r.id === 'mask_linear' || r.id === 'mask_mirror' ? -24 : 0, feather: 0, roundness: r.id === 'mask_rectangle' ? 0.2 : 0 }) : null;
       let layer = device.cleared(w, h);
       painter.layer(layer, { surface: surface(this.sample(0)), box, scene: { width: w, height: h }, motion, opacity: 1, mask: shape, crop: null, flip: null });
       if (motion.blur > 0) layer = painter.blur(layer, motion.blur * Math.min(w, h));

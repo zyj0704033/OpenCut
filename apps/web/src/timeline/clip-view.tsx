@@ -88,7 +88,7 @@ function Label({ clip, width }: { clip: Clip; width: number }) {
   if (clip.disabled) badges.push({ icon: EyeOff, title: '已停用' });
   if (isPictureClip(clip)) {
     if (clip.effects.length || clip.filter) badges.push({ icon: Sparkles, title: '有特效或滤镜' });
-    if (clip.mask || clip.cutout || clip.chromaKey) badges.push({ icon: Blend, title: '有蒙版或抠像' });
+    if (clip.masks.length || clip.cutout || clip.chromaKey) badges.push({ icon: Blend, title: '有蒙版或抠像' });
     if (clip.crop.angle || clip.crop.left || clip.crop.right || clip.crop.top || clip.crop.bottom) badges.push({ icon: Rotate3d, title: '已裁剪画面' });
   }
   if (clip.linkId) badges.push({ icon: Link2, title: '已联动' });

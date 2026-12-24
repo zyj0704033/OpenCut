@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DraftEditor, buildScene, call, catalog, commandList, createDraft, diffDrafts, evaluateGain, getToolDefinitions, parseDraft, runQuery, serializeDraft, summarizeDraft, clipBox, snapRange, collectSnapPoints, activeAnimations, checkDraft, type Draft } from './deps.ts';
+import { DraftEditor, buildScene, call, catalog, collectAudio, commandList, createDraft, diffDrafts, encodeCamera, encodeObject, evaluateGain, getToolDefinitions, parseDraft, runQuery, serializeDraft, summarizeDraft, clipBox, snapRange, collectSnapPoints, activeAnimations, checkDraft, type Draft } from './deps.ts';
 import { newEditor } from './helpers.ts';
 
 describe('批量、试运行、撤销', () => {
@@ -157,7 +157,7 @@ describe('存取与迁移', () => {
     t.run('add_text', { content: 'x' });
     const json = serializeDraft(t.draft());
     expect(parseDraft(json)).toEqual(t.draft());
-    expect(() => parseDraft(json.replace('"schemaVersion":1', '"schemaVersion":99'))).toThrow('更新的版本');
+    expect(() => parseDraft(json.replace(/"schemaVersion":\d+/, '"schemaVersion":99'))).toThrow('更新的版本');
     expect(() => parseDraft('{')).toThrow('JSON');
     expect(() => parseDraft({ ...t.draft(), tracks: [] })).toThrow('主轨');
     const { schemaVersion: _v, settings: _s, ...old } = t.draft();
@@ -174,7 +174,9 @@ describe('随机编辑', () => {
       const editor = new DraftEditor(createDraft({ id: 'd', fps: [24, 30, 60][round % 3]! }));
       const add = (type: 'video' | 'audio' | 'image', durationMs: number) => editor.dispatch('add_asset', { type, name: type, source: { kind: 'file', key: type + durationMs }, durationMs, width: 640, height: 360, hasAudio: true });
       add('video', 7321); add('video', 2017); add('audio', 5003); add('image', 0);
-      const assets = Object.keys(editor.draft.assets);
+      const assets = Object.keys(editor.draft.assets), target = 'motion_7';
+      editor.dispatch('save_motion', { kind: 'camera', assetId: assets[0]!, ...encodeCamera(Array.from({ length: 200 }, () => ({ x: rnd(100) / 5000, y: rnd(100) / 5000 - 0.01, rotation: rnd(3) - 1, scale: 1 })), { startMs: 0, stepMs: 33.37 }) });
+      expect(editor.dispatch('save_motion', { kind: 'object', assetId: assets[0]!, ...encodeObject(Array.from({ length: 150 }, (_, i) => ({ x: i / 150, y: 0.5, width: 0.1 + i / 500, height: 0.2, rotation: i })), { startMs: 1000, stepMs: 33.37 }) })).toMatchObject({ ok: true, result: { motionId: 'motion_7' } });
       const start = editor.draft, position = editor.history.position;
       let applied = 0;
       for (let i = 0; i < 150; i++) {
@@ -205,10 +207,17 @@ describe('随机编辑', () => {
           () => call('link_clips', { clipIds: [any(), any()] }),
           () => call('set_settings', { mainMagnetic: rnd(3) > 0, linkage: rnd(3) > 0 }),
           () => call('set_canvas', { fps: [24, 25, 30, 60][rnd(4)]! }),
-        ][rnd(21)]!();
+          () => call('add_mask', { clipIds: [any()], mask: { resourceId: 'mask_circle', mode: rnd(2) ? 'add' : 'subtract' } }),
+          () => call('add_keyframes', { clipId: any(), keyframes: [{ path: 'masks.0.x', timeMs: 0, value: rnd(3) }] }),
+          () => call('set_stabilization', { clipIds: [any()], strength: rnd(11) / 10 }),
+          () => call('set_follow', { clipIds: [any()], motionId: target, atMs: at, scale: rnd(2) > 0, rotation: rnd(2) > 0 }),
+          () => { const id = any(), masks = clips.find((c) => c.id === id) as { masks?: { id: string }[] } | undefined; return call('set_follow', { clipIds: [id], maskId: masks?.masks?.[0]?.id ?? 'none', motionId: target, place: rnd(2) ? 'cover' : 'keep' }); },
+          () => call('copy_attributes', { fromClipId: any(), toClipIds: [any()], groups: ['mask', 'beauty', 'transform'] }),
+          () => call('set_animation', { clipIds: [any()], slot: rnd(2) ? 'in' : 'out', resourceId: rnd(2) ? 'anim_fade_in' : 'anim_fade_out' }),
+        ][rnd(28)]!();
         const before = editor.draft;
         const r = editor.run([calls]);
-        if (r.ok) { applied++; const problem = checkDraft(editor.draft); if (problem) throw new Error(`${JSON.stringify(calls)} → ${problem}`); buildScene(editor.draft, 'root', at); expect(Array.isArray(r.changes)).toBe(true); }
+        if (r.ok) { applied++; const problem = checkDraft(editor.draft); if (problem) throw new Error(`${JSON.stringify(calls)} → ${problem}`); buildScene(editor.draft, 'root', at); collectAudio(editor.draft, 'root', { crossfade: true }).forEach((s) => { const g = s.gainAt((s.startMs + s.endMs) / 2), f = s.sourceAt(s.startMs); if (!(g >= 0) || !(f > -40)) throw new Error(`${JSON.stringify(calls)} → 声音 ${s.id} 增益 ${g} 起点 ${f}`); }); expect(Array.isArray(r.changes)).toBe(true); }
         else { expect(editor.draft).toBe(before); if (r.error.code === 'INVALID_RESULT') throw new Error(`${JSON.stringify(calls)} → ${r.error.message}`); }
       }
       expect(applied).toBeGreaterThan(30);

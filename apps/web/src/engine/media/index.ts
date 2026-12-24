@@ -1,6 +1,7 @@
-import type { AssetFiles, ContentRenderer, MatteProvider, MediaEngine, RenderEngine } from '@/contracts';
+import type { AssetFiles, ContentRenderer, FaceProvider, MatteProvider, MediaEngine, RenderEngine } from '@/contracts';
 import { createAnalysis } from './analysis.ts';
 import { AudioEngine } from './audio/client.ts';
+import { createCameraAnalyzer } from './camera.ts';
 import { createExporter } from './exporter.ts';
 import { diskCache } from './io/cache.ts';
 import { pruneExports } from './io/sink.ts';
@@ -10,7 +11,7 @@ import { MediaFrameSource } from './video/frames.ts';
 import { MediaLibrary } from './video/library.ts';
 import { ProxyBuilder } from './video/proxy.ts';
 
-export interface MediaDeps { files: AssetFiles; render: RenderEngine; content: ContentRenderer; mattes: MatteProvider }
+export interface MediaDeps { files: AssetFiles; render: RenderEngine; content: ContentRenderer; mattes: MatteProvider; faces: FaceProvider }
 
 export function createMediaEngine(deps: MediaDeps): MediaEngine {
   const library = new MediaLibrary(deps.files), audio = new AudioEngine(deps.files), proxies = new ProxyBuilder(library);
@@ -21,6 +22,7 @@ export function createMediaEngine(deps: MediaDeps): MediaEngine {
     createFrameSource: () => new MediaFrameSource(library),
     decodeAudio: audio.decode,
     renderAudio: audio.render,
+    camera: createCameraAnalyzer(),
     player: createPlayer(deps, library, audio, proxies),
     exporter: createExporter(deps, { library, audio, proxies }),
   };

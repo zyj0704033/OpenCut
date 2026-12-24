@@ -1,6 +1,6 @@
 import { isDraft, current } from 'immer';
 import {
-  ROOT, TRACK_ACCEPTS, isPictureClip, isTimedClip, trackTypeForClip,
+  ROOT, TRACK_ACCEPTS, isPictureClip, isTimedClip, isVisualClip, trackTypeForClip,
   type Clip, type CompoundClip, type Draft, type Sequence, type TimedClip, type Track, type TrackType,
 } from '../schema/index.ts';
 import { mainTrack, type ClipLocation } from '../scene.ts';
@@ -167,21 +167,23 @@ export function setWindow(ctx: CommandContext, clip: Clip, from: number, to: num
   clip.durationMs = Math.max(1, Math.round(to - from));
 }
 
-/** 复制片段并换新 ID（含特效、转场 ID 与对应关键帧路径）。复合片段的内容一并复制，互不影响。 */
+/** 复制片段并换新 ID（含特效、蒙版、转场 ID 与对应关键帧路径）。复合片段的内容一并复制，互不影响。 */
 export function cloneClip<C extends Clip>(ctx: CommandContext, source: C): C {
   const clip = clone(source) as Clip;
   clip.id = ctx.newId('clip');
   if (isPictureClip(clip)) {
     if (clip.transition) clip.transition.id = ctx.newId('tr');
-    for (const fx of clip.effects) {
-      const from = `effects.${fx.id}.`;
-      fx.id = ctx.newId('fx');
+    for (const [root, prefix] of [['effects', 'fx'], ['masks', 'mask']] as const) for (const item of clip[root]) {
+      const from = `${root}.${item.id}.`;
+      item.id = ctx.newId(prefix);
       for (const path of Object.keys(clip.keyframes)) if (path.startsWith(from)) {
-        clip.keyframes[`effects.${fx.id}.${path.slice(from.length)}`] = clip.keyframes[path]!;
+        clip.keyframes[`${root}.${item.id}.${path.slice(from.length)}`] = clip.keyframes[path]!;
         delete clip.keyframes[path];
       }
     }
   }
+  // 蒙版跟随自己画面里的目标时，副本跟随副本自己
+  if (isPictureClip(clip)) for (const m of clip.masks) if (m.follow?.clipId === source.id) m.follow.clipId = clip.id;
   if (clip.type === 'compound') clip.compoundId = cloneCompound(ctx, clip);
   return clip as C;
 }
@@ -202,6 +204,9 @@ export function cloneSet(ctx: CommandContext, clips: readonly Clip[]): Clip[] {
     if (c.groupId) c.groupId = remap(c.groupId, 'group');
     if (c.type === 'audio' && c.detachedFrom) c.detachedFrom = map.get(c.detachedFrom) ?? null;
     if (c.type === 'text' && c.caption) c.caption.groupId = remap(c.caption.groupId, 'cap');
+    // 连同目标所在片段一起复制时，跟随副本里的那一个
+    if (isVisualClip(c) && c.follow) c.follow.clipId = map.get(c.follow.clipId) ?? c.follow.clipId;
+    if (isPictureClip(c)) for (const m of c.masks) if (m.follow) m.follow.clipId = map.get(m.follow.clipId) ?? m.follow.clipId;
   }
   return copies;
 }

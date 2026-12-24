@@ -96,6 +96,7 @@ function resourceCalls(r: Resource, place: { sequenceId: string; atMs: number; t
       const ids = chosen().filter((c) => 'audio' in c).map((c) => c.id);
       return ids.length ? [call('set_voice_effect', { clipIds: ids, resourceId: r.id })] : '请先选择有声音的片段';
     }
+    case 'projectTemplate': return '请在「模板」面板中选择素材后套用';
     case 'speedCurve': {
       const ids = chosen().filter((c) => 'speed' in c).map((c) => c.id);
       return ids.length ? [call('set_speed', { clipIds: ids, presetId: r.id })] : '请先选择视频或音频片段';
