@@ -37,7 +37,6 @@ npm run dev        # http://127.0.0.1:8700
 
 - 只支持桌面版 Chrome。HEIC、ProRes、AVI、FLV、TS 需先转换；杜比等浏览器不能解码的声音会被忽略并提示
 - 部分模型服务不允许浏览器直接访问。用 `npm run dev` 或 `npm run preview` 打开时会自动经本机转发；放在其他静态服务器上时没有转发，办法见 [packages/cli](packages/cli/README.md)
-- 美颜需要两个人脸模型文件，它们不在仓库里，放法见 [models/README](apps/web/src/engine/analysis/models/README.md)；没有时其他功能照常
 - 同一份草稿一次只能在一个窗口里编辑，另一个窗口打开时可以接手
 - 没有画笔抠像、补帧和自定义快捷键；录音前请戴耳机或打开「录音时静音原声」，避免录进原声
 - 导出时需保持页面打开；素材存在浏览器里，清除网站数据会一并删除，重要草稿请导出工程文件
