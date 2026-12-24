@@ -109,4 +109,13 @@ test('导入与导出字幕文件', async ({ app, page }, info) => {
     await page.getByRole('menuitem', { name: label }).click();
     expect(readFileSync(await (await download).path(), 'utf8'), label).toContain(expected);
   }
+  // 选完菜单项后立刻再点，菜单照常打开；菜单开着时点按钮则关上
+  const [reopened, closed] = await page.getByRole('button', { name: '导出字幕' }).evaluate(async (button: HTMLElement) => {
+    const wait = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), menu = () => document.querySelector<HTMLElement>('[role=menu]');
+    button.click(); await wait(); menu()!.querySelector<HTMLElement>('[role=menuitem]')!.click(); await wait();
+    button.click(); await wait(); const again = menu() !== null;
+    button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); await wait(); button.click(); await wait();
+    return [again, menu() === null];
+  });
+  expect([reopened, closed]).toEqual([true, true]);
 });
