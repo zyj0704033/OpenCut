@@ -20,8 +20,7 @@
 
 导出的函数名、参数和文件路径（各区 `index.ts`）不可改名，`app/bootstrap.ts` 依赖它们。区内其他文件可随意重组。
 
-**依赖**：装新包前确认许可宽松（MIT / BSD / Apache-2.0 / ISC / OFL；不用 GPL / LGPL / MPL），并加锁，避免同时改 `package.json`：
-`flock /tmp/claude-1100/opencut-npm.lock npm install -w apps/web <包名>`
+**依赖**：装新包前确认许可宽松（MIT / BSD / Apache-2.0 / ISC / OFL；不用 GPL / LGPL / MPL）。
 
 ## 2. 总体连接
 

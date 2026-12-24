@@ -22,6 +22,15 @@ export async function extractFrame(path: string, n: number): Promise<{ width: nu
   const { stdout } = await run(ffmpeg, ['-v', 'error', '-i', path, '-vf', `select=eq(n\\,${n})`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { encoding: 'buffer', maxBuffer: 1 << 28 });
   return { width, height, at(x, y) { const i = (Math.min(height - 1, Math.floor(y * height)) * width + Math.min(width - 1, Math.floor(x * width))) * 3; return [stdout[i]!, stdout[i + 1]!, stdout[i + 2]!]; } };
 }
+/** 成片第 n 帧分成 cols×rows 格，每格为区域平均色（RGB 依次排列） */
+export async function frameCells(path: string, n: number, cols: number, rows: number): Promise<number[]> {
+  const { width, height, at } = await extractFrame(path, n), sum = new Float64Array(cols * rows * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const cell = (Math.floor((y * rows) / height) * cols + Math.floor((x * cols) / width)) * 4;
+    at((x + 0.5) / width, (y + 0.5) / height).forEach((v, k) => { sum[cell + k]! += v; }); sum[cell + 3]!++;
+  }
+  return Array.from({ length: cols * rows * 3 }, (_, i) => sum[Math.floor(i / 3) * 4 + (i % 3)]! / sum[Math.floor(i / 3) * 4 + 3]!);
+}
 /** 从成片第 n 帧的底部条码读出素材帧号 */
 export async function readFrameNumber(path: string, n: number): Promise<number> {
   const frame = await extractFrame(path, n);

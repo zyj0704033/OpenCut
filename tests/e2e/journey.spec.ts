@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { clipEnd, type Draft } from '@opencut/core';
-import { expect, test, fixture, type Rgb } from '../support/app.ts';
-import { extractAudio, extractFrame, probeFile, rms } from '../support/video.ts';
+import { expect, test, fixture } from '../support/app.ts';
+import { extractAudio, frameCells, probeFile, rms } from '../support/video.ts';
 import { MockModel } from './ai/mock-model.ts';
 import { inspector, tab } from './workspace/helpers.ts';
 
@@ -159,14 +159,11 @@ test('完整剪辑一条片子并导出', async ({ app, page }, info) => {
   expect({ ...(await app.draft()), nextId: 0 }).toEqual({ ...done, nextId: 0 });
 
   // ---------- 导出并与预览比对 ----------
-  const total = Math.max(...(await main()).map(clipEnd)), times = [400, 1400, 3300, 4600, total - 1500].map((t) => Math.round((t * 30) / 1000)), grid: [number, number][] = [];
-  for (let y = 1; y < 8; y++) for (let x = 1; x < 12; x++) grid.push([x / 12, y / 8]);
-  const seen: Rgb[][] = [];
+  const total = Math.max(...(await main()).map(clipEnd)), times = [400, 1400, 3300, 4600, total - 1500].map((t) => Math.round((t * 30) / 1000)), preview = (n: number) => info.outputPath(`预览-${n}.png`);
   for (const n of times) {
     await goto(((n * 1000) / 30 / 1000 + 0.004).toFixed(3)); await page.waitForTimeout(400);
     await app.seek((n * 1000) / 30);
-    const colors: Rgb[] = []; for (const [x, y] of grid) colors.push(await app.pixel(x, y));
-    seen.push(colors);
+    await page.getByTestId('preview-canvas').screenshot({ path: preview(n) });
   }
   await page.keyboard.press('Control+KeyE');
   const dialog = page.getByRole('dialog', { name: '导出' });
@@ -181,10 +178,11 @@ test('完整剪辑一条片子并导出', async ({ app, page }, info) => {
   expect(probe.video).toMatchObject({ codec_name: 'h264', width: 1280, height: 720 });
   expect(Math.abs(probe.durationMs - longest)).toBeLessThan(80);
   expect(rms(await extractAudio(file), 48000, 1000, 5000)).toBeGreaterThan(0.01);
-  for (const [i, n] of times.entries()) {
-    const frame = await extractFrame(file, n);
-    // 胶片颗粒逐像素随机、缩放后边缘略有差异，因此看中位误差
-    const errors = grid.map(([x, y], k) => Math.max(...frame.at(x, y).map((v, c) => Math.abs(v - seen[i]![k]![c]!)))).sort((a, b) => a - b);
-    expect(errors[Math.floor(errors.length / 2)], `第 ${n} 帧与预览的中位色差`).toBeLessThan(26);
+  for (const n of times) {
+    // 按 48×27 格的平均色比较：胶片颗粒是随机的，单个像素没有可比性
+    const made = await frameCells(file, n, 48, 27), shown = await frameCells(preview(n), 0, 48, 27);
+    const errors = made.map((v, i) => Math.abs(v - shown[i]!)).sort((x, y) => x - y), at = (p: number) => errors[Math.floor(errors.length * p)];
+    expect(at(0.5), `第 ${n} 帧与预览的中位色差`).toBeLessThan(4);
+    expect(at(0.98), `第 ${n} 帧与预览，98% 的格子色差`).toBeLessThan(14);
   }
 });
