@@ -10,6 +10,7 @@ import { autoColor, autoReframe } from './picture.ts';
 import { detectCuts, splitScenes } from './scenes.ts';
 import { cleanSpeech, enhanceVoice, removeSilence } from './speech.ts';
 import { transcribeAsset, transcriptCall } from './transcript.ts';
+import { applyTemplate, templateList } from './template.ts';
 import { voiceover } from './voiceover.ts';
 import { call } from '@opencut/core';
 
@@ -63,6 +64,10 @@ export const smartTools: SmartTool[] = [
     name: 'text_to_speech', title: '文本朗读', description: `合成中英文语音放到音频轨。给 clipIds 朗读这些文字片段并对齐其位置；或给 text 与 atMs。音色：${VOICES.map((v) => `${v.id} ${v.name}`).join('、')}`,
     params: z.object({ clipIds: z.array(z.string()).min(1).optional(), text: z.string().optional(), atMs: z.number().int().min(0).default(0), voice: z.string().optional().describe('缺省用用户选择的音色'), speed: z.number().min(0.6).max(1.6).default(1) }),
     run: (ctx, p) => voiceover(ctx, { ...p, voice: p.voice ?? aiSettings.getState().voice }),
+  }),
+  define({
+    name: 'apply_template', title: '套用成片模板', description: `按模板一次生成整条片子：卡点剪切、转场、字幕标题、贴纸、滤镜和配乐，接在主轨末尾，之后仍可逐处修改。适合用户只给了素材、想快速出片。可选：${templateList}`,
+    params: z.object({ templateId: z.string(), assetIds: z.array(z.string()).optional().describe('依次放入各镜头的视频或图片素材；缺省按导入顺序取用全部，不够时循环使用') }), run: applyTemplate,
   }),
   define({
     name: 'enhance_voice', title: '优化人声', description: '为有声音的片段降噪并统一响度。', params: z.object({ clipIds, denoise: z.boolean().default(true), normalize: z.boolean().default(true) }), run: enhanceVoice,

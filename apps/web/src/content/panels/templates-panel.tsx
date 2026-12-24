@@ -16,7 +16,7 @@ import css from './content.module.css';
 import { enqueue } from './thumb.ts';
 
 const clock = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.round((ms % 60_000) / 1000)).padStart(2, '0')}`;
-function Poster({ template, height }: { template: ProjectTemplate; height: number }) {
+export function Poster({ template, height }: { template: ProjectTemplate; height: number }) {
   const ref = useRef<HTMLCanvasElement>(null), size = templateSize(template), k = Math.min(height / size.height, (height * 1.9) / size.width), ratio = 2;
   useEffect(() => {
     const canvas = ref.current!, observer = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) { observer.disconnect(); enqueue(() => drawPoster(canvas, template)); } });

@@ -9,19 +9,19 @@ import { services } from './services.ts';
 const SAVE_DELAY_MS = 400;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let saving: Promise<void> = Promise.resolve();
-let saved: Draft | null = null;
+let written: Draft | null = null;
 let releaseLock: (() => void) | null = null;
 
-/** 立即把当前草稿写入存储 */
+/** 立即把当前草稿写入存储。依次写入，以最后一次交给存储的版本判断是否还有改动 */
 export function saveNow(): Promise<void> {
   if (timer) { clearTimeout(timer); timer = null; }
-  const draft = editor.draft;
-  if (!editorStore.getState().projectId || draft === saved) return saving;
+  const draft = editor.draft, settle = (state: 'saved' | 'error') => { if (editor.draft === draft) editorStore.setState({ saveState: state }); };
+  if (!editorStore.getState().projectId) return saving;
+  if (draft === written) return saving.then(() => { if (draft === written) settle('saved'); });
+  written = draft;
   editorStore.setState({ saveState: 'saving' });
-  saving = saving.catch(() => undefined).then(() => services().projects.save(draft)).then(() => {
-    saved = draft;
-    if (editor.draft === draft) editorStore.setState({ saveState: 'saved' });
-  }, (error: unknown) => {
+  saving = saving.then(() => services().projects.save(draft)).then(() => settle('saved'), (error: unknown) => {
+    if (written === draft) written = null;
     editorStore.setState({ saveState: 'error' });
     toast.error(error instanceof DOMException && error.name === 'QuotaExceededError' ? '磁盘空间不足，草稿未能保存' : '草稿保存失败');
   });
@@ -47,20 +47,22 @@ function lock(id: string): void {
     return new Promise<void>((resolve) => { releaseLock = resolve; });
   });
 }
-function activate(draft: Draft): void {
-  saved = draft;
+function activate(draft: Draft, startMs = 0): void {
+  written = draft;
   openDraft(draft);
+  if (startMs) void services().media.player.seek(startMs);
   lock(draft.id);
   appStore.setState({ view: 'editor' });
   document.title = `${draft.name} - OpenCut`;
   if (location.hash !== `#/p/${draft.id}`) history.pushState(null, '', `#/p/${draft.id}`);
 }
 
-export async function openProject(id: string): Promise<boolean> {
+/** startMs 为打开后播放头的位置 */
+export async function openProject(id: string, startMs = 0): Promise<boolean> {
   try {
     const draft = await services().projects.load(id);
     if (!draft) { toast.error('草稿不存在或已被删除'); return false; }
-    activate(draft);
+    activate(draft, startMs);
     return true;
   } catch (error) {
     toast.error(error instanceof DraftLoadError ? error.message : '草稿打开失败');
@@ -78,6 +80,16 @@ export async function createProject(options: { name?: string; ratio?: Canvas['ra
 async function updateCover(draft: Draft): Promise<void> {
   const blob = await captureCover(draft, 360).catch(() => null);
   if (blob) await services().projects.setCover(draft.id, blob);
+}
+/** 补上缺失或过时的封面：直接关掉标签页时来不及生成。逐个进行，isActive 变假即停 */
+export async function refreshCovers(isActive: () => boolean, onUpdate: () => void): Promise<void> {
+  const { projects } = services();
+  for (const meta of await projects.list()) {
+    if (!meta.durationMs || meta.coverAtMs === meta.updatedAtMs) continue;
+    const draft = isActive() ? await projects.load(meta.id).catch(() => null) : null;
+    if (!isActive()) return;
+    if (draft) { await updateCover(draft); onUpdate(); }
+  }
 }
 export async function closeProject(): Promise<void> {
   cancelPreview();

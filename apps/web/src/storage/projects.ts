@@ -31,14 +31,14 @@ export class IdbProjectStore implements ProjectStore {
     const old = await tx.objectStore('metas').get(draft.id);
     const meta: ProjectMeta = {
       id: draft.id, name: draft.name, createdAtMs: draft.createdAtMs, updatedAtMs: Date.now(), durationMs: sequenceDuration(draft),
-      width: draft.canvas.width, height: draft.canvas.height, cover: old?.cover ?? null,
+      width: draft.canvas.width, height: draft.canvas.height, cover: old?.cover ?? null, ...(old?.coverAtMs === undefined ? {} : { coverAtMs: old.coverAtMs }),
     };
     await Promise.all([tx.objectStore('drafts').put(draft, draft.id), tx.objectStore('metas').put(meta, draft.id), tx.done]);
   }
   async setCover(id: string, cover: Blob): Promise<void> {
     const tx = (await this.open()).transaction('metas', 'readwrite');
     const meta = await tx.store.get(id);
-    if (meta) await tx.store.put({ ...meta, cover }, id);
+    if (meta) await tx.store.put({ ...meta, cover, coverAtMs: meta.updatedAtMs }, id);
     await tx.done;
   }
   async rename(id: string, name: string): Promise<void> {

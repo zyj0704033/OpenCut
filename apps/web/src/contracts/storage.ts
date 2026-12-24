@@ -13,6 +13,8 @@ export interface ProjectMeta {
   id: string; name: string; createdAtMs: number; updatedAtMs: number; durationMs: number; width: number; height: number;
   /** 草稿封面缩略图 */
   cover: Blob | null;
+  /** 封面对应的 updatedAtMs；不同则说明封面已过时 */
+  coverAtMs?: number;
 }
 export interface ProjectStore {
   list(): Promise<ProjectMeta[]>;
