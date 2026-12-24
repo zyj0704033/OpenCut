@@ -134,6 +134,8 @@ export function stabilizeCoverage(draft: Draft, clip: Clip): number {
 /** strength 对应的平滑时长（高斯标准差）与允许的最大放大倍数 */
 export const stabilizeTuning = (strength: number): { sigmaMs: number; maxZoom: number } => ({ sigmaMs: 120 + 1380 * strength ** 1.5, maxZoom: 1.1 + 0.3 * strength });
 
+/** 手抖、步伐造成的快速晃动在这一时长内即可滤除 */
+const QUICK_MS = 160;
 interface Solved { shifts: FrameShift[]; zoom: number }
 const solutions = new WeakMap<object, Map<string, Solved>>();
 
@@ -158,6 +160,24 @@ function coverZoom(shift: FrameShift, size: Size): number {
   return u > 1e-3 ? 1 / u : Infinity;
 }
 
+/**
+ * 逐帧的修正上限起伏不定，直接用会引入新的抖动。先取邻域最小值，再在同样范围内平均：
+ * 结果平缓变化，且处处不超过原上限。不跨越画面切换。
+ */
+function easeLimit(limit: Float64Array, edges: readonly number[], radius: number): Float64Array {
+  const out = new Float64Array(limit.length), low = new Float64Array(limit.length);
+  for (let e = 1; e < edges.length; e++) {
+    const from = edges[e - 1]!, to = edges[e]!;
+    for (let i = from; i < to; i++) { let m = Infinity; for (let k = Math.max(from, i - radius); k <= Math.min(to - 1, i + radius); k++) m = Math.min(m, limit[k]!); low[i] = m; }
+    for (let i = from; i < to; i++) {
+      let sum = 0, total = 0;
+      for (let k = Math.max(from, i - radius); k <= Math.min(to - 1, i + radius); k++) { const w = 1 + Math.cos((Math.PI * (k - i)) / (radius + 1)); sum += low[k]! * w; total += w; }
+      out[i] = sum / total;
+    }
+  }
+  return out;
+}
+
 function solve(motion: Motion, strength: number, size: Size): Solved | null {
   const key = `${strength}|${(size.width / size.height).toFixed(4)}`, cache = solutions.get(motion);
   const hit = cache?.get(key);
@@ -166,19 +186,24 @@ function solve(motion: Motion, strength: number, size: Size): Solved | null {
   if (!path) return null;
   const { sigmaMs, maxZoom } = stabilizeTuning(strength), sigma = Math.max(0.5, sigmaMs / motion.stepMs);
   const edges = [0, ...motion.cutsMs.map((ms) => Math.ceil((ms - FRAME_TOLERANCE_MS - motion.startMs) / motion.stepMs)).filter((i) => i > 0 && i < motion.count).sort((a, b) => a - b), motion.count];
-  const steady = path.map((channel) => { const out = new Float64Array(motion.count); for (let i = 1; i < edges.length; i++) if (edges[i]! > edges[i - 1]!) smooth(channel, sigma, edges[i - 1]!, edges[i]!, out); return out; });
+  const smoothed = (by: number) => path.map((channel) => { const out = new Float64Array(motion.count); for (let i = 1; i < edges.length; i++) if (edges[i]! > edges[i - 1]!) smooth(channel, by, edges[i - 1]!, edges[i]!, out); return out; });
+  const steady = smoothed(sigma), quick = Math.max(0.5, QUICK_MS / motion.stepMs), near = sigma > quick * 1.05 ? smoothed(quick) : steady;
+  // 裁切有上限。k 从 0 到 1 先消除快速抖动，从 1 到 2 再压平缓慢漂移：余量不够时先放弃后者；连快速抖动都超出余量时只能减轻
+  const scaled = (i: number, k: number): FrameShift => {
+    const fast = Math.min(1, k), slow = Math.max(0, k - 1), at = (c: number) => (near[c]![i]! - path[c]![i]!) * fast + (steady[c]![i]! - near[c]![i]!) * slow;
+    return { x: at(0), y: at(1), rotation: at(2), scale: Math.exp(at(3)) };
+  };
+  const limit = Float64Array.from({ length: motion.count }, (_, i) => {
+    if (coverZoom(scaled(i, 2), size) <= maxZoom) return 2;
+    let lo = 0, hi = 2;
+    for (let n = 0; n < 12; n++) { const mid = (lo + hi) / 2; if (coverZoom(scaled(i, mid), size) > maxZoom) hi = mid; else lo = mid; }
+    return lo;
+  });
+  const share = limit.some((k) => k < 2) ? easeLimit(limit, edges, Math.max(3, Math.round(sigma * 1.5))) : limit;
   let zoom = 1;
   const shifts = Array.from({ length: motion.count }, (_, i): FrameShift => {
-    const full = { x: steady[0]![i]! - path[0]![i]!, y: steady[1]![i]! - path[1]![i]!, rotation: steady[2]![i]! - path[2]![i]!, scale: steady[3]![i]! - path[3]![i]! };
-    const scaled = (k: number): FrameShift => ({ x: full.x * k, y: full.y * k, rotation: full.rotation * k, scale: Math.exp(full.scale * k) });
-    let shift = scaled(1), need = coverZoom(shift, size);
-    // 晃动过大、裁切会超出上限时，只修正到上限为止
-    if (need > maxZoom) {
-      let lo = 0, hi = 1;
-      for (let n = 0; n < 12; n++) { const mid = (lo + hi) / 2; if (coverZoom(scaled(mid), size) > maxZoom) hi = mid; else lo = mid; }
-      shift = scaled(lo); need = coverZoom(shift, size);
-    }
-    zoom = Math.max(zoom, need);
+    const shift = scaled(i, share[i]!);
+    zoom = Math.max(zoom, coverZoom(shift, size));
     return shift;
   });
   // 整份数据共用一个放大倍数：画面大小始终不变，分割后两段也一致

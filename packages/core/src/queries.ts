@@ -9,6 +9,7 @@ import { listProperties, readProperty } from './properties.ts';
 import { ANIMATION_SLOTS, Id, Ms, ROOT, type Draft } from './schema/index.ts';
 import { findClip, getSequence } from './scene.ts';
 import { summarizeDraft } from './summary.ts';
+import { timelineSpeech } from './transcript.ts';
 import { clipEnd } from './time.ts';
 
 interface QueryDef<N extends string, S extends z.ZodType> { name: N; title: string; description: string; params: S; run(ctx: { draft: Draft; catalog: ResourceCatalog }, params: z.output<S>): unknown }
@@ -37,6 +38,21 @@ export const queryList = [
     name: 'get_asset', title: '查看素材', description: '返回素材的完整信息，含描述、逐字稿、镜头、节拍、静音段等分析结果。',
     params: z.object({ assetId: Id }),
     run({ draft }, p) { return draft.assets[p.assetId] ?? (() => { throw new CommandError('NOT_FOUND', `素材 ${p.assetId} 不存在`, 'assetId', `现有：${Object.keys(draft.assets).join(', ')}`); })(); },
+  }),
+  defineQuery({
+    name: 'get_transcript', title: '查看文稿', description: '按时间线顺序列出说了什么，每行为「起-止毫秒 片段ID 文字」，时间可直接用于 delete_ranges、split_clips、add_captions；停顿较长处会注明。剪掉的内容不会出现。words=true 附上逐词时间，用于精确到词的剪辑。素材需已有逐字稿。',
+    params: z.object({ clipIds: z.array(Id).min(1).optional().describe('缺省为整条时间线，内置音乐除外'), sequenceId: Id.default(ROOT), words: z.boolean().default(false), fromMs: Ms.optional(), toMs: Ms.optional() }),
+    run({ draft }, p) {
+      const { lines, missing } = timelineSpeech(draft, p.sequenceId, p.clipIds), shown = lines.filter((l) => l.endMs > (p.fromMs ?? 0) && l.startMs < (p.toMs ?? Infinity)), out: string[] = [];
+      let end: number | null = null;
+      for (const l of shown) {
+        if (end !== null && l.startMs - end >= 800) out.push(`（停顿 ${((l.startMs - end) / 1000).toFixed(1)} 秒）`);
+        out.push(`${l.startMs}-${l.endMs} ${l.clipId} ${l.text}${p.words && l.words.length ? ` 〔${l.words.map((w) => `${w.text}@${w.startMs}-${w.endMs}`).join(' ')}〕` : ''}`);
+        end = Math.max(end ?? 0, l.endMs);
+      }
+      if (missing.length) out.push(`（素材 ${missing.join(', ')} 有声音但还没有逐字稿）`);
+      return out.join('\n') || '没有说话内容';
+    },
   }),
   defineQuery({
     name: 'list_motions', title: '查看跟踪目标', description: '列出已跟踪的目标及显示它们的片段；给 motionId 时附上目标在时间线上若干时刻的画布位置与大小（x/y 边缘 ±0.5，size 为占画布短边比例），用于判断文字该放在哪里。',

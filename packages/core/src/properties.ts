@@ -125,6 +125,11 @@ num(['text'], 'text', 'text.style.fontSize', '字号', 0.5, 100, 8, 0.1);
 num(['text'], 'text', 'text.style.letterSpacing', '字间距', -0.5, 5, 0, 0.01);
 num(['text'], 'text', 'text.style.lineHeight', '行间距', 0.5, 5, 1.25, 0.01);
 num(['text'], 'text', 'text.style.curve', '弯曲', -360, 360, 0, 1, 'degree');
+// 下面几项在开启对应装饰后才有
+num(['text'], 'text', 'text.style.shadow.distance', '阴影距离', 0, 2, 0.08, 0.01, 'percent');
+num(['text'], 'text', 'text.style.glow.intensity', '发光强度', 0, 1, 0.6, 0.01, 'percent');
+num(['text'], 'text', 'text.style.glow.radius', '发光范围', 0, 3, 0.4, 0.01, 'percent');
+num(['text'], 'text', 'text.style.background.opacity', '背景不透明', 0, 1, 0.6, 0.01, 'percent');
 num(['filter'], 'filter', 'intensity', '强度', 0, 1, 1, 0.01, 'percent');
 bool(ALL, 'general', 'disabled', '停用片段', false);
 table.set('name', { types: ALL, group: 'general', path: 'name', label: '名称', type: 'string', default: '', animatable: false });
@@ -182,6 +187,7 @@ export function listProperties(clip: Clip, catalog?: ResourceCatalog): PropertyM
     const root = e.path.split('.')[0]!;
     if (root === 'masks') return false;
     if (['chromaKey', 'cutout', 'filter', 'stabilize'].includes(root)) return record[root] !== null;
+    if (e.types.includes('text') && clip.type === 'text' && e.path.split('.').length === 4) return readPath(clip, e.path) !== undefined;
     if (e.path.startsWith('color.lut')) return Boolean((record.color as { lut?: unknown } | null)?.lut);
     return true;
   });

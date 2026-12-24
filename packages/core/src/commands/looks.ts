@@ -26,6 +26,7 @@ function propertyOf(ctx: CommandContext, clip: Clip, path: string, at: string): 
   if (meta && enable[root] && root in clip && (clip as unknown as Record<string, unknown>)[root] === null) {
     ctx.fail('TYPE_MISMATCH', `片段 ${clip.id} 尚未启用 ${root}`, at, `先执行 ${enable[root]}`);
   }
+  if (meta && clip.type === 'text' && path.startsWith('text.style.') && readPath(clip, path) === undefined) ctx.fail('TYPE_MISMATCH', `文字 ${clip.id} 尚未开启这项装饰`, at, '先用 set_text_style 设置 shadow、glow 或 background');
   if (meta && path === 'color.lut.intensity' && readPath(clip, 'color.lut') == null) ctx.fail('TYPE_MISMATCH', `片段 ${clip.id} 没有 LUT`, at, '先用 set_color 设置 lut');
   if (meta) return meta;
   if ((root === 'mask' || root === 'masks') && 'masks' in clip) {

@@ -50,6 +50,15 @@ export function sourceToPicture(p: Point, clip: { crop: Crop; flip: Flip }, size
   };
 }
 
+/** 上式的逆：片段画面上的位置（中心原点，边缘 ±0.5）→ 素材画面 0..1。在画布上框选目标时用 */
+export function pictureToSource(p: Point, clip: { crop: Crop; flip: Flip }, size: Size, shift: FrameShift | null = null): Point {
+  const { crop, flip } = clip, f = cropFraction(crop), zoom = cropZoom(crop, size);
+  const q = rotatePoint({ x: (p.x * (flip.horizontal ? -1 : 1) * f.width * size.width) / zoom, y: (p.y * (flip.vertical ? -1 : 1) * f.height * size.height) / zoom }, -crop.angle);
+  let x = q.x + (crop.left + f.width / 2 - 0.5) * size.width, y = q.y + (crop.top + f.height / 2 - 0.5) * size.height;
+  if (shift) { const s = rotatePoint({ x: (x - shift.x * size.width) / shift.scale, y: (y - shift.y * size.height) / shift.scale }, -shift.rotation); x = s.x; y = s.y; }
+  return { x: x / size.width + 0.5, y: y / size.height + 0.5 };
+}
+
 /**
  * 片段在画布上的外框，渲染与画布手柄共用。
  * content：画面类片段传素材显示尺寸（复合片段传画布尺寸）；文字、贴纸传 scale=1 时的像素尺寸。

@@ -124,10 +124,13 @@ export const projectCommands = [
   defineCommand({
     name: 'update_asset', title: '修改素材', timing: false,
     description: '重命名素材、移动文件夹，或重新链接丢失的文件（source）。',
-    params: z.object({ assetId: Id, name: z.string().min(1).optional(), folder: z.string().optional(), source: AssetSchema.shape.source.optional() }),
-    execute(ctx, { assetId, ...patch }) {
+    params: z.object({
+      assetId: Id, name: z.string().min(1).optional(), folder: z.string().optional(), source: AssetSchema.shape.source.optional(),
+      info: z.object({ mimeType: z.string(), sizeBytes: z.number().int().min(0), width: z.number().int().min(0), height: z.number().int().min(0), fps: z.number().min(0), hasAudio: z.boolean(), codec: z.string() }).optional().describe('换成另一个文件时它的参数，由导入程序填写'),
+    }),
+    execute(ctx, { assetId, info, ...patch }) {
       const asset = ctx.asset(assetId);
-      for (const [k, v] of Object.entries(patch)) if (v !== undefined) Object.assign(asset, { [k]: v });
+      for (const [k, v] of Object.entries({ ...patch, ...info })) if (v !== undefined) Object.assign(asset, { [k]: v });
     },
   }),
   defineCommand({

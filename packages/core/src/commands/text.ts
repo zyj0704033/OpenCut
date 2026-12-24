@@ -93,7 +93,13 @@ export const textCommands = [
           const partial = Object.fromEntries(Object.entries({ fontId, fontSize, color, gradient, bold, italic, underline, strikethrough, strokes }).filter(([, v]) => v !== undefined));
           clip.text.runs = applyRun(plain(clip.text.runs), p.range.start, end, partial);
         } else {
+          const before = plain(clip.text.style) as unknown as Record<string, Record<string, unknown> | null>;
           clip.text.style = resolveStyle(ctx, plain(clip.text.style), p.style, p.presetId);
+          // 装饰被关掉或数值被直接改写时，它的关键帧随之作废；只改颜色则保留
+          for (const path of Object.keys(clip.keyframes)) {
+            const [, group, key] = /^text\.style\.(shadow|glow|background)\.(.+)$/.exec(path) ?? [];
+            if (group && key && (clip.text.style as unknown as typeof before)[group]?.[key] !== before[group]?.[key]) delete clip.keyframes[path];
+          }
           // 整体改动覆盖局部设置，避免「改了没反应」
           const keys = new Set(Object.keys(p.style));
           if (clip.text.runs.length && keys.size) {
