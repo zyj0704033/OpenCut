@@ -10,18 +10,19 @@ OpenCut 是在浏览器里运行的多轨视频剪辑器。用户让你**剪视�
 
 ```bash
 npx opencut live                     # 连接状态与全部操作
-npx opencut live state               # 时间线、选中的片段、播放头
+npx opencut live state --draft draft_xxx   # 时间线、选中的片段、播放头
 npx opencut search 复古 --kind filter  # 查资源 ID
 npx opencut tools add_text           # 查某条命令的参数；不带名称时列出全部命令
-echo '{"label":"加标题","commands":[{"name":"add_text","params":{"content":"你好","atMs":0,"durationMs":2000}}]}' | npx opencut live apply -
-npx opencut live view_frames '{"timesMs":[500]}'   # 返回图片路径，打开它检查效果
-npx opencut live undo                # 撤销自己最近一次修改
+echo '{"label":"加标题","commands":[{"name":"add_text","params":{"content":"你好","atMs":0,"durationMs":2000}}]}' | npx opencut live apply - --draft draft_xxx
+npx opencut live view_frames '{"timesMs":[500]}' --draft draft_xxx   # 返回图片路径，打开它检查效果
+npx opencut live undo --draft draft_xxx                # 撤销自己最近一次修改
 npx opencut live list_smart_tools    # 识别字幕、去静音、调色、跟踪、卡点、一键成片等
-npx opencut live run_smart_tool '{"name":"auto_captions","params":{}}'
-npx opencut live import_media '{"paths":["/绝对路径/素材.mp4"]}'
-npx opencut live export_video '{"path":"/绝对路径/成片.mp4"}'
+npx opencut live run_smart_tool '{"name":"auto_captions","params":{}}' --draft draft_xxx
+npx opencut live import_media '{"paths":["/绝对路径/素材.mp4"]}' --draft draft_xxx
+npx opencut live export_video '{"path":"/绝对路径/成片.mp4"}' --draft draft_xxx
 ```
 
+- **只改一份草稿**：用户给出了草稿编号就用它；没有给出时，先运行不带 `--draft` 的 `npx opencut live state`，取得他正在看的草稿编号，之后每条命令都带上（用 MCP 时，先带着 `draftId` 调用 `get_editor_state`，之后会自动锁定）。提示这份草稿没有打开时，停下来告诉用户，不要改别的草稿，也不要自行打开。只有用户明确要求时才换草稿。
 - 提示没有运行时：在本仓库里后台运行 `npm start`，再用 Chrome 打开它给出的地址。沙箱禁止访问本机端口时，请用户允许，或改用 MCP。
 - 先看再改：用户说「这段」「这里」指选中的片段或播放头处。ID、时间和资源名都从查询结果里取，不要猜。
 - 相关的修改放进一次 `apply`，并写清 `label`，用户会看到。后面的命令可用 `"$0.clipId"` 引用同批第 0 条命令的结果。一条出错则整批不生效，按 `path` 和 `hint` 改正后重试。

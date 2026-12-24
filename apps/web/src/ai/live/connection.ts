@@ -1,4 +1,4 @@
-import type { FromPage, LiveReply, ToPage } from '../../../../../packages/cli/src/live/protocol.ts';
+import type { FromPage, ToPage } from '../../../../../packages/cli/src/live/protocol.ts';
 import { editor, editorStore } from '@/store';
 import { toast } from '@/ui/toast.tsx';
 import { openPanel } from '../ui/panel-store.ts';
@@ -31,9 +31,8 @@ async function connect(): Promise<void> {
     const { call } = m;
     greet(call.agent);
     void handleCall(call).then((r) => {
-      const reply: LiveReply = { ...r, projectId: editorStore.getState().projectId };
       report();
-      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'reply', id: call.id, reply } satisfies FromPage));
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'reply', id: call.id, reply: r } satisfies FromPage));
     });
   };
 }

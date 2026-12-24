@@ -6,17 +6,19 @@ import { parseArgs, type ParseArgsConfig } from 'node:util';
 import { CommandError, RESOURCE_KINDS, catalog, diffDrafts, getToolDefinitions, type ResourceKind } from '@opencut/core';
 import { FileError, applyToFile, newDraft, parseCalls, query, readDraft, summary, undoFile } from './draft-file.ts';
 import { LiveError, callerName, createLiveClient, filesFor, liveStatus } from './live/client.ts';
+import { FREE_TOOLS } from './live/protocol.ts';
 import { LIVE_TOOLS } from './live/tools.ts';
 import { createProxy } from './proxy.ts';
 
 const HELP = `opencut：用与界面相同的命令编辑 OpenCut 草稿
 
-直接操作网页里打开着的草稿（改动立刻显示，用户可撤销）
+直接操作网页里打开着的草稿（改动立刻显示，用户可撤销）。--draft 指定草稿编号，只操作这一份
   opencut live                                                    查看连接状态与全部操作
-  opencut live state                                              时间线、选中的片段、播放头
-  opencut live apply <命令.json | -> [--label 说明] [--dry-run]     原子执行一组命令
-  opencut live undo                                               撤销自己最近一次修改
-  opencut live <操作名> [参数 JSON]                                 其他操作，如 view_frames、run_smart_tool
+  opencut live state [--draft 编号]                                时间线、选中的片段、播放头；不给编号时为用户最近在看的
+  opencut live apply <命令.json | -> --draft 编号 [--label 说明] [--dry-run]
+                                                                  原子执行一组命令
+  opencut live undo --draft 编号                                   撤销自己最近一次修改
+  opencut live <操作名> [参数 JSON] --draft 编号                     其他操作，如 view_frames、run_smart_tool
 
 操作草稿文件：JSON，或界面导出的 .opencut 工程文件（素材原样保留）
   opencut new <草稿.json> [--name 名称] [--ratio 9:16] [--fps 30]   新建草稿
@@ -46,7 +48,7 @@ const defaultIo: Io = { out: (s) => void process.stdout.write(`${s}\n`), err: (s
 const options = {
   json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, name: { type: 'string' }, ratio: { type: 'string' }, fps: { type: 'string' }, force: { type: 'boolean' },
   from: { type: 'string' }, to: { type: 'string' }, sequence: { type: 'string' }, transcript: { type: 'boolean' }, kind: { type: 'string' }, limit: { type: 'string' },
-  'dry-run': { type: 'boolean' }, label: { type: 'string' }, out: { type: 'string' }, root: { type: 'string' }, target: { type: 'string' }, port: { type: 'string' },
+  'dry-run': { type: 'boolean' }, label: { type: 'string' }, out: { type: 'string' }, root: { type: 'string' }, target: { type: 'string' }, draft: { type: 'string' }, port: { type: 'string' },
 } satisfies ParseArgsConfig['options'];
 
 /** 执行一条命令行，返回退出码：0 成功，1 命令或内容有误，2 用法错误 */
@@ -133,12 +135,17 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
       ].join('\n'));
       return 0;
     }
-    const agent = callerName(), client = createLiveClient({ agent: () => agent, session: `cli:${agent}`, port });
-    let tool = action === 'state' ? 'get_editor_state' : action, args: Record<string, unknown> = {};
+    const agent = callerName();
+    let tool = action === 'state' ? 'get_editor_state' : action === 'apply' ? 'apply_edits' : action, args: Record<string, unknown> = {};
+    // 每条命令都是新的进程，记不住先前操作的是哪份草稿，因此要求写明，免得用户切换后改错
+    if (!v.draft && tool !== 'get_editor_state' && !FREE_TOOLS.includes(tool)) {
+      const open = (await liveStatus(port))?.pages.filter((p) => p.projectId).map((p) => `「${p.name}」（${p.projectId}）`) ?? [];
+      throw new LiveError(`请用 --draft 写明要操作的草稿编号${open.length ? `。现在打开着：${open.join('、')}` : ''}。用户没有给出编号时，先用 opencut live state 查看他正在看的草稿`);
+    }
+    const client = createLiveClient({ agent: () => agent, session: `cli:${agent}:${v.draft ?? ''}`, port, draft: v.draft });
     if (action === 'apply') {
       const source = need(1, '命令文件（或 - 表示标准输入）');
       const { calls, label } = parseCalls(source === '-' ? await io.stdin() : await readFile(source, 'utf8').catch(() => { throw new FileError(`文件不存在：${source}`); })), title = v.label ?? label;
-      tool = 'apply_edits';
       args = { commands: calls, ...(title ? { label: title } : {}), ...(v['dry-run'] ? { dryRun: true } : {}) };
     } else if (input) args = JSON.parse(input === '-' ? await io.stdin() : input) as Record<string, unknown>;
     const r = await client.call(tool, args, filesFor(tool, args, process.cwd()));

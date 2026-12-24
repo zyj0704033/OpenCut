@@ -32,9 +32,9 @@ async function findServices(port?: number): Promise<Service[]> {
   if (!alive.length && blocked) throw new LiveError('当前环境禁止访问本机端口，连不上 OpenCut。请允许这条命令访问本机网络，或改用 MCP 接入（opencut mcp）');
   return alive;
 }
-/** 有打开草稿的优先，其次是用户最近在看的 */
-const best = (services: Service[]): Service | undefined => {
-  const score = ({ status }: Service) => Math.max(-1, ...status.pages.map((p) => (p.projectId ? 1e15 : 0) + p.activeAtMs));
+/** 开着锁定的草稿的优先，其次是有打开草稿的，再其次是用户最近在看的 */
+const best = (services: Service[], draft?: string): Service | undefined => {
+  const score = ({ status }: Service) => Math.max(-1, ...status.pages.map((p) => (draft && p.projectId === draft ? 1e16 : p.projectId ? 1e15 : 0) + p.activeAtMs));
   return services.sort((a, b) => score(b) - score(a))[0];
 };
 export async function liveStatus(port?: number): Promise<LiveStatus | null> { return best(await findServices(port))?.status ?? null; }
@@ -42,19 +42,25 @@ export async function liveStatus(port?: number): Promise<LiveStatus | null> { re
 const NOT_RUNNING = `OpenCut 没有在运行。请在 ${resolve(import.meta.dirname, '../../../..')} 里运行 npm start（保持运行），再用 Chrome 打开它给出的地址`;
 
 export interface LiveClient { call(tool: string, args?: Record<string, unknown>, files?: { read?: string[]; write?: string }): Promise<LiveReply> }
-/** 智能体与网页的一次会话。session 相同的调用被视为同一个智能体的连续操作 */
-export function createLiveClient(options: { agent(): string; session?: string; port?: number | undefined }): LiveClient {
+/**
+ * 智能体与网页的一次会话。第一次操作后锁定那份草稿：之后用户在网页里换到哪里，都只操作它，
+ * 直到明确换草稿（open_draft、create_draft，或带 draftId 的 get_editor_state）。
+ */
+export function createLiveClient(options: { agent(): string; session?: string; port?: number | undefined; draft?: string | undefined }): LiveClient {
   const session = options.session ?? randomUUID();
+  let { draft } = options;
   return {
     async call(tool, args = {}, files = {}) {
-      const service = best(await findServices(options.port));
+      if (tool === 'get_editor_state' && typeof args.draftId === 'string' && args.draftId) draft = args.draftId;
+      const service = best(await findServices(options.port), draft);
       if (!service) throw new LiveError(NOT_RUNNING);
       let response: Response;
       try {
-        response = await fetch(`${origin(service.endpoint)}call`, { method: 'POST', headers: { ...auth(service.endpoint), 'content-type': 'application/json' }, body: JSON.stringify({ session, agent: options.agent(), tool, args, ...files } satisfies AgentRequest) });
+        response = await fetch(`${origin(service.endpoint)}call`, { method: 'POST', headers: { ...auth(service.endpoint), 'content-type': 'application/json' }, body: JSON.stringify({ session, agent: options.agent(), tool, args, ...(draft ? { draft } : {}), ...files } satisfies AgentRequest) });
       } catch { throw new LiveError('与 OpenCut 的连接断开了，它可能刚被关闭'); }
       const body = await response.json() as LiveReply & { error?: string };
       if (!response.ok) throw new LiveError(body.error ?? 'OpenCut 没有接受这个请求');
+      if (body.bind) draft = body.bind;
       return body;
     },
   };

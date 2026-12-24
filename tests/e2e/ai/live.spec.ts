@@ -72,12 +72,16 @@ test('本地智能体与网页实时同步：看现场、编辑、互相知道�
 
   // 命令行看到的是同一份草稿；用户能从面板撤销、暂停
   const cli = (...args: string[]) => promisify(execFile)(process.execPath, [bin, 'live', ...args, '--port', new URL(baseURL!).port], { env: { ...process.env, CLAUDECODE: '', CODEX_HOME: '/x' } });
-  await cli('create_draft_nope').then(() => { throw new Error('应当失败'); }, (e: { code: number }) => expect(e.code).toBe(1));
+  const id = (await app.draft()).id;
+  await expect(cli('undo')).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining(id) });
+  await cli('no_such_tool', '--draft', id).then(() => { throw new Error('应当失败'); }, (e: { code: number }) => expect(e.code).toBe(1));
   await mcp('apply_edits', add('第三条'));
-  expect((await cli('state')).stdout).toContain('第三条');
+  expect((await cli('state')).stdout).toContain(`--draft ${id}`);
+  expect((await cli('state', '--draft', id)).stdout).toContain('第三条');
   await page.getByRole('button', { name: /^本地 Agent：/ }).click();
   const log = page.getByRole('region', { name: '本地 Agent 的操作' });
   await expect(log).toContainText('加「第三条」');
+  await expect(page.getByText(`剪辑草稿「同步」（编号 ${id}）`)).toBeVisible();
   await app.screenshot(info.outputPath('live.png'));
   await log.getByRole('button', { name: '撤销' }).click();
   expect(await texts(page)).toEqual([]);
@@ -119,16 +123,35 @@ test('智能工具、换草稿保护与导出到本机', async ({ app, page, bas
   expect(Math.abs((await probeFile(path)).durationMs - 1000)).toBeLessThan(80);
   expect((await mcp('export_video', { path })).text).toContain('文件已存在');
 
-  // 用户换到另一份草稿：先拦下，不会改错
+  // 用户在同一个网页里换到另一份：查看和修改都停下，不会落到那一份上
+  const first = (await app.draft()).id;
   await page.evaluate(() => window.opencut.createProject({ name: '乙' }));
-  const wrong = await mcp('apply_edits', add('放错地方'));
-  expect(wrong.error).toBe(true);
-  expect(wrong.text).toContain('「乙」');
+  const second = (await app.draft()).id;
+  for (const [tool, args] of [['view_frames', { timesMs: [0] }], ['apply_edits', add('放错地方')], ['apply_edits', add('放错地方')]] as const) {
+    const r = await mcp(tool, args);
+    expect(r.error).toBe(true);
+    expect(r.text).toContain(`「乙」（${second}）`);
+  }
   expect(await texts(page)).toEqual([]);
-  const drafts = (await mcp('list_browser_drafts')).json as { draftId: string; name: string }[];
-  const back = await mcp('open_draft', { draftId: drafts.find((d) => d.name === '甲')!.draftId });
-  expect(back.text).toContain(asset!);
+
+  // 用户另开窗口看甲：智能体接着改甲，不受正在看的乙影响
+  const another = await page.context().newPage();
+  await another.goto(`/#/p/${first}`);
+  await another.getByTestId('preview-canvas').waitFor();
+  await page.bringToFront();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect.poll(async () => (await mcp('get_editor_state')).text).toContain('此刻在看另一份草稿「乙」');
   expect((await mcp('apply_edits', add('放对了'))).error).toBe(false);
+  expect(await texts(another)).toEqual(['放对了']);
+  expect(await texts(page)).toEqual([]);
+
+  // 明确指定编号才换过去
+  expect((await mcp('get_editor_state', { draftId: second })).text).toContain('草稿「乙」');
+  expect((await mcp('apply_edits', add('现在是乙'))).error).toBe(false);
+  expect(await texts(page)).toEqual(['现在是乙']);
+  await another.close();
+  const drafts = (await mcp('list_browser_drafts')).json as { draftId: string; name: string }[];
+  expect((await mcp('open_draft', { draftId: drafts.find((d) => d.name === '甲')!.draftId })).text).toContain(asset!);
   expect(await texts(page)).toEqual(['放对了']);
   await mcp('create_draft', { name: '丙', ratio: '9:16', fps: 25 });
   expect((await app.draft()).canvas).toMatchObject({ width: 1080, height: 1920, fps: 25 });

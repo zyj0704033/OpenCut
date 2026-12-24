@@ -20,7 +20,7 @@ function CopyBox({ label, text }: { label: string; text: string }) {
   return <div className={css.copyBox}><code>{text}</code><Button size="s" icon={done ? Check : Copy} aria-label={`复制${label}`} onClick={copy}>{done ? '已复制' : '复制'}</Button></div>;
 }
 export function LiveTab() {
-  const info = liveStore((s) => s.info), enabled = liveStore((s) => s.enabled), items = liveStore((s) => s.items), root = info?.root.replace(/[\\/]$/, '') ?? '', slash = info?.windows ? '\\' : '/';
+  const info = liveStore((s) => s.info), enabled = liveStore((s) => s.enabled), items = liveStore((s) => s.items), id = useEditor((s) => s.draft.id), name = useEditor((s) => s.draft.name), root = info?.root.replace(/[\\/]$/, '') ?? '', slash = info?.windows ? '\\' : '/';
   const command = `node "${[root, 'packages', 'cli', 'src', 'main.ts'].join(slash)}" mcp`;
   if (!info) return <div className={css.chat}><div className={css.welcome}><span className={css.orb}><PlugZap size={22} /></span><h2>没有连上本机服务</h2><p>本地 Agent 要经过 OpenCut 的本机服务来操作网页。请确认运行 npm start 的终端还开着，恢复后会自动连上。</p></div></div>;
   return (
@@ -29,8 +29,8 @@ export function LiveTab() {
       {items.length > 0 && <Log items={items} />}
       <section className={css.guide}>
         <h3>让 Claude Code 或 Codex 直接剪这个视频</h3>
-        <p>保持这个页面打开，把这句话发给它，后面写上你想要的效果：</p>
-        <CopyBox label="提示词" text={`用 OpenCut 剪辑我在浏览器里打开着的视频，操作方法见 ${root}${slash}AGENTS.md。我想要：`} />
+        <p>保持这份草稿打开，把这句话发给它，后面写上你想要的效果。它只会改这一份，你可以另开窗口看别的草稿：</p>
+        <CopyBox label="提示词" text={`用 OpenCut 剪辑草稿「${name}」（编号 ${id}），只改这一份。操作方法见 ${root}${slash}AGENTS.md。我想要：`} />
         <h3>长期使用：装成 MCP 工具</h3>
         <p>在终端里运行一次，以后新开的对话直接说「用 OpenCut 剪……」就行。Codex 建议用这种方式。</p>
         <h4>Claude Code</h4><CopyBox label="Claude Code 接入命令" text={`claude mcp add --scope user opencut -- ${command}`} />

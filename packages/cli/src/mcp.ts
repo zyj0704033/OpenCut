@@ -13,6 +13,7 @@ import { LIVE_TOOLS, isLiveTool } from './live/tools.ts';
 const INSTRUCTIONS = `剪辑 OpenCut 视频。不给 file 参数时，直接操作用户在 Chrome 里打开着的草稿：改动立刻显示在网页上，用户随时能撤销，他手动做的修改你也能读到。给出 file 时改的是本机草稿文件（.json 或界面导出的 .opencut）。用户没有特别说明时，操作网页里的草稿。
 
 工作方式
+- 第一次操作后就锁定那份草稿，用户在网页里切到别处也不影响。用户给出了草稿编号（draft_ 开头）时，先带着 draftId 调用 get_editor_state，确保锁定的是它。提示草稿没有打开时，停下来告诉用户，不要改别的；只有用户明确要求才换草稿。
 - 先用 get_editor_state 了解时间线、选中的片段和播放头，再用 apply_edits 提交一组命令；一组命令要么全部成功要么全部不生效，对应一次撤销。label 写清做了什么，用户会看到。
 - 命令的参数用 describe_commands 查询，滤镜、转场、配乐等资源 ID 用 search_resources 查找，不要猜。出错时按 path 与 hint 改正后重试。
 - 用户也在同时编辑。提示时间线有变化时，按给出的变化或重新读取后再改。

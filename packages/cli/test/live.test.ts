@@ -29,18 +29,18 @@ async function page(projectId: string | null, answer: (c: LiveCall, ws: WebSocke
   open.push(ws);
   ws.on('message', (d) => {
     const m = JSON.parse(String(d)) as ToPage;
-    if (m.type === 'overdue') { overdue.push(m.id); ws.send(JSON.stringify({ type: 'reply', id: m.id, reply: { content: 'running', isError: false, projectId } })); }
+    if (m.type === 'overdue') { overdue.push(m.id); ws.send(JSON.stringify({ type: 'reply', id: m.id, reply: { content: 'running', isError: false } })); }
     if (m.type !== 'call') return;
     calls.push(m.call);
     const r = answer(m.call, ws);
-    if (r) ws.send(JSON.stringify({ type: 'reply', id: m.call.id, reply: { content: '', isError: false, projectId, ...r } }));
+    if (r) ws.send(JSON.stringify({ type: 'reply', id: m.call.id, reply: { content: '', isError: false, ...(projectId ? { bind: projectId } : {}), ...r } }));
   });
   await new Promise((ok, bad) => { ws.once('open', ok); ws.once('error', bad); });
   ws.send(JSON.stringify({ type: 'state', state: { projectId, name: `稿 ${projectId}`, enabled: true, activeAtMs: Date.now(), ...state } }));
   await new Promise((ok) => setTimeout(ok, 30));
   return { ws, calls, overdue };
 }
-const client = (session = 's') => createLiveClient({ agent: () => 'claude-code', session, port });
+const client = (draft?: string) => createLiveClient({ agent: () => 'claude-code', session: 's', port, draft });
 
 it('没有服务、没有页面、用户暂停时说明该怎么做', async () => {
   expect(JSON.parse((await client().call('get_editor_state')).content).error.hint).toContain(`localhost:${port}`);
@@ -49,17 +49,42 @@ it('没有服务、没有页面、用户暂停时说明该怎么做', async () =
   await expect(createLiveClient({ agent: () => 'x', port: 1 }).call('undo')).rejects.toThrow('npm start');
 });
 
-it('选用户最近在看的窗口，同一会话之后跟着原来的草稿', async () => {
-  const now = Date.now();
+it('第一次操作后锁定草稿：用户看别处也不影响，草稿关掉时停下而不是改别的', async () => {
+  const now = Date.now(), one = client();
   await page(null, undefined, { activeAtMs: now + 9000 });
-  await page('a', undefined, { activeAtMs: now + 100 });
+  const a = await page('a', undefined, { activeAtMs: now + 100 });
   await page('b', undefined, { activeAtMs: now + 50 });
-  expect((await client().call('x')).content).toBe('a:x');
-  const c = await page('c', undefined, { activeAtMs: now + 5000 });
-  expect((await client().call('x')).content).toBe('a:x');
-  expect((await client('other').call('x')).content).toBe('c:x');
-  expect((await client('other').call('x')).content).toBe('c:x');
-  expect(c.calls.map((x) => x.expect)).toEqual([null, 'c']);
+  expect((await one.call('x')).content).toBe('a:x');
+  const c = await page('c', undefined, { activeAtMs: now + 10_000 });
+  expect((await one.call('x')).content).toBe('a:x');
+  expect((await one.call('get_editor_state')).content).toContain('此刻在看另一份草稿「稿 c」');
+  // 新的会话取用户正在看的；写明编号的只认编号
+  expect((await client().call('x')).content).toBe('c:x');
+  expect((await client('b').call('x')).content).toBe('b:x');
+  expect(c.calls.map((x) => x.draft)).toEqual([null]);
+
+  // 同一个网页里换到了别的草稿：查看和修改都不会落到别处，反复尝试也一样
+  a.ws.send(JSON.stringify({ type: 'state', state: { projectId: 'd', name: '稿 d', enabled: true, activeAtMs: now + 20_000 } }));
+  await new Promise((ok) => setTimeout(ok, 30));
+  const before = a.calls.length;
+  for (const tool of ['view_frames', 'apply_edits', 'apply_edits']) expect(await one.call(tool)).toMatchObject({ isError: true, content: expect.stringContaining('草稿 a 现在没有打开') });
+  expect(a.calls).toHaveLength(before);
+
+  // 明确指定之后才换；指定的没打开时也不会退回原来那份
+  expect((await one.call('get_editor_state', { draftId: 'b' })).content).toContain('b:get_editor_state');
+  expect((await one.call('x')).content).toBe('b:x');
+  expect((await one.call('get_editor_state', { draftId: 'zzz' })).isError).toBe(true);
+  expect((await one.call('x')).content).toContain('草稿 zzz 现在没有打开');
+});
+
+it('耗时任务回到原来的页面去等，即使用户已经换到别的窗口', async () => {
+  let id = '';
+  await page('a', (c) => { if (c.tool === 'slow') { id = c.id; return null; } return { content: `a:${c.tool}` }; });
+  const one = client();
+  await one.call('slow');
+  await page('b', undefined, { activeAtMs: Date.now() + 9000 });
+  expect((await one.call('wait_task', { taskId: `task_${id.slice(0, 8)}` })).content).toBe('a:wait_task');
+  expect((await one.call('wait_task', { taskId: 'task_nope' })).isError).toBe(true);
 });
 
 it('耗时操作先回复进展；页面中途关闭时立即说明', async () => {
@@ -111,12 +136,14 @@ it('命令行操作页面；停掉的服务会被清理', async () => {
   const p = await page('a', (c) => (c.tool === 'view_frames' ? { content: '一帧', images: [{ mediaType: 'image/jpeg', base64: Buffer.from('jpg').toString('base64') }] } : c.tool === 'undo' ? { content: '不行', isError: true } : { content: 'ok' }));
   const cli = async (args: string[], stdin = '') => { let out = '', err = ''; const code = await main([...args, '--port', String(port)], { out: (s) => { out += s; }, err: (s) => { err += s; }, stdin: async () => stdin }); return { code, out, err }; };
   expect((await cli(['live'])).out).toContain('正在编辑「稿 a」');
-  expect((await cli(['live', 'apply', '-', '--label', '标题'], '[{"name":"add_text","params":{}}]')).out).toBe('ok');
+  const none = await cli(['live', 'apply', '-'], '[]');
+  expect([none.code, none.err]).toEqual([1, expect.stringContaining('「稿 a」（a）')]);
+  expect((await cli(['live', 'apply', '-', '--draft', 'a', '--label', '标题'], '[{"name":"add_text","params":{}}]')).out).toBe('ok');
   expect(p.calls[0]).toMatchObject({ tool: 'apply_edits', args: { label: '标题', commands: [{ name: 'add_text' }] } });
-  const shot = /图片：(.+)$/.exec((await cli(['live', 'view_frames', '{"timesMs":[0]}'])).out)![1]!;
+  const shot = /图片：(.+)$/.exec((await cli(['live', 'view_frames', '{"timesMs":[0]}', '--draft', 'a'])).out)![1]!;
   expect(await readFile(shot, 'utf8')).toBe('jpg');
   await rm(join(shot, '..'), { recursive: true });
-  expect(await cli(['live', 'undo'])).toMatchObject({ code: 1, err: '不行' });
+  expect(await cli(['live', 'undo', '--draft', 'a'])).toMatchObject({ code: 1, err: '不行' });
   const gone = createServer();
   await new Promise<void>((ok) => gone.listen(0, '127.0.0.1', ok));
   const dead = (gone.address() as AddressInfo).port;

@@ -10,7 +10,7 @@ import { pipeline } from 'node:stream/promises';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { isLocal, isSameOrigin } from '../local.ts';
 import { endpointDir, endpointPath } from './endpoint.ts';
-import { LIVE_PATH, type AgentRequest, type FromPage, type LiveEndpoint, type LiveReply, type LiveStatus, type PageState, type ToPage } from './protocol.ts';
+import { FREE_TOOLS, LIVE_PATH, taskIdOf, type AgentRequest, type FromPage, type LiveEndpoint, type LiveReply, type LiveStatus, type PageState, type ToPage } from './protocol.ts';
 
 /** 先催网页回复进展，再过一会儿仍没有动静才算无响应。计时放在这里：后台标签页的计时器会被浏览器放慢 */
 const OVERDUE_MS = 40_000, DEAD_MS = 20_000, PING_MS = 25_000;
@@ -21,7 +21,7 @@ interface Page { socket: WebSocket; state: PageState; alive: boolean }
 interface Waiting { page: Page; settle(reply: LiveReply): void }
 interface Handout { path: string; mode: 'read' | 'write'; page: Page }
 
-const failure = (message: string, hint?: string): LiveReply => ({ content: JSON.stringify({ ok: false, error: { message, ...(hint ? { hint } : {}) } }), isError: true, projectId: null });
+const failure = (message: string, hint?: string): LiveReply => ({ content: JSON.stringify({ ok: false, error: { message, ...(hint ? { hint } : {}) } }), isError: true });
 
 export interface LiveHub {
   /** 处理了请求返回 true；与自己无关的路径返回 false */
@@ -36,8 +36,8 @@ export interface LiveHub {
  */
 export function createLiveHub(options: { /** 仓库目录 */ root: string; overdueMs?: number }): LiveHub {
   const token = randomBytes(24).toString('hex'), pages = new Set<Page>(), waiting = new Map<string, Waiting>(), files = new Map<string, Handout>();
-  /** 每个智能体会话在编辑哪份草稿 */
-  const sessions = new Map<string, string>();
+  /** 转到后台的任务在哪个页面上 */
+  const tasks = new Map<string, Page>();
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE });
   let registered: string | null = null, address = '';
 
@@ -47,15 +47,22 @@ export function createLiveHub(options: { /** 仓库目录 */ root: string; overd
     const given = Buffer.from(/^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1] ?? ''), wanted = Buffer.from(token);
     return !request.headers.origin && given.length === wanted.length && timingSafeEqual(given, wanted);
   };
-  /** 会话先前那份草稿的窗口优先，其次是用户最近在看的编辑窗口，最后是首页 */
-  function choose(session: string): Page | null {
-    const bound = sessions.get(session), rank = (p: Page) => (bound && p.state.projectId === bound ? 2 : p.state.projectId ? 1 : 0);
-    return [...pages].filter((p) => p.state.activeAtMs > 0).sort((a, b) => rank(b) - rank(a) || b.state.activeAtMs - a.state.activeAtMs)[0] ?? null;
+  const recent = (): Page[] => [...pages].filter((p) => p.state.activeAtMs > 0).sort((a, b) => b.state.activeAtMs - a.state.activeAtMs);
+  const named = (p: Page) => `「${p.state.name}」（${p.state.projectId}）`;
+  /** 锁定了草稿就只找它所在的窗口，绝不换成别的；没有锁定时取用户最近在看的编辑窗口 */
+  function choose({ tool, args, draft }: AgentRequest): Page | LiveReply {
+    const all = recent(), viewing = all[0];
+    if (!viewing) return failure('没有打开着的 OpenCut 页面', `请用户用 Chrome 打开 ${address}，或替用户打开它，然后重试`);
+    if (tool === 'wait_task') return tasks.get(String(args.taskId)) ?? failure('没有这个任务，或结果已经取走', '用 get_timeline 查看当前内容');
+    if (FREE_TOOLS.includes(tool)) return all.find((p) => tool === 'open_draft' && p.state.projectId === args.draftId) ?? viewing;
+    if (!draft) return all.find((p) => p.state.projectId) ?? viewing;
+    const others = all.filter((p) => p.state.projectId).map(named);
+    return all.find((p) => p.state.projectId === draft) ?? failure(`没有执行：草稿 ${draft} 现在没有打开${others.length ? `，打开着的是${others.join('、')}` : ''}`, '停下来告诉用户，请他打开这份草稿。不要改别的草稿，也不要自行打开；用户明确要求换草稿时才用 open_draft，或带上新的草稿编号调用 get_editor_state');
   }
 
   async function call(request: AgentRequest): Promise<LiveReply> {
-    const page = choose(request.session);
-    if (!page) return failure('没有打开着的 OpenCut 页面', `请用户用 Chrome 打开 ${address}，或替用户打开它，然后重试`);
+    const page = choose(request);
+    if ('content' in page) return page;
     if (!page.state.enabled) return failure('用户暂停了本地 Agent 编辑', '请用户在 OpenCut 的「AI 助手 → 本地 Agent」里重新打开');
     const handed: { id: string; name: string }[] = [], hand = (path: string, mode: Handout['mode']) => { const id = randomUUID(); files.set(id, { path, mode, page }); handed.push({ id, name: basename(path) }); };
     for (const path of request.read ?? []) {
@@ -71,18 +78,17 @@ export function createLiveHub(options: { /** 仓库目录 */ root: string; overd
     const reply = await new Promise<LiveReply>((resolve) => {
       let dead: ReturnType<typeof setTimeout> | undefined;
       const overdue = setTimeout(() => {
+        tasks.set(taskIdOf(id), page);
         send(page, { type: 'overdue', id });
         dead = setTimeout(() => settle(failure('OpenCut 页面没有响应', '页面可能卡住或被浏览器休眠了，请用户切到那个标签页看一下。刚才的操作可能已经生效，重试前先用 get_timeline 确认')), DEAD_MS);
       }, overdueMs);
       const settle = (r: LiveReply) => { clearTimeout(overdue); clearTimeout(dead); waiting.delete(id); resolve(r); };
       waiting.set(id, { page, settle });
-      send(page, { type: 'call', call: { id, session: request.session, agent: request.agent, tool: request.tool, args: request.args, expect: sessions.get(request.session) ?? null, files: handed } });
+      send(page, { type: 'call', call: { id, session: request.session, agent: request.agent, tool: request.tool, args: request.args, draft: request.draft ?? null, files: handed } });
     });
-    if (reply.projectId) {
-      sessions.delete(request.session);
-      sessions.set(request.session, reply.projectId);
-      if (sessions.size > 200) sessions.delete(sessions.keys().next().value!);
-    }
+    // 用户可能同时在看另一份：说明一下，由智能体判断指的是哪份
+    const viewing = recent()[0];
+    if (request.tool === 'get_editor_state' && !reply.isError && request.draft && viewing && viewing !== page && viewing.state.projectId) return { ...reply, content: `${reply.content}\n（用户此刻在看另一份草稿${named(viewing)}。你锁定的仍是上面这份）` };
     return reply;
   }
 
@@ -147,6 +153,7 @@ export function createLiveHub(options: { /** 仓库目录 */ root: string; overd
       ws.on('close', () => {
         pages.delete(page);
         for (const [id, f] of files) if (f.page === page) files.delete(id);
+        for (const [id, p] of tasks) if (p === page) tasks.delete(id);
         for (const w of [...waiting.values()]) if (w.page === page) w.settle(failure('OpenCut 页面在操作途中关闭或刷新了', '重新打开后先用 get_timeline 确认当前内容'));
       });
     });
