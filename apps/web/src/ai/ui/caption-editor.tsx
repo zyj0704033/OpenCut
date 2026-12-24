@@ -1,7 +1,7 @@
 import { clipEnd, formatSeconds, type Clip, type TextClip, type TextStylePatch } from '@opencut/core';
 import { CheckCheck, Combine, Download, Languages, Replace, SpellCheck, SquareSplitHorizontal, Trash2 } from 'lucide-react';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { services } from '@/app/services.ts';
+import { seekTimeline } from '@/app/seek.ts';
 import { call, dispatch, dispatchAll, editorStore, playbackStore, selectClips, useEditor } from '@/store';
 import { Button, Empty, Field, IconButton, Input, MenuButton, Select, toast } from '@/ui';
 import { processLines, type TextTask } from '../assistant/text-tasks.ts';
@@ -45,7 +45,7 @@ function moveTo(id: string, at: number): void {
   memory.caret = { id, at };
   selectClips([id]);
   const { draft, sequenceId } = editorStore.getState(), clip = clipsOf(draft, sequenceId).find((c) => c.id === id);
-  if (clip) void services().media.player.seek(clip.startMs + 1);
+  if (clip) void seekTimeline(clip.startMs + 1);
 }
 
 const Row = memo(function Row({ clip, previous, next, active, selected }: { clip: TextClip; previous: TextClip | undefined; next: TextClip | undefined; active: boolean; selected: boolean }) {
@@ -54,7 +54,7 @@ const Row = memo(function Row({ clip, previous, next, active, selected }: { clip
   const commit = () => { const t = text.trim(); if (!t) { dispatch('delete_clips', { clipIds: [clip.id] }, { label: '删除字幕' }); return; } if (t !== clip.text.content) dispatch('set_text', { clipId: clip.id, content: t }, { label: '修改字幕' }); };
   return (
     <div ref={element} className={css.row} data-active={active || undefined} data-selected={selected || undefined} data-row={clip.id}>
-      <button type="button" onClick={() => { selectClips([clip.id]); void services().media.player.seek(clip.startMs + 1); }}>{formatSeconds(clip.startMs)}</button>
+      <button type="button" onClick={() => { selectClips([clip.id]); void seekTimeline(clip.startMs + 1); }}>{formatSeconds(clip.startMs)}</button>
       <textarea data-caption={clip.id} rows={1} value={text} aria-label={`字幕 ${formatSeconds(clip.startMs)}`} onChange={(e) => setText(e.target.value)} onBlur={commit}
         onFocus={(e) => {
           const el = e.currentTarget;
@@ -63,7 +63,7 @@ const Row = memo(function Row({ clip, previous, next, active, selected }: { clip
             if (document.activeElement !== el || editorStore.getState().selectedClipIds.includes(clip.id)) return;
             memory.caret = { id: clip.id, at: el.selectionStart };
             selectClips([clip.id]);
-            void services().media.player.seek(clip.startMs + 1);
+            void seekTimeline(clip.startMs + 1);
           });
         }}
         onKeyDown={(e) => {

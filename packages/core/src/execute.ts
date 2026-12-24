@@ -1,7 +1,7 @@
 import { Immer } from 'immer';
 import type { ResourceCatalog } from './catalog/catalog.ts';
 import { CommandContext } from './commands/context.ts';
-import { captureLinkage, checkInvariants, cleanup, normalize } from './commands/normalize.ts';
+import { captureLinkage, checkInvariants, cleanup, normalize, usedTracks } from './commands/normalize.ts';
 import { plain } from './commands/ops.ts';
 import { commandNames, getCommand } from './commands/registry.ts';
 import { CommandError, type CommandIssue } from './errors.ts';
@@ -60,6 +60,7 @@ export function executeCommands(draft: Draft, calls: readonly RawCall[], catalog
   const produce = (base: Draft, mutate: (ctx: CommandContext) => void): Draft =>
     immer.produce(base, (d: Draft) => { mutate(new CommandContext(d, catalog)); }) as Draft;
   let committed = draft;
+  const hadClips = new Set(usedTracks(draft));
   const results: unknown[] = [];
   let index = 0;
   let current = '';
@@ -84,6 +85,7 @@ export function executeCommands(draft: Draft, calls: readonly RawCall[], catalog
       const result = command.execute(ctx, parsed.data as never);
       results.push(plain(result) ?? {});
       committed = immer.finishDraft(working) as Draft;
+      if (calls.length > 1) for (const id of usedTracks(committed)) hadClips.add(id);
       if (linkage) committed = normalize(committed, ctx.linkageHandled ? null : linkage, produce);
     }
   } catch (error) {
@@ -93,7 +95,7 @@ export function executeCommands(draft: Draft, calls: readonly RawCall[], catalog
     error.path = `commands[${index}]${error.path === 'name' && error.code === 'UNKNOWN_COMMAND' ? '.name' : error.path ? `.params.${error.path}` : ''}`;
     return { ok: false, error: error.toJSON() };
   }
-  const next = cleanup(committed, draft, produce);
+  const next = cleanup(committed, draft, hadClips, produce);
   const problem = validateChanged(draft, next, options.quick);
   if (problem) return { ok: false, error: { code: 'INVALID_RESULT', message: problem, path: 'commands', hint: '命令执行结果不合法，已放弃；请换一种操作方式' } };
   return { ok: true, draft: next, results };

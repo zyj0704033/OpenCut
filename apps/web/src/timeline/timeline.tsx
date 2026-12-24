@@ -4,7 +4,8 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type Dr
 import { dragStore, insertItems } from '@/app/insert.ts';
 import { importFiles } from '@/app/import.ts';
 import { actionsFor } from '@/app/registry.ts';
-import { currentSequence, dispatch, editorStore, leaveCompound, playbackStore, selectClips, selectTransition, uiStore, useEditor, usePlayback, useUi } from '@/store';
+import { services } from '@/app/services.ts';
+import { headTime, currentSequence, dispatch, editorStore, leaveCompound, playbackStore, selectClips, selectTransition, uiStore, useEditor, usePlayback, useUi, timelineDuration } from '@/store';
 import { actionItems, openContextMenu, type MenuItem } from '@/ui';
 import { bladeTime, dragFiles, dragItems, dropItems, interacting, keysAt, leaveItems, onTracksDoubleClick, onTracksPointerDown, onVolumeLine } from './controller.ts';
 import { scrollAtEdge } from './drag.ts';
@@ -17,7 +18,7 @@ import { PlayheadHandle, Ruler, usePlayheadPosition } from './ruler.tsx';
 import { ScrubBubble } from './scrub.tsx';
 import { Toolbar } from './toolbar.tsx';
 import { TrackRow } from './track-row.tsx';
-import { displayTracks, dom, ghost, isVisible, pending, prefs, reveal, setBubble, setView, syncWindow, timeAt, timeToX, useViewWindow, view, yAt, zoomFit, zoomTo } from './view.ts';
+import { displayTracks, dom, ghost, isVisible, pending, prefs, reveal, setBubble, setView, syncWindow, timeAt, timeToX, useViewWindow, view, yAt, zoomTo } from './view.ts';
 import css from './timeline.module.css';
 
 export function Timeline() {
@@ -45,7 +46,7 @@ function Breadcrumb() {
 function Tracks() {
   const live = useEditor((s) => currentSequence(s).tracks), sequenceId = useEditor((s) => s.sequenceId), selectedIds = useEditor((s) => s.selectedClipIds), transition = useEditor((s) => s.selectedTransition);
   const projectId = useEditor((s) => s.projectId);
-  const px = useUi((s) => s.pxPerSecond) / 1000, durationMs = usePlayback((s) => s.durationMs), playing = usePlayback((s) => s.playing);
+  const px = useUi((s) => s.pxPerSecond) / 1000, durationMs = useEditor(timelineDuration), playing = usePlayback((s) => s.playing);
   const { from, to } = useViewWindow(), viewWidth = view((s) => s.viewWidth), drag = view((s) => s.drag), animate = view((s) => s.animate), tool = view((s) => s.tool);
   const scroll = useRef<HTMLDivElement>(null), tracksRef = useRef<HTMLDivElement>(null);
   const tracks = useMemo(() => displayTracks(live, drag), [live, drag]), selected = useMemo(() => new Set(selectedIds), [selectedIds]);
@@ -65,7 +66,7 @@ function Tracks() {
   const previousPx = useRef(px);
   useLayoutEffect(() => {
     if (previousPx.current === px) return;
-    const el = scroll.current!, old = previousPx.current, { timeMs } = playbackStore.getState();
+    const el = scroll.current!, old = previousPx.current, timeMs = headTime();
     previousPx.current = px;
     markZooming();
     if (pending.scrollLeft !== null) el.scrollLeft = pending.scrollLeft;
@@ -97,10 +98,12 @@ function Tracks() {
   const positions = useRef(new Map<string, { left: number; px: number }>()), shown = useRef('');
   useLayoutEffect(() => {
     const key = `${projectId}/${sequenceId}`, el = scroll.current!;
-    if (shown.current && shown.current !== key) {
-      const saved = positions.current.get(key);
+    if (shown.current !== key) {
+      const saved = positions.current.get(key), ms = timelineDuration(), lane = el.clientWidth - HEAD_W;
       if (saved) { pending.scrollLeft = saved.left; syncWindow(saved.left); if (saved.px === uiStore.getState().pxPerSecond) { el.scrollLeft = saved.left; pending.scrollLeft = null; } else uiStore.getState().set({ pxPerSecond: saved.px }); }
-      else { const ms = playbackStore.getState().durationMs; if (ms && ms * uiStore.getState().pxPerSecond / 1000 > el.clientWidth * 1.5) zoomFit(); else el.scrollLeft = 0; }
+      // 初次显示：太长就缩到能看全
+      else if (ms && lane > 0 && (ms * uiStore.getState().pxPerSecond) / 1000 > lane * 1.5) uiStore.getState().set({ pxPerSecond: fitZoom(ms, lane) });
+      else el.scrollLeft = 0;
     }
     shown.current = key;
     return () => { positions.current.set(key, { left: el.scrollLeft, px: uiStore.getState().pxPerSecond }); };
@@ -112,16 +115,16 @@ function Tracks() {
     if (!editorStore.getState().previewing) had.current = total > 0;
   }, [total, px, viewWidth]);
 
-  // 播放时翻页跟随：播放头刚从可见区走出去才翻页，用户主动滚走后不再抢夺。暂停状态下定位到屏幕外则滚过去
+  // 监看素材时时间线不动。播放时翻页跟随：播放头刚从可见区走出去才翻页，用户主动滚走后不再抢夺。暂停状态下定位到屏幕外则滚过去
   useEffect(() => playbackStore.subscribe((s, p) => {
-    if (s.timeMs === p.timeMs || interacting() || isVisible(s.timeMs)) return;
+    if (s.timeMs === p.timeMs || s.parkedMs !== null || interacting() || isVisible(s.timeMs)) return;
     if (!s.playing) reveal(s.timeMs); else if (isVisible(p.timeMs)) reveal(s.timeMs, 'start');
   }), []);
   useLayoutEffect(() => { const el = scroll.current!; const main = el.querySelector<HTMLElement>('[data-main]'); if (main && el.scrollHeight > el.clientHeight) main.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [tracks.length, sequenceId]);
 
   // ---------- 悬停：预览轴、分割线、音量线光标 ----------
   const hover = useRef<HTMLDivElement>(null), blade = useRef<HTMLDivElement>(null);
-  const hideHover = useCallback(() => { if (hover.current) hover.current.style.display = 'none'; if (blade.current) blade.current.style.display = 'none'; if (!interacting()) setBubble(null); }, []);
+  const hideHover = useCallback(() => { if (hover.current) hover.current.style.display = 'none'; if (blade.current) blade.current.style.display = 'none'; services().media.player.scrub(null); if (!interacting()) setBubble(null); }, []);
   // 缩放或滚动可能移除指针下的片段，此时浏览器不发离开事件，因此在窗口层面判断指针是否已移出
   useEffect(() => {
     const away = (e: Event) => { if (hover.current?.style.display !== 'none' && !(e.target instanceof Node && scroll.current?.contains(e.target))) hideHover(); };
@@ -140,10 +143,11 @@ function Tracks() {
     if (cutting) Object.assign(blade.current!.style, { transform: `translateX(${timeToX(bladeTime(e.clientX, e.ctrlKey || e.metaKey))}px)`, top: `${row!.top}px`, height: `${row!.height}px` });
     const node = el.closest<HTMLElement>('[data-clip]');
     if (node && node.dataset.type === 'audio') node.style.cursor = tool === 'select' && clip && !el.dataset.part && onVolumeLine(clip, e) ? 'ns-resize' : '';
-    if (prefs.getState().previewAxis && ms >= 0 && ms <= playbackStore.getState().durationMs && !playbackStore.getState().playing) {
+    if (prefs.getState().previewAxis && ms >= 0 && ms <= timelineDuration() && !playbackStore.getState().playing) {
       Object.assign(hover.current!.style, { display: 'block', transform: `translateX(${timeToX(ms)}px)` });
       setBubble({ kind: 'scrub', clientX: e.clientX, timeMs: ms });
-    } else { hover.current!.style.display = 'none'; setBubble(null); }
+      services().media.player.scrub(ms);
+    } else { hover.current!.style.display = 'none'; setBubble(null); services().media.player.scrub(null); }
   };
 
   // ---------- 右键菜单 ----------

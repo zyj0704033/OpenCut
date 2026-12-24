@@ -4,7 +4,7 @@ import {
   PaintRoller, Rewind, Scissors, SeparatorVertical, Snowflake, SquareSplitHorizontal, Ungroup, Unlink2, VolumeX, ZoomIn, ZoomOut,
 } from 'lucide-react';
 import type { ActionDef } from '@/contracts';
-import { currentSequence, dispatch, editorStore, enterCompound, leaveCompound, playbackStore, selectedClips, uiStore } from '@/store';
+import { currentSequence, dispatch, editorStore, enterCompound, leaveCompound, headTime, selectedClips, uiStore } from '@/store';
 import { pasteAttributes, sourceForAttributes } from './attributes.tsx';
 import {
   addDefaultTransition, autoBeats, clearBeats, clipsAtPlayhead, createCompound, cutPoints, dissolveCompound, freeze, hasSound, jump, nextNeighbor, nudge, selectSide, selectedAudio, split, splitAll, toggleBeat, toggleProperty,
@@ -22,7 +22,7 @@ const compound = () => only((c): c is Extract<Clip, { type: 'compound' }> => c.t
 const videos = () => selectedClips().filter((c): c is Extract<Clip, { type: 'video' }> => c.type === 'video');
 const detachable = () => videos().filter((c) => !c.audioDetached && c.freezeMs === null && editorStore.getState().draft.assets[c.assetId]?.hasAudio);
 const markers = () => currentSequence().markers;
-const now = () => playbackStore.getState().timeMs;
+const now = () => headTime();
 const canCut = () => clipsAtPlayhead().length > 0;
 
 export const timelineActions: ActionDef[] = [

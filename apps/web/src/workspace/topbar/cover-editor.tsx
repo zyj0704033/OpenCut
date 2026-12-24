@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { captureCover, captureFrame, captureFrames } from '@/app/capture.ts';
 import { importFiles, pickFiles } from '@/app/import.ts';
 import { services } from '@/app/services.ts';
-import { dispatch, editor, playbackStore, useEditor } from '@/store';
+import { headTime, dispatch, editor, useEditor } from '@/store';
 import { Button, ColorField, Dialog, Empty, Field, IconButton, Section, Segmented, Select, Slider, Spinner, TextArea, openDialog, toast } from '@/ui';
 import { downloadBlob } from '../lib/download.ts';
 import { AssetThumb } from '../media/asset-thumb.tsx';
@@ -25,7 +25,7 @@ const coverCall = (s: CoverState) => call('set_cover', { ...(s.source.kind === '
 const draftWith = (s: CoverState): Draft => { const r = editor.run([coverCall(s)], { dryRun: true }); return r.ok ? r.draft : editor.draft; };
 function initial(draft: Draft): CoverState {
   const { cover } = draft;
-  if (!cover) return { source: { kind: 'frame', timeMs: Math.min(playbackStore.getState().timeMs, Math.max(0, sequenceDuration(draft) - 1)) }, texts: [] };
+  if (!cover) return { source: { kind: 'frame', timeMs: Math.min(headTime(), Math.max(0, sequenceDuration(draft) - 1)) }, texts: [] };
   return { source: cover.source, texts: cover.overlays.filter((c): c is TextClip => c.type === 'text').map((c) => ({ key: nextKey++, content: c.text.content, style: c.text.style, x: c.transform.x, y: c.transform.y, scale: c.transform.scale, rotation: c.transform.rotation })) };
 }
 

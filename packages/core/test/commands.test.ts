@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { call } from '../src/index.ts';
 import { copyClips, collectAudio, sequenceDuration, trimBounds, clipToSourceTime, evaluateProperty } from './deps.ts';
 import { newEditor } from './helpers.ts';
 
@@ -421,5 +422,16 @@ describe('素材、画布、标记', () => {
     expect(Object.keys(t.clip(t.ids[0]).keyframes)).toEqual(['opacity']);
     t.run('replace_clip_asset', { clipId: t.ids[0], assetId: t.assets[1] });
     expect(t.clip(t.ids[0]).durationMs).toBe(3000);
+  });
+});
+
+describe('批次内的空轨道', () => {
+  it('同一批里新建又被搬空的轨道会清掉，显式新建的空轨道保留', () => {
+    const t = newEditor(), image = t.asset('image', 0), place = { assetId: image, trackId: 'new', atMs: 0, durationMs: 1000 };
+    const r = t.editor.run([call('add_clip', place), call('add_clip', place), { name: 'create_compound', params: { clipIds: ['$0.clipId', '$1.clipId'], name: '组' } }]);
+    expect(r.ok).toBe(true);
+    expect(t.draft().tracks.filter((x) => !x.main && !x.clips.length)).toEqual([]);
+    t.run('add_track', { type: 'text' });
+    expect(t.draft().tracks.filter((x) => x.type === 'text')).toHaveLength(1);
   });
 });

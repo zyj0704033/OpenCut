@@ -1,7 +1,7 @@
 import type { ResourceKind } from '@opencut/core';
 import { Type } from 'lucide-react';
 import { useState } from 'react';
-import { dispatch, editorStore, playbackStore, selectClips } from '@/store';
+import { dispatch, editorStore, headTime, selectClips } from '@/store';
 import { Button, ResourceBrowser, Tabs } from '@/ui';
 import { contentThumb } from './content-thumb.tsx';
 import css from './content.module.css';
@@ -13,7 +13,7 @@ export const FiltersPanel = () => <ResourceBrowser kinds={FILTER} />;
 export const StickersPanel = () => <ResourceBrowser kinds={STICKER} thumbnail={contentThumb} minCardWidth={72} />;
 
 function addText(vertical: boolean): void {
-  const r = dispatch('add_text', { content: '默认文本', atMs: playbackStore.getState().timeMs, sequenceId: editorStore.getState().sequenceId, ...(vertical ? { style: { direction: 'vertical' } } : {}) });
+  const r = dispatch('add_text', { content: '默认文本', atMs: headTime(), sequenceId: editorStore.getState().sequenceId, ...(vertical ? { style: { direction: 'vertical' } } : {}) });
   if (r.ok) selectClips([r.result.clipId]);
 }
 type TabId = 'textTemplate' | 'textStyle' | 'font';

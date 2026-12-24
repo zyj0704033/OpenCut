@@ -1,7 +1,7 @@
 import { Mic, Play, Square } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { TextClip } from '@opencut/core';
-import { editorStore, playbackStore } from '@/store';
+import { editorStore, headTime } from '@/store';
 import { Button, Dialog, Field, NumberField, Segmented, Slider, TextArea, openDialog } from '@/ui';
 import { clipsOf } from '../features/common.ts';
 import { encodeWav } from '../features/voiceover.ts';
@@ -42,7 +42,7 @@ function VoiceoverDialog({ clipIds, onClose }: { clipIds: string[]; onClose(): v
   };
   const start = () => {
     audio.current?.pause();
-    void runSmartTool('text_to_speech', { voice, speed, ...(source === 'input' ? { text, atMs: Math.round(playbackStore.getState().timeMs) } : { clipIds: source === 'selected' ? clipIds : captions.map((c) => c.id) }) });
+    void runSmartTool('text_to_speech', { voice, speed, ...(source === 'input' ? { text, atMs: Math.round(headTime()) } : { clipIds: source === 'selected' ? clipIds : captions.map((c) => c.id) }) });
     onClose();
   };
   const options = [...(clipIds.length ? [{ value: 'selected' as const, label: `选中的文字（${clipIds.length}）` }] : []), ...(captions.length ? [{ value: 'captions' as const, label: `全部字幕（${captions.length}）` }] : []), { value: 'input' as const, label: '输入文字' }];

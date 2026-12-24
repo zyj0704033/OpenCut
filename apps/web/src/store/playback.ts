@@ -14,6 +14,12 @@ export interface PlaybackState {
   loop: boolean;
   /** 解码跟不上，正在等待 */
   buffering: boolean;
+  /** 预览轴：画面临时显示的时刻，播放头不动；null 表示画面与播放头一致 */
+  scrubMs: number | null;
+  /** 监看素材期间，时间线播放头停留的位置；监看时间线时为 null */
+  parkedMs: number | null;
 }
-export const playbackStore = create<PlaybackState>(() => ({ timeMs: 0, playing: false, durationMs: 0, rate: 1, volume: 1, muted: false, loop: false, buffering: false }));
+export const playbackStore = create<PlaybackState>(() => ({ timeMs: 0, playing: false, durationMs: 0, rate: 1, volume: 1, muted: false, loop: false, buffering: false, scrubMs: null, parkedMs: null }));
+/** 时间线播放头：监看素材时 timeMs 是素材时间，时间线上的操作都用这里的值 */
+export const headTime = ({ timeMs, parkedMs } = playbackStore.getState()): number => parkedMs ?? timeMs;
 export const usePlayback = playbackStore;

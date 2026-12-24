@@ -2,14 +2,13 @@ import {
   ROOT, alignToFrame, call, catalog, clipEnd, contains, isPictureClip, isTimedClip, sourceToClipTime, clipToSourceTime,
   type AudioClip, type Clip, type RawCall, type Track,
 } from '@opencut/core';
+import { seekTimeline } from '@/app/seek.ts';
 import { runSmartTool } from '@/ai/run.ts';
 import { insertItems } from '@/app/insert.ts';
-import { services } from '@/app/services.ts';
-import { currentSequence, dispatch, dispatchAll, editorStore, playbackStore, selectClips, selectedClips } from '@/store';
-import { toast } from '@/ui';
+import { currentSequence, dispatch, dispatchAll, editorStore, headTime, selectClips, selectedClips } from '@/store';
 import { reveal } from './view.ts';
 
-const now = () => playbackStore.getState().timeMs;
+const now = () => headTime();
 const fps = () => editorStore.getState().draft.canvas.fps;
 const sequenceId = () => editorStore.getState().sequenceId;
 const openTracks = (): Track[] => currentSequence().tracks.filter((t) => !t.locked);
@@ -41,7 +40,7 @@ export function trimToPlayhead(side: 'left' | 'right'): void {
   // 主轨最后处理：它的补位会带动其他轨道，先裁其他轨道才对得上播放头
   const ordered = [...clips.filter((c) => c !== main), ...(main ? [main] : [])];
   const r = dispatchAll(ordered.map((c) => call('trim_clip', { clipId: c.id, ...(side === 'left' ? { startMs: ms } : { endMs: ms }) })), { label: side === 'left' ? '向左裁剪' : '向右裁剪' });
-  if (r.ok && side === 'left' && main) void services().media.player.seek(main.startMs);
+  if (r.ok && side === 'left' && main) void seekTimeline(main.startMs);
 }
 
 /** 所有轨道的剪切点，升序去重 */
@@ -50,7 +49,7 @@ export function cutPoints(): number[] {
 }
 export function jump(points: readonly number[], direction: 1 | -1): void {
   const ms = now(), next = direction > 0 ? points.find((p) => p > ms) : points.findLast((p) => p < ms);
-  if (next !== undefined) { void services().media.player.seek(next); reveal(next); }
+  if (next !== undefined) { void seekTimeline(next); reveal(next); }
 }
 export function selectSide(side: 'left' | 'right'): void {
   const ms = now(), chosen = openTracks().flatMap((t) => t.clips).filter((c) => (side === 'left' ? c.startMs < ms : clipEnd(c) > ms));

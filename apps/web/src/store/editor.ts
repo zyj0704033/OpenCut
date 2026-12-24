@@ -164,6 +164,8 @@ export function copySelection(): boolean {
 // ---------- 读取 ----------
 
 export const currentSequence = (state: EditorState = get()) => getSequence(state.draft, state.sequenceId)!;
+/** 当前时间线总时长。playbackStore.durationMs 在监看素材时是素材时长，时间线界面用这里的值 */
+export const timelineDuration = (state: EditorState = get()): number => sequenceDuration(currentSequence(state));
 export const selectedClips = (state: EditorState = get()): Clip[] => {
   const wanted = new Set(state.selectedClipIds);
   return wanted.size ? currentSequence(state).tracks.flatMap((t) => t.clips.filter((c) => wanted.has(c.id))) : [];

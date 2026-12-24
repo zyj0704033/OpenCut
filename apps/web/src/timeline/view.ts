@@ -2,7 +2,7 @@ import type { Asset, Clip, Track } from '@opencut/core';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { useShallow } from 'zustand/react/shallow';
-import { currentSequence, editorStore, playbackStore, uiStore } from '@/store';
+import { headTime, currentSequence, editorStore, uiStore, timelineDuration } from '@/store';
 import { HEAD_W, PAD, fitZoom, windowFor, zoomRange } from './geometry.ts';
 
 /** 时间线偏好，保存在浏览器，不进草稿 */
@@ -73,7 +73,7 @@ export function syncWindow(scrollLeft = dom.scroll?.scrollLeft ?? 0): void {
 }
 /** 以某时刻为锚点缩放：该时刻在屏幕上的位置不变。缺省锚定播放头，播放头不可见时锚定视口中央 */
 export function zoomTo(pxPerSecond: number, anchor?: { timeMs: number; clientX: number }): void {
-  const { durationMs, timeMs } = playbackStore.getState(), { min, max } = zoomRange(durationMs, laneWidth());
+  const durationMs = timelineDuration(), timeMs = headTime(), { min, max } = zoomRange(durationMs, laneWidth());
   const next = Math.min(max, Math.max(min, pxPerSecond)), scroll = dom.scroll;
   if (!scroll) { uiStore.getState().set({ pxPerSecond: next }); return; }
   const old = pxPerMs(), left = pending.scrollLeft ?? scroll.scrollLeft;
@@ -88,7 +88,7 @@ export const zoomBy = (factor: number): void => zoomTo(uiStore.getState().pxPerS
 export function zoomFit(): void {
   pending.scrollLeft = 0;
   syncWindow(0);
-  uiStore.getState().set({ pxPerSecond: fitZoom(playbackStore.getState().durationMs, laneWidth()) });
+  uiStore.getState().set({ pxPerSecond: fitZoom(timelineDuration(), laneWidth()) });
   if (dom.scroll) dom.scroll.scrollLeft = 0;
 }
 /** 滚动到让某时刻可见；已可见则不动 */

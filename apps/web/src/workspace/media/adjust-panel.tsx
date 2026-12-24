@@ -2,14 +2,14 @@ import { call, type Asset, type CommandCall } from '@opencut/core';
 import { Blend, Plus, SlidersHorizontal, Star, Trash2 } from 'lucide-react';
 import { beginDrag, insertItems } from '@/app/insert.ts';
 import { importFiles, pickFiles } from '@/app/import.ts';
-import { dispatch, dispatchAll, editorStore, playbackStore, selectClips, selectedClips, useEditor } from '@/store';
+import { dispatch, dispatchAll, editorStore, headTime, selectClips, selectedClips, useEditor } from '@/store';
 import { Button, openContextMenu, promptDialog, toast } from '@/ui';
 import { prefsStore, usePrefs, type ColorPreset } from '../state.ts';
 import css from './media.module.css';
 
 const target = () => selectedClips().filter((c) => 'color' in c).map((c) => c.id);
 function addAdjustment(): void {
-  const r = dispatch('add_adjustment_clip', { atMs: playbackStore.getState().timeMs, sequenceId: editorStore.getState().sequenceId });
+  const r = dispatch('add_adjustment_clip', { atMs: headTime(), sequenceId: editorStore.getState().sequenceId });
   if (r.ok) selectClips([r.result.clipId]);
 }
 const presetCalls = (clipIds: string[] | string, color: ColorPreset): CommandCall => {
@@ -20,7 +20,7 @@ const presetCalls = (clipIds: string[] | string, color: ColorPreset): CommandCal
 function applyPreset(name: string, color: ColorPreset): void {
   const ids = target();
   if (ids.length) { dispatchAll([presetCalls(ids, color)], { label: `套用预设：${name}` }); return; }
-  const r = dispatchAll([call('add_adjustment_clip', { atMs: playbackStore.getState().timeMs, sequenceId: editorStore.getState().sequenceId }), presetCalls('$0.clipId', color)], { label: `套用预设：${name}` });
+  const r = dispatchAll([call('add_adjustment_clip', { atMs: headTime(), sequenceId: editorStore.getState().sequenceId }), presetCalls('$0.clipId', color)], { label: `套用预设：${name}` });
   if (r.ok) selectClips([(r.results[0] as { clipId: string }).clipId]);
 }
 function Tile({ name, hint, icon, onAdd, onMenu, drag }: { name: string; hint: string; icon: React.ReactNode; onAdd(): void; onMenu?(e: React.MouseEvent): void; drag?(e: React.DragEvent): void }) {
@@ -34,7 +34,7 @@ export function AdjustPanel() {
   const assets = useEditor((s) => s.draft.assets), luts = Object.values(assets).filter((a) => a.type === 'lut'), presets = usePrefs((s) => s.colorPresets);
   const applyLut = (a: Asset) => {
     if (target().length) { insertItems([{ kind: 'asset', assetId: a.id }]); return; }
-    const r = dispatchAll([call('add_adjustment_clip', { atMs: playbackStore.getState().timeMs, sequenceId: editorStore.getState().sequenceId }), { name: 'set_color', params: { clipIds: ['$0.clipId'], lut: { assetId: a.id } } }], { label: `LUT：${a.name}` });
+    const r = dispatchAll([call('add_adjustment_clip', { atMs: headTime(), sequenceId: editorStore.getState().sequenceId }), { name: 'set_color', params: { clipIds: ['$0.clipId'], lut: { assetId: a.id } } }], { label: `LUT：${a.name}` });
     if (r.ok) selectClips([(r.results[0] as { clipId: string }).clipId]);
   };
   const importLut = () => void pickFiles({ accept: '.cube' }).then(importFiles).then((ids) => { if (ids.length) toast.success(`已导入 ${ids.length} 个 LUT`); });

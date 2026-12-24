@@ -1,5 +1,6 @@
 import { ROOT, type Clip, type Draft, type Sequence, type Track } from './schema/index.ts';
 import { clipEnd, formatSeconds } from './time.ts';
+import { getPropertyMeta } from './properties.ts';
 import { CLIP_LABELS, TRACK_LABELS } from './commands/context.ts';
 
 export interface DraftChange {
@@ -8,8 +9,10 @@ export interface DraftChange {
   id: string;
   /** 发生变化的字段路径（kind=changed） */
   fields: string[];
-  /** 一句话中文说明 */
+  /** 一句话说明，含准确的字段路径与取值，给模型和日志看 */
   text: string;
+  /** 给用户看的说明；与 text 相同时省略 */
+  summary?: string;
   sequenceId?: string;
 }
 
@@ -34,6 +37,27 @@ function read(value: unknown, path: string): unknown {
 function describe(before: unknown, after: unknown, fields: string[]): string {
   const show = (v: unknown) => { const s = v === undefined ? '无' : typeof v === 'object' ? JSON.stringify(v) : String(v); return s.length > 40 ? `${s.slice(0, 37)}…` : s; };
   return fields.slice(0, 6).map((f) => `${f} ${show(read(before, f))}→${show(read(after, f))}`).join('，') + (fields.length > 6 ? ` 等 ${fields.length} 项` : '');
+}
+
+/** 没有单独属性定义的字段，按所在部分归类 */
+const PARTS: [prefix: string, label: string][] = [
+  ['text.content', '文字内容'], ['text.template', '模板文字'], ['text', '文字样式'], ['caption', '字幕高亮'], ['keyframes', '关键帧'], ['speed', '变速'], ['reversed', '倒放'], ['freezeMs', '定格'], ['filter', '滤镜'], ['effects', '特效'],
+  ['animations', '动画'], ['transition', '转场'], ['mask', '蒙版'], ['chromaKey', '色度抠图'], ['cutout', '智能抠像'], ['color', '调色'], ['crop', '裁剪'], ['flip', '翻转'], ['background', '背景'], ['audio.voiceEffect', '变声'], ['audio', '声音'], ['transform', '位置大小'],
+  ['beatsMs', '节拍点'], ['assetId', '素材'], ['resourceId', '资源'], ['params', '参数'], ['linkId', '联动'], ['groupId', '编组'], ['source', '取用区间'],
+];
+function summarize(before: Clip, after: Clip, fields: readonly string[]): string {
+  const percent = (v: number) => `${Math.round(v * 100)}%`;
+  const out = fields.map((f) => {
+    const meta = getPropertyMeta(after, f), a = read(before, f), b = read(after, f);
+    if (meta?.type === 'number' && typeof a === 'number' && typeof b === 'number') {
+      const show = (v: number) => (meta.display === 'percent' || meta.display === 'volume' ? percent(v) : meta.display === 'ms' ? `${v / 1000} 秒` : meta.display === 'degree' ? `${Math.round(v)}°` : String(Math.round(v * 100) / 100));
+      return `${meta.label} ${show(a)} → ${show(b)}`;
+    }
+    if (meta?.type === 'boolean') return `${b ? '开启' : '关闭'}${meta.label}`;
+    if (f.startsWith('text.style') || !meta) return PARTS.find(([p]) => f === p || f.startsWith(`${p}.`))?.[1] ?? '其他参数';
+    return meta.label;
+  });
+  return [...new Set(out)].map((x) => (/[→开关]/.test(x) ? x : `修改${x}`)).join('，');
 }
 
 function diffSequence(sequenceId: string, before: Sequence, after: Sequence, out: DraftChange[]): void {
@@ -64,7 +88,8 @@ function diffSequence(sequenceId: string, before: Sequence, after: Sequence, out
     const rest = fields.filter((f) => !['trackId', 'startMs', 'durationMs', 'source.startMs', 'source.durationMs'].includes(f));
     if (rest.length) parts.push(describe(old.clip, clip, rest));
     if (!parts.length) parts.push(describe(old.clip, clip, fields));
-    out.push({ kind: 'changed', entity: 'clip', id, fields, sequenceId, text: `${label}：${parts.join('；')}` });
+    const text = `${label}：${parts.join('；')}`, plain = rest.length ? `${label}：${[...parts.slice(0, -1), summarize(old.clip, clip, rest)].join('；')}` : text;
+    out.push({ kind: 'changed', entity: 'clip', id, fields, sequenceId, text, ...(plain === text ? {} : { summary: plain }) });
   }
   for (const [id, { clip }] of oldClips) if (!newClips.has(id)) out.push({ kind: 'removed', entity: 'clip', id, fields: [], sequenceId, text: `删除${CLIP_LABELS[clip.type]} ${id}${clipName(clip)}，原 ${span(clip)}` });
   byId('marker', '标记', before.markers, after.markers, out, sequenceId);

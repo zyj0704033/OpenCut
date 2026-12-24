@@ -2,7 +2,7 @@ import { call } from '@opencut/core';
 import { Clipboard, Copy, Redo2, Scissors, Trash2, Undo2 } from 'lucide-react';
 import type { ActionDef } from '@/contracts';
 import {
-  clearSelection, copySelection, currentSequence, dispatch, dispatchAll, editor, editorStore, playbackStore, redo, selectClips, selectedClips, undo,
+  clearSelection, copySelection, currentSequence, dispatch, dispatchAll, editor, editorStore, headTime, redo, selectClips, selectedClips, undo,
 } from '@/store';
 
 const hasSelection = () => editorStore.getState().selectedClipIds.length > 0;
@@ -17,7 +17,7 @@ export const appActions: ActionDef[] = [
   { id: 'edit.paste', title: '粘贴', icon: Clipboard, keys: ['Mod+V'], group: '编辑', order: 12, placements: ['clipMenu', 'timelineMenu'], enabled: () => editorStore.getState().clipboard !== null,
     run: () => {
       const { clipboard, sequenceId } = editorStore.getState();
-      const r = dispatch('paste_clips', { clipboard: clipboard!, atMs: playbackStore.getState().timeMs, sequenceId });
+      const r = dispatch('paste_clips', { clipboard: clipboard!, atMs: headTime(), sequenceId });
       if (r.ok) selectClips(r.result.clipIds);
     } },
   { id: 'edit.duplicate', title: '创建副本', keys: ['Mod+D'], group: '编辑', order: 13, placements: ['clipMenu'], enabled: hasSelection,

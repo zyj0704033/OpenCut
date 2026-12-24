@@ -3,7 +3,7 @@ import { Fragment, memo } from 'react';
 import { actionsFor, getAction, runAction } from '@/app/registry.ts';
 import { formatKeys } from '@/app/shortcuts.ts';
 import type { ActionDef } from '@/contracts';
-import { useEditor, usePlayback, useUi } from '@/store';
+import { headTime, useEditor, usePlayback, useUi, timelineDuration } from '@/store';
 import { IconButton, Slider } from '@/ui';
 import { HEAD_W, zoomRange } from './geometry.ts';
 import { prefs, view, zoomTo } from './view.ts';
@@ -22,7 +22,7 @@ const buttons = (ids: readonly string[]) => ids.map((id) => getAction(id)).filte
 export const Toolbar = memo(function Toolbar() {
   // 动作的可用状态取决于这些数据；播放中每帧变化的时间只在落入不同片段时才需要更新，因此按剪切区间取样
   useEditor((s) => s.committed); useEditor((s) => s.selectedClipIds); useEditor((s) => s.selectedTransition); useEditor((s) => s.selectedKeyframes); useEditor((s) => s.history); useEditor((s) => s.sequenceId);
-  usePlayback((s) => (s.playing ? Math.floor(s.timeMs / 500) : s.timeMs));
+  usePlayback((s) => (s.playing ? Math.floor(s.timeMs / 500) : headTime(s)));
   useUi((s) => s.snapping); prefs(); view((s) => s.tool);
   const fixed = new Set([...TOOLS, ...EDIT, ...CLIP, ...MORE, ...TOGGLES]), extra = actionsFor('timelineToolbar').filter((a) => !fixed.has(a.id) && a.icon);
   const left = [TOOLS, EDIT, CLIP, MORE];
@@ -39,7 +39,7 @@ export const Toolbar = memo(function Toolbar() {
 });
 
 function Zoom() {
-  const px = useUi((s) => s.pxPerSecond), durationMs = usePlayback((s) => s.durationMs), width = view((s) => s.viewWidth) - HEAD_W, { min, max } = zoomRange(durationMs, width);
+  const px = useUi((s) => s.pxPerSecond), durationMs = useEditor(timelineDuration), width = view((s) => s.viewWidth) - HEAD_W, { min, max } = zoomRange(durationMs, width);
   const scale = { toPosition: (v: number) => Math.log(v / min) / Math.log(max / min), toValue: (p: number) => min * (max / min) ** p };
   const keysOf = (id: string) => { const k = getAction(id)?.keys?.[0]; return k ? formatKeys(k) : undefined; };
   return (

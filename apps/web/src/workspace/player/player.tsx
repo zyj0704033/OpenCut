@@ -123,7 +123,7 @@ export function Player() {
   const [area, setArea] = useState({ width: 0, height: 0 }), [fullscreen, setFullscreen] = useState(false), [idle, setIdle] = useState(false), [dropping, setDropping] = useState(false);
   const canvas = useEditor((s) => s.draft.canvas), monitor = useEditor((s) => s.monitor), asset = useEditor((s) => (s.monitor.kind === 'asset' ? s.draft.assets[s.monitor.assetId] : undefined));
   const empty = useEditor((s) => s.monitor.kind === 'timeline' && s.draft.tracks.every((t) => !t.clips.length));
-  const playing = usePlayback((s) => s.playing), durationMs = usePlayback((s) => s.durationMs), rate = usePlayback((s) => s.rate), buffering = usePlayback((s) => s.buffering);
+  const playing = usePlayback((s) => s.playing), durationMs = usePlayback((s) => s.durationMs), rate = usePlayback((s) => s.rate), buffering = usePlayback((s) => s.buffering), scrubbing = usePlayback((s) => s.scrubMs !== null);
   const zoom = useSession((s) => s.zoom), pan = useSession((s) => s.pan), grid = usePrefs((s) => s.guideGrid), safe = usePrefs((s) => s.safeArea), smooth = usePrefs((s) => s.smoothPreview);
 
   useEffect(() => {
@@ -219,7 +219,7 @@ export function Player() {
         <div ref={host} className={css.canvas} style={{ left: origin.x, top: origin.y, width, height }} />
         {grid && !fullscreen && <div className={css.grid} style={{ left: origin.x, top: origin.y, width, height }} />}
         {safe && !fullscreen && <div className={css.safe} style={{ left: origin.x, top: origin.y, width, height }}><i /><i /></div>}
-        {area.width > 0 && !fullscreen && <CanvasOverlay origin={origin} scale={scale} area={area} />}
+        {area.width > 0 && !fullscreen && <div style={scrubbing ? { visibility: 'hidden' } : undefined}><CanvasOverlay origin={origin} scale={scale} area={area} /></div>}
         {fullscreen && <div className={css.fullHit} onClick={() => controller().toggle()} onDoubleClick={toggleFullscreen} />}
         {empty && !dropping && <div className={css.hint}>把素材拖到时间线，开始剪辑</div>}
         {dropping && <div className={css.hint} data-drop>松开添加到时间线</div>}

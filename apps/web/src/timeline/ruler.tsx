@@ -1,8 +1,8 @@
 import { alignToFrame, call, formatTimecode, type Marker } from '@opencut/core';
 import { Flag, Palette, Trash2 } from 'lucide-react';
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { services } from '@/app/services.ts';
-import { cancelPreview, commitPreview, currentSequence, dispatch, editorStore, playbackStore, preview, useEditor, useUi } from '@/store';
+import { seekTimeline } from '@/app/seek.ts';
+import { cancelPreview, commitPreview, currentSequence, dispatch, editorStore, headTime, playbackStore, preview, useEditor, useUi } from '@/store';
 import { Button, Dialog, Field, Input, NumberField, TextArea, openContextMenu, openDialog } from '@/ui';
 import { startScrub } from './controller.ts';
 import { startDrag } from './drag.ts';
@@ -59,7 +59,7 @@ function MarkerFlag({ marker, x, width }: { marker: Marker; x: number; width: nu
       },
       onEnd() { commitPreview({ label: '移动标记' }); setView({ snapMs: null }); setBubble(null); },
       onCancel() { cancelPreview(); setView({ snapMs: null }); setBubble(null); },
-      onClick: () => void services().media.player.seek(marker.timeMs),
+      onClick: () => void seekTimeline(marker.timeMs),
     });
   };
   return (
@@ -104,7 +104,7 @@ function MarkerDialog({ marker, close }: { marker: Marker; close(): void }) {
 export function usePlayheadPosition(ref: React.RefObject<HTMLElement | null>): void {
   const px = useUi((s) => s.pxPerSecond) / 1000;
   useLayoutEffect(() => {
-    const paint = () => { if (ref.current) ref.current.style.transform = `translateX(${PAD + playbackStore.getState().timeMs * px}px)`; };
+    const paint = () => { if (ref.current) ref.current.style.transform = `translateX(${PAD + headTime() * px}px)`; };
     paint();
     return playbackStore.subscribe(paint);
   }, [px, ref]);
@@ -113,6 +113,6 @@ export function PlayheadHandle() {
   const ref = useRef<HTMLDivElement>(null);
   usePlayheadPosition(ref);
   const fps = useEditor((s) => s.draft.canvas.fps);
-  useEffect(() => { const paint = () => ref.current?.setAttribute('aria-valuetext', formatTimecode(playbackStore.getState().timeMs, fps)); paint(); return playbackStore.subscribe((s, p) => { if (!s.playing || !p.playing) paint(); }); }, [fps]);
+  useEffect(() => { const paint = () => ref.current?.setAttribute('aria-valuetext', formatTimecode(headTime(), fps)); paint(); return playbackStore.subscribe((s, p) => { if (!s.playing || !p.playing) paint(); }); }, [fps]);
   return <div ref={ref} className={css.headHandle} role="slider" aria-label="播放头" aria-valuenow={0} data-testid="playhead"><svg width="13" height="16" viewBox="0 0 13 16" aria-hidden><path d="M1 2a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 12 2v7.2a1.5 1.5 0 0 1-.5 1.1l-4 3.9a1.5 1.5 0 0 1-2 0l-4-3.9A1.5 1.5 0 0 1 1 9.200z" fill="#fff" /></svg></div>;
 }

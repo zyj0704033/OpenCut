@@ -1,10 +1,10 @@
-# 并行开发契约
+# 模块契约
 
 先读 [architecture.md](architecture.md)。本文规定六个区域各自拥有哪些文件、通过哪些接口相连。接口的准确签名以 TypeScript 文件为准，这里只说明分工、语义和约定。
 
 ## 1. 文件归属
 
-只改自己拥有的文件。需要别处改动时，不要动手，在结果里写明「哪个文件、要什么、为什么」。
+多人并行开发时只改自己拥有的文件；需要别处改动时，写明「哪个文件、要什么、为什么」，由整合者处理。
 
 | 区域 | 拥有 | 对外导出 |
 |---|---|---|
@@ -13,12 +13,12 @@
 | B 媒体 | `apps/web/src/engine/media/**`、`packages/core/src/catalog/builtin/audio.ts` | `createMediaEngine(deps)` |
 | C 时间线 | `apps/web/src/timeline/**` | `register(app)` |
 | D 工作区 | `apps/web/src/workspace/**` | `register(app)` |
-| E 内容库 | `apps/web/src/content/**`、`packages/core/src/catalog/builtin/content/**`、`apps/web/public/content/**` | `register(app)`、`createContentRenderer(deps)`、`resolveResource(id)` |
-| F 智能 | `apps/web/src/ai/**`、`apps/web/public/ai/**`、`packages/cli/**`（可选的 Node 入口） | `register(app)`、`createMatteProvider()` |
+| E 内容库 | `apps/web/src/content/**`、`packages/core/src/catalog/builtin/content/**`、`apps/web/public/content/**` | `register(app)`、`createContentRenderer(deps)`、`resolveResource(id)`、成片模板与示例工程 |
+| F 智能 | `apps/web/src/ai/**`、`apps/web/public/ai/**`、`packages/cli/**`（命令行与 MCP 服务） | `register(app)`、`createMatteProvider()` |
 
 每个区域的测试放在 `apps/web/test/<区域>/*.test.ts`（单元）和 `tests/e2e/<区域>/*.spec.ts`（浏览器），区域名为 `render media timeline workspace content ai`。
 
-导出的函数名、参数和文件路径（各区 `index.ts`）不可改名，`app/bootstrap.ts` 依赖它们。区内其他文件随意重组：现有代码是能跑通主流程的最小实现，可以整个替换。
+导出的函数名、参数和文件路径（各区 `index.ts`）不可改名，`app/bootstrap.ts` 依赖它们。区内其他文件可随意重组。
 
 **依赖**：装新包前确认许可宽松（MIT / BSD / Apache-2.0 / ISC / OFL；不用 GPL / LGPL / MPL），并加锁，避免同时改 `package.json`：
 `flock /tmp/claude-1100/opencut-npm.lock npm install -w apps/web <包名>`
@@ -63,7 +63,11 @@ timeline(C) workspace(D) content 面板(E) ai(F)
 
 **轨道**：数组从下到上为 音频轨 → 主轨 → 其余画面轨；时间线界面按倒序显示。同轨不重叠，主轨磁吸只作用于主时间线。
 
-**转场**挂在前一个片段的 `transition` 上，以剪切点为中心，不改变总时长。
+**转场**挂在前一个片段的 `transition` 上，以剪切点为中心，不改变总时长。主轨转场时，每个片段的画布背景随片段一起移动。
+
+**内置配乐与音效**：`add_clip` 的 `assetId` 可直接写 `music_…` / `sfx_…`，核心自动登记素材并带上时长与节拍。
+
+**拖动预览**：`preview()` 用 `quick` 试运行，跳过逐片段的完整校验；提交时仍会校验。同一批命令里被搬空的轨道自动清除，只有显式 `add_track` 的空轨道会保留。
 
 ### 新增资源
 
@@ -135,9 +139,11 @@ onUp:   commitPreview();        // 或 cancelPreview()
 
 签名见 `apps/web/src/contracts/{render,media,storage,slots}.ts`，注释即规格。补充语义：
 
-**取帧规则**（B）：取「显示时间戳 ≤ `sourceMs` + `FRAME_TOLERANCE_MS`」的最后一帧。`stream` 为片段 ID，同一素材的两个片段各自解码。帧在同一 `stream` 下一次请求前有效，A 收到即上传，不 close。`getFrame` 在任何情况下（包括流被 `retain` 释放）都必须结束。
+**取帧规则**（B）：取「显示时间戳 ≤ `sourceMs` + `FRAME_TOLERANCE_MS`」的最后一帧。`stream` 为片段 ID，同一素材的两个片段各自解码；同一片段在画面中出现多次（复合片段被复用）时为 `片段ID#n`，`retain` 只看 `#` 之前的部分；背景图片为 `background:素材ID`。帧在同一 `stream` 下一次请求前有效，A 收到即上传，不 close。`getFrame` 在任何情况下（包括流被 `retain` 释放）都必须结束。
 
 **画面片段处理顺序**（A）：取帧并转正 → 裁剪与旋转 → 翻转 → 色度抠图 → 智能抠像 → 调节 → LUT → 滤镜 → 片段特效 → 蒙版 → 动画与变换 → 不透明度 → 混合模式。特效、滤镜、调节轨作用于其下方已合成的整幅画面。`bypassLooks` 跳过调节、LUT、滤镜和所有特效。
+
+**裁剪旋转**：`crop.angle` 绕裁剪框中心旋转，仅在四角会露空时放大（`cropZoom`，由 `@/engine/render` 导出）。贴纸的翻转由 A 处理。
 
 **蒙版几何**（A 画，D 画手柄）：坐标系为裁剪后的片段画面，中心 (0,0)、边缘 ±0.5。先平移到 `(x, y)` 再按像素空间旋转 `rotation`。
 

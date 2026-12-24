@@ -1,7 +1,7 @@
 import { ArrowLeft, Check, Eye, RotateCcw } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { findClip, clipEnd } from '@opencut/core';
-import { services } from '@/app/services.ts';
+import { seekTimeline } from '@/app/seek.ts';
 import { cancelPreview, dispatchAll, editorStore, playbackStore, preview, useEditor } from '@/store';
 import { Button, Checkbox, Empty, IconButton, toast } from '@/ui';
 import { Notice, soundSegments, toTimeline, type FeatureContext } from '../features/common.ts';
@@ -53,7 +53,7 @@ export function SpeechEditor({ clipId }: { clipId: string }) {
     if (!d || !tokens) return;
     const [a, b] = [Math.min(d.from, d.to), Math.max(d.from, d.to)], ids = Array.from({ length: b - a + 1 }, (_, i) => a + i);
     toggle(ids, !ids.every((i) => removed.has(i)));
-    if (segment) void services().media.player.seek(Math.round(toTimeline(segment, tokens[a]!.startMs)));
+    if (segment) void seekTimeline(Math.round(toTimeline(segment, tokens[a]!.startMs)));
   };
   const inRange = (i: number) => range && i >= Math.min(range.from, range.to) && i <= Math.max(range.from, range.to);
   const total = cuts?.ranges.reduce((n, r) => n + r.endMs - r.startMs, 0) ?? 0;

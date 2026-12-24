@@ -44,7 +44,7 @@ describe('批量、试运行、撤销', () => {
     expect(r.ok && r.changes.map((c) => [c.kind, c.entity])).toEqual([['added', 'clip']]);
     t.run('add_clip', { assetId });
     const x = t.editor.dispatch('set_properties', { clipIds: [t.main()[0]!.id], properties: { 'transform.scale': 1.5 } });
-    expect(x.ok && x.changes[0]).toMatchObject({ fields: ['transform.scale'], text: expect.stringContaining('transform.scale 1→1.5') });
+    expect(x.ok && x.changes[0]).toMatchObject({ fields: ['transform.scale'], text: expect.stringContaining('transform.scale 1→1.5'), summary: expect.stringContaining('缩放 100% → 150%') });
   });
   it('mergeKey 合并连续微调', () => {
     let now = 0;

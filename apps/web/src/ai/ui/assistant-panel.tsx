@@ -77,7 +77,7 @@ function ProposalCard({ id, proposal: p }: { id: number; proposal: Proposal }) {
       <header><WandSparkles size={14} /><h3>{p.label}</h3>
         {p.status === 'pending' && <button type="button" className={css.eye} aria-pressed={previewing} onClick={() => showPreview(!previewing)}>{previewing ? <><Eye size={12} />预览中</> : <><EyeOff size={12} />原片</>}</button>}</header>
       <div className={css.counts}>{(['added', 'changed', 'removed'] as const).map((k) => count(k) > 0 && <span key={k} data-kind={k}>{KIND[k]} {count(k)}</span>)}</div>
-      <ul>{shown.map((c, i) => <li key={`${c.id}-${i}`} data-kind={c.kind}>{c.text}</li>)}</ul>
+      <ul>{shown.map((c, i) => <li key={`${c.id}-${i}`} data-kind={c.kind}>{c.summary ?? c.text}</li>)}</ul>
       {list.length > 4 && <button type="button" className={css.more} aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起' : `查看全部 ${list.length} 处变化`}</button>}
       {p.status === 'pending' && <footer><Button size="s" variant="ghost" disabled={running} onClick={discardProposal}>放弃</Button><Button size="s" variant="primary" icon={Check} disabled={running} onClick={applyProposal}>应用</Button></footer>}
       {p.status === 'applied' && <footer><span><Check size={12} />已应用</span><Button size="s" variant="ghost" icon={Undo2} onClick={() => void revertProposal(id)}>撤销此次修改</Button></footer>}
@@ -93,7 +93,8 @@ function Composer({ connected, running }: { connected: boolean; running: boolean
   const selected = useEditor((s) => s.selectedClipIds.length);
   const model = aiSettings((s) => s.connection.model);
   const focusAt = panelStore((s) => s.focusAt);
-  useEffect(() => { input.current?.focus(); }, [focusAt]);
+  // 只在用户主动打开面板时聚焦；随草稿一起恢复的面板不抢快捷键
+  useEffect(() => { if (!focusAt) return; input.current?.focus(); panelStore.setState({ focusAt: 0 }); }, [focusAt]);
   useLayoutEffect(() => { const el = input.current!; el.style.height = 'auto'; el.style.height = `${Math.min(160, el.scrollHeight)}px`; }, [text]);
   const submit = () => { if (!connected) { openAiSettings(); return; } if (running || !text.trim()) return; void send(text); setText(''); };
   return (

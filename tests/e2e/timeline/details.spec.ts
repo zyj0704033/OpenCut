@@ -191,8 +191,13 @@ test('缩放与定位：滚轮以指针为锚、适应窗口、标尺拖动、�
 
   // 悬停预览不改变播放头
   await page.mouse.move(await t.x(1000), y);
-  await expect(page.getByTestId('timeline-bubble').locator('canvas[data-ready]')).toBeVisible();
+  await expect(page.getByTestId('timeline-bubble')).toContainText('00:00:01');
   expect(await t.time()).toBe(5000);
+  // 画面在播放器中临时切到悬停处，移开后恢复
+  expect(await page.evaluate(() => window.opencut.stores.playback.getState().scrubMs)).toBeGreaterThan(900);
+  await page.mouse.move(700, 200);
+  expect(await page.evaluate(() => window.opencut.stores.playback.getState().scrubMs)).toBeNull();
+  await page.mouse.move(await t.x(1000), y);
   // 缩放移除了指针下的片段后，移到别处仍会收起
   await t.setZoom(1200); await page.mouse.move(700, 200);
   await expect(page.getByTestId('timeline-bubble')).toHaveCount(0);

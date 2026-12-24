@@ -43,6 +43,8 @@ export interface PlaybackController {
   toggle(): void;
   /** 定位（毫秒，自动对齐帧并限制在时长内）。返回画面已更新到该时刻（被更新的定位取代时也会 resolve） */
   seek(timeMs: number): Promise<void>;
+  /** 预览轴：不移动播放头，临时画出时间线某一刻；null 恢复。播放中或正在监看素材时忽略 */
+  scrub(timeMs: number | null): void;
   /** 前进/后退若干帧 */
   step(frames: number): void;
   /** 重画当前帧，例如字体或抠像结果就绪后 */

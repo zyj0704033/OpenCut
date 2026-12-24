@@ -2,11 +2,11 @@ import {
   CLIP_LABELS, alignToFrame, call, clipEnd, collectSnapPoints, contains, formatTimecode, isPictureClip, isTimedClip, nearestSnap, snapRange, catalog,
   type Clip, type RawCall, type Resource, type SnapPoint, type Track,
 } from '@opencut/core';
+import { seekTimeline } from '@/app/seek.ts';
 import { insertCalls, insertItems, type InsertItem, type InsertTarget } from '@/app/insert.ts';
-import { services } from '@/app/services.ts';
 import { isMac } from '@/app/shortcuts.ts';
 import {
-  cancelPreview, clearSelection, commitPreview, currentSequence, editorStore, enterCompound, playbackStore, preview, selectClips, selectKeyframes, selectTransition, uiStore,
+  cancelPreview, clearSelection, commitPreview, currentSequence, editorStore, enterCompound, headTime, preview, selectClips, selectKeyframes, selectTransition, uiStore,
   type KeyframeRef,
 } from '@/store';
 import { drags, startDrag, type DragPoint } from './drag.ts';
@@ -15,7 +15,7 @@ import { dropType, insertionY, layoutRows, levelToVolume, magnetIndex, resolveDr
 import { isMagneticTrack, split } from './edits.ts';
 import { pictureAt } from './media.ts';
 import { volumeLineY } from './paint.ts';
-import { committedTracks, dom, ghost, pxPerMs, setBubble, setView, timeAt, timeToX, view, yAt } from './view.ts';
+import { committedTracks, ghost, pxPerMs, setBubble, setView, timeAt, timeToX, view, yAt } from './view.ts';
 import { clipTitle } from './clip-view.tsx';
 
 type Press = { clientX: number; clientY: number; button: number; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; altKey: boolean; target: EventTarget | null };
@@ -23,7 +23,7 @@ type Press = { clientX: number; clientY: number; button: number; shiftKey: boole
 const SNAP_PX = 8;
 const fps = () => editorStore.getState().draft.canvas.fps;
 /** 按住 Ctrl/⌘ 拖动时临时反转吸附开关 */
-const snapsFor = (exclude: Iterable<string>, playhead = true): SnapPoint[] => collectSnapPoints(editorStore.getState().committed, { sequenceId: editorStore.getState().sequenceId, excludeClipIds: exclude, ...(playhead ? { playheadMs: playbackStore.getState().timeMs } : {}) });
+const snapsFor = (exclude: Iterable<string>, playhead = true): SnapPoint[] => collectSnapPoints(editorStore.getState().committed, { sequenceId: editorStore.getState().sequenceId, excludeClipIds: exclude, ...(playhead ? { playheadMs: headTime() } : {}) });
 const snapping = (p: Pick<DragPoint, 'mod'>) => uiStore.getState().snapping !== p.mod;
 
 let settleTimer = 0;
@@ -86,7 +86,7 @@ export function bladeTime(clientX: number, mod = false): number {
 export function startScrub(e: Press): void {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   if (e.button !== 0) return;
-  const player = services().media.player, seek = (ms: number) => { const end = playbackStore.getState().durationMs; void player.seek(Math.min(end, Math.max(0, ms))); };
+  const seek = (ms: number) => void seekTimeline(Math.max(0, ms));
   seek(timeAt(e.clientX));
   const points = snapsFor([], false);
   startDrag(e, {
@@ -121,7 +121,7 @@ function startMarquee(e: Press, clickClip?: string): void {
       if (clickClip) { selectClips([clickClip]); return; }
       if (add) return;
       clearSelection();
-      void services().media.player.seek(Math.max(0, timeAt(ev.clientX)));
+      void seekTimeline(Math.max(0, timeAt(ev.clientX)));
     },
   });
 }
@@ -295,7 +295,7 @@ function startKeys(e: Press, clip: Clip, ms: number): void {
     },
     onEnd() { commitPreview({ label: '移动关键帧' }); selectKeyframes(keys.map((k) => ({ ...k, timeMs: k.timeMs + shift }))); finish(); },
     onCancel() { cancel(); selectKeyframes(keys); },
-    onClick() { if (already && add) selectKeyframes(old.filter((k) => !(k.clipId === clip.id && k.timeMs === ms))); else { if (already) selectKeyframes(own); void services().media.player.seek(clip.startMs + ms); } },
+    onClick() { if (already && add) selectKeyframes(old.filter((k) => !(k.clipId === clip.id && k.timeMs === ms))); else { if (already) selectKeyframes(own); void seekTimeline(clip.startMs + ms); } },
   });
 }
 

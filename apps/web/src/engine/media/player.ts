@@ -129,6 +129,7 @@ export function createPlayer(deps: MediaDeps, library: MediaLibrary, audio: Audi
 
   const play = (): void => { if (!playbackStore.getState().playing) void begin(); };
   const begin = async (): Promise<void> => {
+    playbackStore.setState({ scrubMs: null });
     const state = playbackStore.getState();
     if (!state.durationMs) { playbackStore.setState({ playing: false }); return; }
     clearTimeout(resume); cancelAnimationFrame(loop);
@@ -195,18 +196,36 @@ export function createPlayer(deps: MediaDeps, library: MediaLibrary, audio: Audi
     clearTimeout(resume);
     if (active) stop();
     const at = alignToFrame(Math.min(Math.max(0, timeMs), durationMs), source().draft.canvas.fps);
-    playbackStore.setState({ timeMs: at });
+    playbackStore.setState({ timeMs: at, scrubMs: null });
     const done = paint(at), mine = epoch;
     // 播放中定位后接着播放；连续拖动时等停手再继续
     if (active) void done.then(() => { if (mine !== epoch || !playbackStore.getState().playing) return; clearTimeout(resume); resume = window.setTimeout(() => void begin(), 80); });
     return done;
   };
 
+  const scrub = (timeMs: number | null): void => {
+    const { playing: active, scrubMs, durationMs, timeMs: head } = playbackStore.getState();
+    if (timeMs === null) { if (scrubMs !== null) { playbackStore.setState({ scrubMs: null }); void paint(head); } return; }
+    if (active || editorStore.getState().monitor.kind !== 'timeline') return;
+    const at = alignToFrame(Math.min(Math.max(0, timeMs), Math.max(0, durationMs - 1)), source().draft.canvas.fps);
+    if (at === scrubMs) return;
+    playbackStore.setState({ scrubMs: at });
+    void paint(at);
+  };
+
   const reversedSeen = new WeakSet<Draft>();
   const unsubscribe = [
     editorStore.subscribe((s, p) => {
       if (s.draft === p.draft && s.monitor === p.monitor && s.sequenceId === p.sequenceId) return;
-      if (s.monitor !== p.monitor || s.sequenceId !== p.sequenceId || s.projectId !== p.projectId) { pause(); playbackStore.setState({ timeMs: 0 }); if (s.projectId !== p.projectId) frames?.retain(new Set()); }
+      if (s.monitor !== p.monitor || s.sequenceId !== p.sequenceId || s.projectId !== p.projectId) {
+        pause();
+        const fresh = s.projectId !== p.projectId || s.sequenceId !== p.sequenceId, { timeMs, parkedMs, durationMs } = playbackStore.getState(), head = parkedMs ?? timeMs;
+        // 看完素材回到时间线，播放头还在原处
+        if (s.monitor.kind === 'asset') playbackStore.setState({ timeMs: 0, parkedMs: fresh ? 0 : head });
+        else playbackStore.setState({ timeMs: fresh ? 0 : Math.min(head, durationMs), parkedMs: null });
+        if (s.projectId !== p.projectId) frames?.retain(new Set());
+      }
+      if (playbackStore.getState().scrubMs !== null) playbackStore.setState({ scrubMs: null });
       const now = source(), { playing: active, timeMs, durationMs } = playbackStore.getState();
       if (!s.previewing && !reversedSeen.has(s.draft)) { reversedSeen.add(s.draft); for (const c of collectVideo(s.draft, s.sequenceId)) if (c.reversed) { const a = s.draft.assets[c.assetId]; if (a) proxies.reversed(a); } }
       if (active && playing) { live?.update(now); return; }
@@ -220,7 +239,7 @@ export function createPlayer(deps: MediaDeps, library: MediaLibrary, audio: Audi
       if (s.rate !== p.rate && s.playing) void seek(s.timeMs);
     }),
   ];
-  const repaint = (): void => { if (!playbackStore.getState().playing) void paint(playbackStore.getState().timeMs); };
+  const repaint = (): void => { const { playing: active, scrubMs, timeMs } = playbackStore.getState(); if (!active) void paint(scrubMs ?? timeMs); };
   proxies.onReady = repaint;
 
   return {
@@ -241,6 +260,7 @@ export function createPlayer(deps: MediaDeps, library: MediaLibrary, audio: Audi
     play,
     pause,
     seek,
+    scrub,
     toggle: () => { if (playbackStore.getState().playing) pause(); else play(); },
     step(n) { pause(); const { fps } = source().draft.canvas; void seek(playbackStore.getState().timeMs + (n * 1000) / fps); },
     refresh: repaint,

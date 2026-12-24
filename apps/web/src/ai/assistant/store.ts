@@ -1,7 +1,7 @@
 import { DraftEditor, clipEnd, diffDrafts, findClip, formatSeconds, summarizeDraft, catalog, type Draft, type DraftChange } from '@opencut/core';
 import { create } from 'zustand';
-import { cancelPreview, dispatchAll, editor, editorStore, playbackStore, preview, selectClips } from '@/store';
-import { services } from '@/app/services.ts';
+import { seekTimeline } from '@/app/seek.ts';
+import { cancelPreview, dispatchAll, editor, editorStore, headTime, preview, selectClips } from '@/store';
 import { confirmDialog, toast } from '@/ui';
 import { isAbort } from '../jobs.ts';
 import { aiSettings } from '../settings.ts';
@@ -52,7 +52,7 @@ function context(draft: Draft): string {
   const last = history.entries[history.position - 1];
   return [
     '<草稿状态>', summarizeDraft(draft, { catalog, sequenceId, maxClipsPerTrack: 80 }),
-    `当前时间线：${sequenceId}；播放头：${Math.round(playbackStore.getState().timeMs)}ms；选中：${selectedClipIds.join(', ') || '无'}`,
+    `当前时间线：${sequenceId}；播放头：${Math.round(headTime())}ms；选中：${selectedClipIds.join(', ') || '无'}`,
     ...(last ? [`最近一次操作：${last.label}（${last.origin === 'ai' ? '助手' : '用户'}）`] : []),
     '</草稿状态>',
   ].join('\n');
@@ -190,6 +190,6 @@ export function revealClip(id: string): void {
   const { draft, sequenceId } = editorStore.getState(), found = findClip(draft, id);
   if (!found) { toast.info(`${id} 不在当前时间线上`); return; }
   if (found.sequenceId === sequenceId) selectClips([id]);
-  void services().media.player.seek(found.clip.startMs);
+  void seekTimeline(found.clip.startMs);
 }
 export const describeSpan = (id: string): string => { const f = findClip(editorStore.getState().draft, id); return f ? `${formatSeconds(f.clip.startMs)}–${formatSeconds(clipEnd(f.clip))}` : ''; };

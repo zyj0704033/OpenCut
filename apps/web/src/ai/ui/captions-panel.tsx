@@ -1,7 +1,7 @@
 import { Captions, FileInput, FileText, Languages, ListVideo, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { seekTimeline } from '@/app/seek.ts';
 import { dispatch, editorStore, selectClips, uiStore, useEditor, useSelectedClips } from '@/store';
-import { services } from '@/app/services.ts';
 import { pickFiles } from '@/app/import.ts';
 import { Button, Checkbox, Empty, Field, IconButton, Segmented, Select, TextArea, toast } from '@/ui';
 import type { CaptionHighlight } from '@opencut/core';
@@ -25,7 +25,7 @@ function editCaptions(clipId: string): void {
   if (!clip) return;
   selectClips([clipId]);
   uiStore.getState().set({ inspectorTab: 'captions' });
-  void services().media.player.seek(clip.startMs + 1);
+  void seekTimeline(clip.startMs + 1);
 }
 /** 导入字幕文件为一组可编辑字幕；拖入和按钮共用 */
 export async function importSubtitles(files: readonly File[]): Promise<void> {

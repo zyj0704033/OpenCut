@@ -1,6 +1,6 @@
 import { call, catalog, clipEnd, isPictureClip, isVisualClip, mainTrack, type Clip, type RawCall, type Resource, type RunResult } from '@opencut/core';
 import { create } from 'zustand';
-import { currentSequence, dispatchAll, editorStore, markRecent, playbackStore, selectClips, selectTransition, selectedClips } from '@/store';
+import { currentSequence, dispatchAll, editorStore, markRecent, headTime, selectClips, selectTransition, selectedClips } from '@/store';
 import { toast } from '@/ui/toast.tsx';
 
 /** 可以从面板拖出或点「+」添加的东西 */
@@ -27,7 +27,7 @@ export function beginDrag(e: React.DragEvent, items: InsertItem[], label: string
 export function insertCalls(items: readonly InsertItem[], target: InsertTarget = {}): RawCall[] | string {
   const { sequenceId, draft } = editorStore.getState();
   const place = {
-    sequenceId, atMs: target.atMs ?? playbackStore.getState().timeMs,
+    sequenceId, atMs: target.atMs ?? headTime(),
     ...(target.trackId ? { trackId: target.trackId } : {}), ...(target.newTrackIndex !== undefined ? { newTrackIndex: target.newTrackIndex } : {}),
   };
   const calls: RawCall[] = [];

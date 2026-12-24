@@ -138,10 +138,12 @@ export function normalize(draft: Draft, linkage: LinkageSnapshot | null, produce
   return fixTransitions(current, edit);
 }
 
-/** 整批命令之后执行：清掉被清空的轨道、无人引用的复合内容、落单的联动与编组标记 */
-export function cleanup(draft: Draft, before: Draft, produce: (draft: Draft, mutate: (ctx: CommandContext) => void) => Draft): Draft {
+/** 有内容的轨道 ID */
+export const usedTracks = (draft: Draft): string[] => allSequences(draft).flatMap(([, s]) => s.tracks.filter((t) => t.clips.length).map((t) => t.id));
+
+/** 整批命令之后执行：清掉曾有内容（hadClips）而被清空的轨道、无人引用的复合内容、落单的联动与编组标记 */
+export function cleanup(draft: Draft, before: Draft, hadClips: ReadonlySet<string>, produce: (draft: Draft, mutate: (ctx: CommandContext) => void) => Draft): Draft {
   if (draft.tracks === before.tracks && draft.compounds === before.compounds) return draft;
-  const hadClips = new Set(allSequences(before).flatMap(([, s]) => s.tracks.filter((t) => t.clips.length).map((t) => t.id)));
   const emptied = new Set(allSequences(draft).flatMap(([, s]) => s.tracks.filter((t) => !t.main && !t.clips.length && hadClips.has(t.id)).map((t) => t.id)));
   // 从主时间线出发标记仍被引用的复合内容
   const alive = new Set<string>();
