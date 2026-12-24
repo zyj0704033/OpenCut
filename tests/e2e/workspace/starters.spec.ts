@@ -80,10 +80,10 @@ test('模板占位：拖上去或选中后点「+」就换成自己的素材，�
   // 节奏不变
   expect(filled.map((c) => [c.startMs, c.durationMs])).toEqual(before.map((c) => [c.startMs, c.durationMs]));
 
-  const card = (await page.locator(`[data-asset="${ids[0]}"]`).boundingBox())!, to = (await page.locator(`[data-clip="${before[3]!.id}"]`).boundingBox())!;
+  const card = (await page.locator(`[data-asset="${ids[0]}"]`).boundingBox())!, to = (await page.locator(`[data-clip="${before[2]!.id}"]`).boundingBox())!;
   await page.mouse.move(card.x + 30, card.y + 30); await page.mouse.down();
   await page.mouse.move(to.x + to.width / 2 - 6, to.y + to.height / 2, { steps: 5 }); await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 3 });
   await expect(page.getByText(/^替换「/)).toBeVisible();
   await page.mouse.up();
-  await expect.poll(async () => (await main()).map((c) => c.assetId)).toEqual([ids[0], ids[1], before[2]!.assetId, ids[0]]);
+  await expect.poll(async () => (await main()).map((c) => c.assetId)).toEqual([ids[0], ids[1], ids[0], before[3]!.assetId]);
 });

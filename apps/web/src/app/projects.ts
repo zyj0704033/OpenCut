@@ -112,13 +112,18 @@ export async function openProject(id: string, startMs = 0): Promise<boolean> {
   if (!(await leaveDraft())) return false;
   const right = await ownDraft(id, askTakeover);
   if (right === 'refused') toast.error('另一个窗口里还有没保存成功的改动，请先到那边处理');
-  if (right !== 'ok') return false;
+  if (right !== 'ok') return giveUp();
   try {
     const draft = await services().projects.load(id);
     if (draft) { activate(draft, startMs); return true; }
     toast.error('草稿不存在或已被删除');
   } catch (error) { toast.error(error instanceof DraftLoadError ? error.message : '草稿打开失败'); }
+  return giveUp();
+}
+/** 没打开成：原来的草稿已保存并让出编辑权，不能留在界面上继续改 */
+async function giveUp(): Promise<false> {
   await releaseDraft();
+  if (editorStore.getState().projectId) await showHome();
   return false;
 }
 export async function createProject(options: { name?: string; ratio?: Canvas['ratio'] } = {}): Promise<boolean> {

@@ -1,4 +1,5 @@
-import { call } from '@opencut/core';
+import { call, catalog, createDraft, executeCommands } from '@opencut/core';
+import { packProject } from '../../../apps/web/src/workspace/lib/project-file.ts';
 import { expect, test } from '../../support/app.ts';
 
 test('同一草稿只在一个窗口里编辑：另一个窗口可以接手，这边先存好再退出', async ({ app, page, context }) => {
@@ -51,4 +52,27 @@ test('保存失败：提示并自动重试，离开前先问；浏览器后退�
   await page.locator('[data-project]').first().click();
   await page.getByTestId('preview-canvas').waitFor();
   expect(JSON.stringify(await app.draft())).toContain('还没保存');
+});
+
+test('导入的工程引用网络素材时先询问；不允许则一次也不访问', async ({ app, page }) => {
+  const asked: string[] = [];
+  await page.route('**/*', (route) => { const { hostname } = new URL(route.request().url()); if (hostname === '127.0.0.1') return route.continue(); asked.push(hostname); return route.abort(); });
+  const r = executeCommands(createDraft({ id: 'draft_remote', name: '别人的工程' }), [
+    call('add_asset', { type: 'image', name: '远程.png', source: { kind: 'url', url: 'https://tracker.example/a.png' }, width: 100, height: 100 }),
+    { name: 'add_clip', params: { assetId: '$0.assetId', durationMs: 2000 } },
+  ], catalog);
+  if (!r.ok) throw new Error(r.error.message);
+  const { blob } = await packProject(r.draft, null, async () => null);
+  await page.goto('/');
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: /导入工程文件/ }).click();
+  await (await chooser).setFiles({ name: '别人.opencut', mimeType: 'application/octet-stream', buffer: Buffer.from(await blob.arrayBuffer()) });
+  const ask = page.getByRole('dialog');
+  await expect(ask).toContainText('tracker.example');
+  await ask.getByRole('button', { name: '取消' }).click();
+  await page.getByTestId('preview-canvas').waitFor();
+  await app.seek(500);
+  const { assets, tracks } = await app.draft();
+  expect(Object.values(assets)[0]!.source.kind).toBe('file'); expect(tracks[0]!.clips).toHaveLength(1);
+  expect(asked).toEqual([]);
 });
