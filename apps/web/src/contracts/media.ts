@@ -128,7 +128,11 @@ export interface ExportResult {
   /** 实际采用的编码；音频优先 AAC，不可用时为 Opus */
   videoCodec: string | null; audioCodec: string | null;
 }
-export interface ExportCapabilities { formats: ExportOptions['format'][]; videoCodecs: ExportOptions['videoCodec'][]; maxHeight: number }
+export interface ExportCapabilities {
+  formats: ExportOptions['format'][]; videoCodecs: ExportOptions['videoCodec'][]; maxHeight: number;
+  /** 各容器中的声音会用什么编码。mp4 为 'opus' 说明浏览器不能编码 AAC，导出前应告知用户部分播放器没有声音 */
+  audioCodecs: { mp4: 'aac' | 'opus' | null; webm: 'opus' | null };
+}
 export interface Exporter {
   getCapabilities(): Promise<ExportCapabilities>;
   /** 失败抛 MediaError；取消时抛 AbortError */

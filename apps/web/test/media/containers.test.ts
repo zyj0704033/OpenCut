@@ -69,6 +69,11 @@ describe('解封装与 ffprobe 逐包一致', () => {
     expect(await open('vfr.mp4')).toMatchObject({ fps: 30 });
     expect((await open('counter.mkv')).fps).toBe(30);
   });
+  test('认不出的声音编码单独列出，画面照常；有另一条能用的音轨时改用它', async () => {
+    for (const f of ['ac3.mp4', 'ac3.mkv']) { ff('-i', source, '-t', '1', '-c:v', 'copy', '-c:a', 'ac3', at(f)); const info = (await openMedia(await openAsBlob(at(f))))!; expect(info).toMatchObject({ audio: null, unsupportedAudio: [f.endsWith('mkv') ? 'AC3' : 'AC-3'] }); expect(info.video!.packets.count).toBeGreaterThan(20); }
+    ff('-i', source, '-t', '1', '-map', '0:v', '-map', '0:a', '-map', '0:a', '-c:v', 'copy', '-c:a:0', 'ac3', '-c:a:1', 'aac', at('two.mov'));
+    expect((await openMedia(await openAsBlob(at('two.mov'))))!.audio!.codec).toBe('mp4a.40.2');
+  });
   test('损坏或无关文件返回 null，截断文件不抛错', async () => {
     expect(await openMedia(await openAsBlob(join(fixtures, 'broken.mp4')))).toBeNull();
     expect(await openMedia(await openAsBlob(join(fixtures, 'photo.jpg')))).toBeNull();

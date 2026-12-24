@@ -5,6 +5,8 @@ export interface Sink {
   /** 追加数据。返回的 Promise 用于限速：等它完成再继续产出 */
   append(data: Uint8Array<ArrayBuffer>): Promise<void>;
   readonly position: number;
+  /** 写入前确认放得下这么多字节 */
+  fits(bytes: number): Promise<boolean>;
   /** 改写已写过的位置 */
   patch(position: number, data: Uint8Array<ArrayBuffer>): Promise<void>;
   close(mimeType: string): Promise<Blob>;
@@ -25,6 +27,8 @@ export async function openDiskSink(folder = FOLDER, name: string = crypto.random
   const flush = () => { if (!size) return queue; const at = flushed, data = new Blob(pending); flushed += size; pending = []; size = 0; return write(at, data); };
   return {
     get position() { return position; },
+    // 浏览器报告的可用空间只是估计，试着占位才准确
+    fits: (bytes) => out.truncate(Math.ceil(bytes)).then(() => out.truncate(0)).then(() => true, (e: unknown) => !(e instanceof DOMException && e.name === 'QuotaExceededError')),
     append(data) { pending.push(data); size += data.length; position += data.length; return (size >= FLUSH ? flush() : Promise.resolve()).catch(quota); },
     async patch(at, data) { await flush().catch(quota); await write(at, data).catch(quota); },
     async close(mimeType) {
@@ -41,6 +45,7 @@ export function openMemorySink(): Sink {
   const reserve = (n: number) => { if (n > data.length) { const next = new Uint8Array(Math.max(n, data.length * 2)); next.set(data); data = next; } };
   return {
     get position() { return position; },
+    fits: async () => true,
     async append(chunk) { reserve(position + chunk.length); data.set(chunk, position); position += chunk.length; },
     async patch(at, chunk) { data.set(chunk, at); },
     close: async (mimeType) => new Blob([data.subarray(0, position)], { type: mimeType }),
@@ -51,7 +56,11 @@ export function openMemorySink(): Sink {
 export async function pruneExports(keep: number, olderThanMs = 0): Promise<void> {
   try {
     const dir = await open(FOLDER), files: { name: string; modified: number }[] = [];
-    for await (const [name, handle] of dir.entries()) if (handle.kind === 'file') files.push({ name, modified: (await (handle as FileSystemFileHandle).getFile()).lastModified });
+    for await (const [name, handle] of dir.entries()) if (handle.kind === 'file') {
+      const f = await (handle as FileSystemFileHandle).getFile();
+      // 中断的导出只留下空文件，直接清掉
+      if (f.size) files.push({ name, modified: f.lastModified }); else await dir.removeEntry(name).catch(() => undefined);
+    }
     files.sort((a, b) => b.modified - a.modified);
     // 正在写入的文件受浏览器锁保护，删除会失败并被忽略
     for (const f of files.slice(keep)) if (Date.now() - f.modified >= olderThanMs) await dir.removeEntry(f.name).catch(() => undefined);

@@ -8,6 +8,8 @@ import type { VideoIndex } from './stream.ts';
 const HEAVY_PIXELS = 1920 * 1088 * 1.1;
 /** 倒放要成段解码，关键帧间隔过长的素材也值得生成代理 */
 const LONG_GOP = 90;
+/** 前台安静这么久后才继续 */
+const IDLE = 800;
 
 /** 代理生成队列。只影响预览流畅度，导出始终使用原片。 */
 export class ProxyBuilder {
@@ -15,11 +17,12 @@ export class ProxyBuilder {
   private worker: Worker | null = null;
   private readonly requested = new Set<string>();
   private readonly outstanding = new Set<string>();
-  private paused = false;
+  private paused = false; private holds = 0; private timer: ReturnType<typeof setTimeout> | undefined;
   /** 有新的代理可用 */
   onReady: (() => void) | null = null;
   constructor(library: MediaLibrary) {
     this.library = library;
+    library.activity.onBusy(() => this.update());
     library.onVideo = (asset, index) => { if (index.track.codedWidth * index.track.codedHeight > HEAVY_PIXELS) this.request(asset, index); };
   }
   /** 时间线上倒放使用了该素材 */
@@ -29,6 +32,7 @@ export class ProxyBuilder {
     if (asset.source.kind !== 'file' || this.requested.has(key) || this.library.proxy(asset)) return;
     this.requested.add(key); this.outstanding.add(key);
     this.start().postMessage({ key, blob: index.blob });
+    this.update();
   }
   private start(): Worker {
     if (this.worker) return this.worker;
@@ -45,7 +49,15 @@ export class ProxyBuilder {
     if (this.paused) worker.postMessage({ pause: true });
     return worker;
   }
-  /** 播放、导出期间让出算力 */
-  pause(paused: boolean): void { if (paused === this.paused) return; this.paused = paused; this.worker?.postMessage({ pause: paused }); }
-  dispose(): void { this.worker?.terminate(); this.worker = null; }
+  /** 导出期间让出算力，返回恢复函数 */
+  hold(): () => void { this.holds++; this.update(); let held = true; return () => { if (held) { held = false; this.holds--; this.update(); } }; }
+  /** 正在取帧、播放、拖动时暂停，操作间隙才生成：高分辨率素材的解码很容易占满机器，首帧和定位会因此慢几十倍 */
+  private update(): void {
+    clearTimeout(this.timer);
+    if (!this.outstanding.size) return;
+    const rest = this.holds ? Infinity : IDLE - this.library.activity.quietFor, paused = rest > 0;
+    if (paused !== this.paused) { this.paused = paused; this.worker?.postMessage({ pause: paused }); }
+    if (paused && rest < Infinity) this.timer = setTimeout(() => this.update(), Math.max(20, rest));
+  }
+  dispose(): void { clearTimeout(this.timer); this.worker?.terminate(); this.worker = null; }
 }

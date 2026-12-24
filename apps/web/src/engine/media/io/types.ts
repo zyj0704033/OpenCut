@@ -31,6 +31,8 @@ export interface MediaInfo {
   audio: AudioTrack | null;
   /** 有但无法识别的编码，用于提示 */
   unsupported: string[];
+  /** 其中属于声音的 */
+  unsupportedAudio: string[];
 }
 
 export class PacketList {

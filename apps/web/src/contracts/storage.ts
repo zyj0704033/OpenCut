@@ -6,6 +6,8 @@ export interface AssetFiles {
   put(file: Blob, onProgress?: (ratio: number) => void): Promise<string>;
   /** 取素材的文件内容，覆盖 file / resource / url 三种来源；丢失返回 null */
   get(asset: Pick<Asset, 'source'>): Promise<Blob | null>;
+  /** 有文件写入时通知其 key；丢失的素材重新导入或链接后，各处据此恢复显示 */
+  onAdded?(listener: (key: string) => void): () => void;
   /** 内置资源（音乐、音效）的文件由 E 提供 */
   setResourceResolver(resolve: (resourceId: string) => Promise<Blob | null>): void;
 }

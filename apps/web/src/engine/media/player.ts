@@ -4,10 +4,12 @@ import {
 } from '@opencut/core';
 import type { FrameRequest, PlaybackController, RenderOptions, Renderer } from '@/contracts';
 import { editorStore, playbackStore } from '@/store';
+import { visibleScene } from '../render/visibility.ts';
 import type { AudioEngine } from './audio/client.ts';
 import type { MediaDeps } from './index.ts';
 import { LiveAudio } from './live-audio.ts';
 import { MediaFrameSource } from './video/frames.ts';
+import { PreviewQuality } from './quality.ts';
 import type { MediaLibrary } from './video/library.ts';
 import type { ProxyBuilder } from './video/proxy.ts';
 
@@ -15,6 +17,10 @@ import type { ProxyBuilder } from './video/proxy.ts';
 const LOOKAHEAD = 1500;
 /** 停下这么久后，用原片重画代理画面 */
 const SETTLE = 220;
+/** 精确画面这么久还没解出来，就先画最接近的一帧 */
+const SKETCH = 120;
+/** 同时打开的解码器超过这么多就收一收 */
+const MANY = 8;
 
 /** 监看单个素材时，临时搭一份只含该素材的草稿，走同一条播放链路 */
 function assetDraft(draft: Draft, assetId: string): Draft {
@@ -26,6 +32,8 @@ function assetDraft(draft: Draft, assetId: string): Draft {
 }
 const request = (l: SceneLayer): FrameRequest | null => ((l.clip.type === 'video' || l.clip.type === 'image') && l.asset ? { asset: l.asset, sourceMs: l.sourceMs, stream: l.clip.id } : null);
 
+/** 一次作画：时刻，以及等它完成的调用方 */
+interface Paint { timeMs: number; resolve: (() => void)[] }
 /** 每个视频片段首次出现的时刻与画面，含转场提前量 */
 interface Entry { atMs: number; endMs: number; request: FrameRequest }
 function entries(draft: Draft, sequenceId: string): Entry[] {
@@ -43,11 +51,17 @@ export function createPlayer(deps: MediaDeps, library: MediaLibrary, audio: Audi
   let canvas: HTMLCanvasElement | null = null, renderer: Renderer | null = null, frames: MediaFrameSource | null = null;
   let options: RenderOptions = {}, size = { width: 640, height: 360 };
   let context: AudioContext | null = null, master: GainNode | null = null, meters: [AnalyserNode, AnalyserNode] | null = null, live: LiveAudio | null = null;
-  let loop = 0, epoch = 0, settle = 0, resume = 0, idle = 0;
-  let wanted: { timeMs: number; resolve: (() => void)[] } | null = null, painting = false;
+  let loop = 0, epoch = 0, settle = 0, resume = 0, idle = 0, rush = 0, started = 0, refining = 0, target = -1, hurried = false;
+  let wanted: Paint | null = null, painting = false;
   let monitorCache: { asset: Asset; canvas: Draft['canvas']; result: Draft } | null = null;
   let plan: { draft: Draft; sequenceId: string; list: Entry[] } | null = null;
   let playing: { draft: Draft; sequenceId: string } | null = null;
+  const quality = new PreviewQuality();
+  /** 播放时可能低于 size，停下即恢复 */
+  const setScale = (scale: number): void => {
+    renderer?.resize(Math.max(2, size.width * scale), Math.max(2, size.height * scale));
+    if (playbackStore.getState().previewScale !== scale) playbackStore.setState({ previewScale: scale });
+  };
 
   const source = (): { draft: Draft; sequenceId: string } => {
     const s = editorStore.getState(), asset = s.monitor.kind === 'asset' ? s.draft.assets[s.monitor.assetId] : undefined;
@@ -63,31 +77,74 @@ export function createPlayer(deps: MediaDeps, library: MediaLibrary, audio: Audi
   /** 画指定时刻；上一帧未画完时只保留最新请求，拖动因此始终跟手 */
   const paint = (timeMs: number): Promise<void> => new Promise((resolve) => {
     wanted = { timeMs, resolve: [...(wanted?.resolve ?? []), resolve] };
-    clearTimeout(settle); clearTimeout(idle);
-    proxies.pause(true);
-    if (painting) return;
+    clearTimeout(settle); clearTimeout(idle); refining++;
+    if (painting) { hurry(); return; }
     painting = true;
     void (async () => {
       let last = 0;
       while (wanted) {
-        const job: { timeMs: number; resolve: (() => void)[] } = wanted;
+        const job: Paint = wanted;
         wanted = null; last = job.timeMs;
-        const { draft, sequenceId } = source();
+        const { draft, sequenceId } = source(), done = sketch(draft, sequenceId, job.timeMs);
+        started = performance.now(); target = job.timeMs; hurried = false;
         if (renderer) await renderer.render(draft, sequenceId, job.timeMs, options).catch((e: unknown) => console.error(e));
-        job.resolve.forEach((r) => r());
+        done();
+        // 快速拖过很多片段时，画完即关掉已经离开画面的解码器
+        if (frames && frames.open > MANY) tidy({ draft, sequenceId }, job.timeMs, 0);
+        // 中途放弃的位置画的是近似画面，等新位置画好才算完成
+        const next = wanted as Paint | null;
+        if (hurried && next) next.resolve.unshift(...job.resolve); else job.resolve.forEach((r) => r());
       }
       painting = false;
-      // 操作间隙才生成代理，不与拖动抢算力
-      idle = window.setTimeout(() => { if (!playbackStore.getState().playing) proxies.pause(false); }, 800);
-      // 停稳后换原片重画一次，静止画面始终是最高清晰度
-      if (frames?.useProxy && !playbackStore.getState().playing) settle = window.setTimeout(() => {
-        if (!frames || painting || playbackStore.getState().playing || !usesProxy(last)) return;
-        frames.useProxy = false;
-        void paint(last).finally(() => { if (frames) frames.useProxy = true; });
-      }, SETTLE);
+      // 停下后只留眼前这几路解码器，片段再多内存也不增长
+      idle = window.setTimeout(() => { if (!painting && !playbackStore.getState().playing) tidy(source(), last, LOOKAHEAD); }, 1500);
+      if (frames?.useProxy && !playbackStore.getState().playing) settle = window.setTimeout(() => void refine(last), SETTLE);
     })();
   });
-  const usesProxy = (timeMs: number): boolean => { const { draft, sequenceId } = source(); let any = false; forEachLayer(buildScene(draft, sequenceId, timeMs), (l) => { if (l.clip.type === 'video' && l.asset && library.proxy(l.asset)) any = true; }); return any; };
+  /** 停稳后换原片重画一次，静止画面始终是最高清晰度。原片先在一旁解好再画，期间又开始拖动也不受影响 */
+  const refine = async (timeMs: number): Promise<void> => {
+    const mine = refining, busy = () => mine !== refining || painting || playbackStore.getState().playing;
+    if (!frames || busy() || !usesProxy(timeMs)) return;
+    const { draft, sequenceId } = source(), ready: Promise<unknown>[] = [];
+    frames.useProxy = false;
+    forEachLayer(sceneAt(draft, sequenceId, timeMs), (l) => { const q = request(l); if (q) ready.push(frames!.getFrame(q)); });
+    frames.useProxy = true;
+    await Promise.all(ready);
+    if (!frames || busy()) return;
+    frames.useProxy = false;
+    await paint(timeMs).finally(() => { if (frames) frames.useProxy = true; });
+  };
+  /** 实际会画出来的图层：被完全盖住的不必等待 */
+  const sceneAt = (draft: Draft, sequenceId: string, timeMs: number) => visibleScene(buildScene(draft, sequenceId, timeMs), options.hiddenClipIds);
+  /** 高分辨率、关键帧稀疏的素材要解很多帧才到目标：等待期间逐步画出越来越接近的画面。返回停止函数 */
+  const sketch = (draft: Draft, sequenceId: string, timeMs: number): (() => void) => {
+    let timer = 0;
+    // 换原片重画时，代理画面已经准确，不能再退回近似的
+    if (!frames?.useProxy) return () => undefined;
+    const requests: FrameRequest[] = [];
+    let simple = true;
+    const draw = (): void => {
+      if (!renderer || !frames) return;
+      if (!requests.length) forEachLayer(sceneAt(draft, sequenceId, timeMs), (l) => { const r = request(l); if (r) requests.push(r); if ('cutout' in l.clip && l.clip.cutout) simple = false; });
+      // 抠像要逐帧计算，不为过渡画面浪费
+      if (!simple) return;
+      const began = performance.now();
+      if (requests.length && requests.every((r) => frames!.peekFrame(r))) {
+        renderer.renderNow(draft, sequenceId, timeMs, options);
+        // 读一个像素等显卡画完，才知道真实耗时；画得慢的机器上少画几张，把算力留给解码
+        renderer.readPixel(0, 0);
+      }
+      timer = window.setTimeout(draw, Math.max(SKETCH, (performance.now() - began) * 4));
+    };
+    timer = window.setTimeout(draw, SKETCH);
+    return () => clearTimeout(timer);
+  };
+  /** 又有新位置：正在等的旧位置若已拖得太久，用现有画面了结它 */
+  const hurry = (): void => {
+    clearTimeout(rush);
+    rush = window.setTimeout(() => { if (painting && wanted && wanted.timeMs !== target) { hurried = true; frames?.hurry(); } }, Math.max(0, SKETCH - (performance.now() - started)));
+  };
+  const usesProxy = (timeMs: number): boolean => { const { draft, sequenceId } = source(); let any = false; forEachLayer(sceneAt(draft, sequenceId, timeMs), (l) => { if (l.clip.type === 'video' && l.asset && library.proxy(l.asset)) any = true; }); return any; };
 
   /** 关闭用不到的解码器：保留当前画面、即将出现的片段 */
   const tidy = (now: { draft: Draft; sequenceId: string }, timeMs: number, ahead: number): void => {
@@ -99,6 +156,7 @@ export function createPlayer(deps: MediaDeps, library: MediaLibrary, audio: Audi
   };
   const stop = (): void => {
     epoch++; cancelAnimationFrame(loop); live?.stop(); playing = null;
+    setScale(1);
     if (context?.state === 'suspended') void context.resume();
   };
   const pause = (): void => {
@@ -136,7 +194,6 @@ export function createPlayer(deps: MediaDeps, library: MediaLibrary, audio: Audi
     const mine = ++epoch, fps = source().draft.canvas.fps, from = state.timeMs >= state.durationMs - 1000 / fps / 2 ? 0 : state.timeMs, { rate } = state;
     playbackStore.setState({ playing: true, timeMs: from });
     clearTimeout(settle);
-    proxies.pause(true);
     const ctx = await openContext(), now = source();
     if (mine !== epoch) return;
     // 画面与声音都就绪再走时间，开头不丢帧
@@ -149,7 +206,9 @@ export function createPlayer(deps: MediaDeps, library: MediaLibrary, audio: Audi
     // 音频设备不可用时退回系统时钟，画面照常播放
     const began = performance.now(), clock = ready && ctx.state === 'running' ? () => live!.now() : () => from + (performance.now() - began) * rate;
     if (source().draft !== now.draft) live!.update(source());
-    let shown = -1, complete = true, missingSince = 0, graceUntil = 0, tidied = 0, stalled = false;
+    let shown = -1, complete = true, missingSince = 0, graceUntil = 0, tidied = 0, stalled = false, drawnAt = 0;
+    quality.restart();
+    setScale(quality.scale);
     const tick = (): void => {
       if (mine !== epoch) return;
       loop = requestAnimationFrame(tick);
@@ -163,15 +222,18 @@ export function createPlayer(deps: MediaDeps, library: MediaLibrary, audio: Audi
         return;
       }
       const frame = msToFrame(timeMs, current.draft.canvas.fps), t = performance.now();
+      if (drawnAt && quality.report(t - drawnAt, 1000 / (current.draft.canvas.fps * rate), t)) setScale(quality.scale);
+      drawnAt = 0;
       if (renderer && (frame !== shown || !complete || current.draft !== playing?.draft)) {
         shown = frame; playing = current;
+        drawnAt = t;
         complete = renderer.renderNow(current.draft, current.sequenceId, timeMs, options);
         const loading: FrameRequest[] = [];
-        if (!complete) forEachLayer(buildScene(current.draft, current.sequenceId, timeMs), (l) => { const r = request(l); if (r && frames && !frames.peekFrame(r) && frames.isLoading(r)) loading.push(r); });
+        if (!complete) forEachLayer(sceneAt(current.draft, current.sequenceId, timeMs), (l) => { const r = request(l); if (r && frames && !frames.peekFrame(r) && frames.isLoading(r)) loading.push(r); });
         if (!loading.length) missingSince = 0; else missingSince ||= t;
         if (missingSince && t - missingSince > 120 && t > graceUntil && ctx.state === 'running') {
           // 画面还没解出来：连同声音一起暂停，避免黑屏播放。最多等 3 秒
-          stalled = true; missingSince = 0;
+          stalled = true; missingSince = 0; drawnAt = 0; quality.restart();
           playbackStore.setState({ buffering: true });
           void ctx.suspend().then(() => Promise.race([Promise.all(loading.map((r) => frames?.getFrame(r))), new Promise((r) => setTimeout(r, 3000))])).then(async () => {
             if (mine !== epoch) return;
@@ -214,8 +276,16 @@ export function createPlayer(deps: MediaDeps, library: MediaLibrary, audio: Audi
   };
 
   const reversedSeen = new WeakSet<Draft>();
+  let warmed: string | null = null;
   const unsubscribe = [
     editorStore.subscribe((s, p) => {
+      if (!s.projectId) warmed = null;
+      else if (s.draft !== p.draft && warmed !== s.projectId) {
+        warmed = s.projectId;
+        // 刚打开草稿：让后台工作停下，界面还在搭建时就开始读取开头的素材，第一帧更早出现
+        library.activity.touch();
+        for (const e of upcoming(source())) if (e.atMs < 1000) void library.video(e.request.asset);
+      }
       if (s.draft === p.draft && s.monitor === p.monitor && s.sequenceId === p.sequenceId) return;
       if (s.monitor !== p.monitor || s.sequenceId !== p.sequenceId || s.projectId !== p.projectId) {
         pause();
@@ -255,7 +325,7 @@ export function createPlayer(deps: MediaDeps, library: MediaLibrary, audio: Audi
     },
     setViewport(next) {
       if (next.width === size.width && next.height === size.height) return;
-      size = next; renderer?.resize(next.width, next.height); repaint();
+      size = next; setScale(playing ? quality.scale : 1); repaint();
     },
     play,
     pause,
@@ -267,7 +337,7 @@ export function createPlayer(deps: MediaDeps, library: MediaLibrary, audio: Audi
     setRenderOptions(next) { options = next; repaint(); },
     pickColor(x, y) {
       if (!renderer) return null;
-      const [r, g, b] = renderer.readPixel(Math.min(size.width - 1, x * size.width), Math.min(size.height - 1, y * size.height));
+      const { width, height } = renderer.canvas, [r, g, b] = renderer.readPixel(Math.min(width - 1, x * width), Math.min(height - 1, y * height));
       return `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
     },
     getLevels() {
@@ -275,6 +345,6 @@ export function createPlayer(deps: MediaDeps, library: MediaLibrary, audio: Audi
       const data = new Float32Array(1024), [left, right] = meters.map((m) => { m.getFloatTimeDomainData(data); let peak = 0; for (const v of data) peak = Math.max(peak, Math.abs(v)); return Math.min(1, peak); }) as [number, number];
       return { left, right };
     },
-    dispose() { unsubscribe.forEach((u) => u()); pause(); clearTimeout(settle); renderer?.dispose(); frames?.dispose(); void context?.close(); },
+    dispose() { unsubscribe.forEach((u) => u()); pause(); clearTimeout(settle); clearTimeout(idle); clearTimeout(rush); renderer?.dispose(); frames?.dispose(); void context?.close(); },
   };
 }

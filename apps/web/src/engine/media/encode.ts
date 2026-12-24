@@ -1,5 +1,6 @@
 import type { ExportOptions } from '@/contracts';
 import { RATE } from './audio/constants.ts';
+import type { MixOutput } from './audio/protocol.ts';
 import { av1Config, type AudioFormat, type EncodedPacket, type VideoFormat } from './io/mux.ts';
 
 type Codec = ExportOptions['videoCodec'];
@@ -68,34 +69,35 @@ export class VideoTrackEncoder {
 
 export type AudioChoice = { kind: 'aac' | 'opus'; config: AudioEncoderConfig };
 /** 音频优先 AAC，本机没有编码器时用 Opus */
-export async function chooseAudio(container: 'mp4' | 'webm', bitrate: number): Promise<AudioChoice | null> {
+export async function chooseAudio(container: 'mp4' | 'webm', bitrate: number, { sampleRate, channels }: MixOutput = { sampleRate: RATE, channels: 2 }): Promise<AudioChoice | null> {
   for (const [kind, codec] of [['aac', 'mp4a.40.2'], ['opus', 'opus']] as const) {
     if (container === 'webm' && kind === 'aac') continue;
-    for (const b of [bitrate, 192_000, 128_000]) {
-      const config: AudioEncoderConfig = { codec, sampleRate: RATE, numberOfChannels: 2, bitrate: b };
+    for (const b of [bitrate, ...[192_000, 128_000, 96_000, 64_000].filter((x) => x < bitrate)]) {
+      const config: AudioEncoderConfig = { codec, sampleRate, numberOfChannels: channels, bitrate: b };
       if ((await AudioEncoder.isConfigSupported(config).catch(() => null))?.supported) return { kind, config };
     }
   }
   return null;
 }
-const block = (channels: Float32Array[], at: number): AudioData => {
-  const n = channels[0]!.length, data = new Float32Array(n * 2);
-  data.set(channels[0]!); data.set(channels[1]!, n);
-  return new AudioData({ format: 'f32-planar', sampleRate: RATE, numberOfFrames: n, numberOfChannels: 2, timestamp: Math.round((at / RATE) * 1e6), data });
+const block = (channels: Float32Array[], at: number, sampleRate: number): AudioData => {
+  const n = channels[0]!.length, data = new Float32Array(n * channels.length);
+  channels.forEach((c, i) => data.set(c, n * i));
+  return new AudioData({ format: 'f32-planar', sampleRate, numberOfFrames: n, numberOfChannels: channels.length, timestamp: Math.round((at / sampleRate) * 1e6), data });
 };
-const opusHead = (): Uint8Array<ArrayBuffer> => new Uint8Array([0x4f, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64, 1, 2, 0x38, 1, 0x80, 0xbb, 0, 0, 0, 0, 0]);
+const opusHead = (channels: number): Uint8Array<ArrayBuffer> => new Uint8Array([0x4f, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64, 1, channels, 0x38, 1, 0x80, 0xbb, 0, 0, 0, 0, 0]);
 
 export class AudioTrackEncoder {
   private readonly encoder: AudioEncoder;
   private failure: Error | null = null;
-  private at = 0;
+  private at = 0; private readonly rate: number;
   constructor(choice: AudioChoice, onPacket: (packet: EncodedPacket) => void, onDescription?: (d: Uint8Array<ArrayBuffer>) => void) {
+    this.rate = choice.config.sampleRate;
     this.encoder = new AudioEncoder({
       output: (chunk, meta) => {
         if (meta?.decoderConfig?.description) onDescription?.(bytes(meta.decoderConfig.description));
         const data = new Uint8Array(chunk.byteLength);
         chunk.copyTo(data);
-        onPacket({ data, pts: chunk.timestamp, duration: chunk.duration ?? (choice.kind === 'aac' ? 1024 : 960) * (1e6 / RATE), key: true });
+        onPacket({ data, pts: chunk.timestamp, duration: chunk.duration ?? (choice.kind === 'aac' ? 1024 : 960) * (1e6 / this.rate), key: true });
       },
       error: (e) => { this.failure = e; },
     });
@@ -105,7 +107,7 @@ export class AudioTrackEncoder {
   get samples(): number { return this.at; }
   async encode(channels: Float32Array[]): Promise<void> {
     if (this.failure) throw this.failure;
-    const data = block(channels, this.at);
+    const data = block(channels, this.at, this.rate);
     this.at += channels[0]!.length;
     this.encoder.encode(data); data.close();
     while (this.encoder.encodeQueueSize > 20) { if (this.failure) throw this.failure; await new Promise<void>((r) => { const t = setTimeout(r, 1000); this.encoder.addEventListener('dequeue', () => { clearTimeout(t); r(); }, { once: true }); }); }
@@ -114,6 +116,8 @@ export class AudioTrackEncoder {
   close(): void { if (this.encoder.state !== 'closed') this.encoder.close(); }
 }
 
+/** AAC-LC 的 AudioSpecificConfig */
+const audioConfig = (sampleRate: number, channels: number): Uint8Array<ArrayBuffer> => { const bits = (2 << 11) | ((sampleRate === 44100 ? 4 : 3) << 7) | (channels << 3); return new Uint8Array([bits >> 8, bits & 255]); };
 const measured = new Map<string, Promise<AudioFormat>>();
 /**
  * 编码器会在开头塞入若干预热采样，数量因平台而异。编解码一小段脉冲实测出来，写入文件头由播放器扣除，
@@ -128,18 +132,18 @@ export function audioFormat(choice: AudioChoice): Promise<AudioFormat> {
 async function measure(choice: AudioChoice): Promise<AudioFormat> {
   const packets: EncodedPacket[] = [];
   let description: Uint8Array<ArrayBuffer> | null = null;
-  const encoder = new AudioTrackEncoder(choice, (p) => packets.push(p), (d) => { description = d; }), total = RATE / 2, mark = 9600;
+  const encoder = new AudioTrackEncoder(choice, (p) => packets.push(p), (d) => { description = d; }), { sampleRate, numberOfChannels: channels } = choice.config, total = sampleRate / 2, mark = 9600;
   // 短促的扫频脉冲：自相关尖锐，能准确定位
-  const pulse = Float32Array.from({ length: 480 }, (_, i) => 0.7 * Math.sin(2 * Math.PI * (600 + i * 6) * (i / RATE)) * Math.sin((Math.PI * i) / 480) ** 2), input = new Float32Array(total);
+  const pulse = Float32Array.from({ length: 480 }, (_, i) => 0.7 * Math.sin(2 * Math.PI * (600 + i * 6) * (i / sampleRate)) * Math.sin((Math.PI * i) / 480) ** 2), input = new Float32Array(total);
   input.set(pulse, mark);
-  for (let i = 0; i < total; i += 4800) { const b = input.slice(i, i + 4800); await encoder.encode([b, b]); }
+  for (let i = 0; i < total; i += 4800) { const b = input.slice(i, i + 4800); await encoder.encode(channels === 1 ? [b] : [b, b]); }
   await encoder.flush(); encoder.close();
-  const head = description ?? (choice.kind === 'opus' ? opusHead() : new Uint8Array([0x11, 0x90])), base = { codec: choice.kind, description: head, sampleRate: RATE, channels: 2 } as const;
+  const head = description ?? (choice.kind === 'opus' ? opusHead(channels) : audioConfig(sampleRate, channels)), base = { codec: choice.kind, description: head, sampleRate, channels };
   if (choice.kind === 'opus') return { ...base, priming: new DataView(head.buffer, head.byteOffset).getUint16(10, true) };
   const parts: Float32Array[] = [];
   let failed = false;
   const decoder = new AudioDecoder({ output: (d) => { const x = new Float32Array(d.numberOfFrames); d.copyTo(x, { planeIndex: 0, format: 'f32-planar' }); parts.push(x); d.close(); }, error: () => { failed = true; } });
-  decoder.configure({ codec: choice.config.codec, sampleRate: RATE, numberOfChannels: 2, description: head });
+  decoder.configure({ codec: choice.config.codec, sampleRate, numberOfChannels: channels, description: head });
   for (const p of packets) decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: Math.round(p.pts), data: p.data }));
   await decoder.flush().catch(() => { failed = true; });
   if (decoder.state !== 'closed') decoder.close();

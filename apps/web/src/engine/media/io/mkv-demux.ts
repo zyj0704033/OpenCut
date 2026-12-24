@@ -148,7 +148,7 @@ export async function demuxMatroska(blob: Blob): Promise<MediaInfo | null> {
   }
 
   let video: VideoTrack | null = null, audio: AudioTrack | null = null;
-  const unsupported: string[] = [];
+  const unsupported: string[] = [], unsupportedAudio: string[] = [];
   for (const t of tracks.values()) {
     if (!t.list.count || (t.type !== 1 && t.type !== 2)) continue;
     const packets = t.list.done(), p = t.private;
@@ -174,8 +174,8 @@ export async function demuxMatroska(blob: Blob): Promise<MediaInfo | null> {
       else if (t.codec === 'A_FLAC' && p) audio = { ...base, codec: 'flac' };
       else if (t.codec === 'A_MPEG/L3') audio = { ...base, codec: 'mp3', description: null };
       else if (t.codec.startsWith('A_PCM')) audio = { ...base, codec: 'pcm', description: null, pcm: { bits: t.bits as PcmFormat['bits'], float: t.codec.includes('FLOAT'), bigEndian: t.codec.endsWith('BIG'), unsigned: t.bits === 8 } };
-      else unsupported.push(t.codec.replace(/^A_/, ''));
+      else { const name = t.codec.replace(/^A_/, ''); unsupported.push(name); unsupportedAudio.push(name); }
     }
   }
-  return { container: 'matroska', video, audio, unsupported };
+  return { container: 'matroska', video, audio, unsupported, unsupportedAudio };
 }

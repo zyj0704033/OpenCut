@@ -4,7 +4,7 @@
 .welcome { margin: 14px; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; border-radius: var(--radius-l); border: 1.5px dashed var(--line-strong); color: var(--text-3); transition: border-color 0.15s, background 0.15s; }
 .welcome:hover { border-color: var(--accent); background: rgb(47 214 195 / 0.04); }
 .welcome > b { font-size: var(--font-l); font-weight: 600; color: var(--text-1); margin-top: 4px; }
-.welcome > small { font-size: var(--font-xs); color: var(--text-4); margin-top: 8px; }
+.welcome > small { font-size: var(--font-xs); color: var(--text-3); margin-top: 8px; }
 .welcomeIcon { width: 60px; height: 60px; border-radius: 18px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); transition: translate 0.2s var(--ease); }
 .welcome:hover .welcomeIcon { translate: 0 -3px; }
 .bar { display: flex; align-items: center; gap: 4px; padding: 10px 10px 8px 12px; flex: none; }
@@ -37,7 +37,7 @@
 .scrub { position: absolute; top: 0; bottom: 0; width: 1.5px; background: var(--accent); pointer-events: none; }
 .watching { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent); }
 .add { position: absolute; right: 5px; bottom: 5px; width: 21px; height: 21px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--text-on-accent); opacity: 0; scale: 0.8; transition: opacity 0.12s, scale 0.15s var(--ease); }
-.asset:hover .add, .add:focus-visible { opacity: 1; scale: 1; }
+.asset:hover .add, .add:focus-visible, .body[data-starting] .add { opacity: 1; scale: 1; }
 .add:hover { background: var(--accent-hover); }
 .add:active { scale: 0.9; }
 .body[data-view='list'] { grid-template-columns: 1fr; gap: 2px; }

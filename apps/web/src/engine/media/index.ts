@@ -14,7 +14,8 @@ import { ProxyBuilder } from './video/proxy.ts';
 export interface MediaDeps { files: AssetFiles; render: RenderEngine; content: ContentRenderer; mattes: MatteProvider; faces: FaceProvider }
 
 export function createMediaEngine(deps: MediaDeps): MediaEngine {
-  const library = new MediaLibrary(deps.files), audio = new AudioEngine(deps.files), proxies = new ProxyBuilder(library);
+  const library = new MediaLibrary(deps.files), audio = new AudioEngine(deps.files), proxies = new ProxyBuilder(library), player = createPlayer(deps, library, audio, proxies);
+  deps.files.onAdded?.((key) => { audio.forget(key); if (library.restored(key)) player.refresh(); });
   // 启动后空闲时清理：已删除素材的缓存、一天前的导出文件
   setTimeout(() => { void diskCache.prune(); void pruneExports(0, 24 * 3600_000); }, 15_000);
   return {
@@ -23,7 +24,7 @@ export function createMediaEngine(deps: MediaDeps): MediaEngine {
     decodeAudio: audio.decode,
     renderAudio: audio.render,
     camera: createCameraAnalyzer(),
-    player: createPlayer(deps, library, audio, proxies),
+    player,
     exporter: createExporter(deps, { library, audio, proxies }),
   };
 }

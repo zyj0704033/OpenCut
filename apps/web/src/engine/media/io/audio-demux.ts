@@ -1,7 +1,7 @@
 import { BlobReader, fourcc } from './reader.ts';
 import { PacketList, packetsEnd, type AudioTrack, type MediaInfo, type PcmFormat } from './types.ts';
 
-const asInfo = (container: MediaInfo['container'], audio: AudioTrack | null, unsupported: string[] = []): MediaInfo => ({ container, video: null, audio, unsupported });
+const asInfo = (container: MediaInfo['container'], audio: AudioTrack | null, unsupported: string[] = []): MediaInfo => ({ container, video: null, audio, unsupported, unsupportedAudio: unsupported });
 
 export async function demuxWav(blob: Blob): Promise<MediaInfo | null> {
   const reader = new BlobReader(blob, 1 << 16);

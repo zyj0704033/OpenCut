@@ -118,7 +118,9 @@ function parseEdits(view: View, trak: Box, movieScale: number, timescale: number
   return { shift: delay, limit: Infinity };
 }
 
-function readTables(view: View, stbl: Box, t: RawTrack): void {
+/** 数小时的素材有几十万个包，每忙十几毫秒就让一让，界面不卡 */
+const SLICE_MS = 12;
+async function readTables(view: View, stbl: Box, t: RawTrack): Promise<void> {
   const { v } = view, get = (n: string) => child(view, stbl, n);
   const stsz = get('stsz') ?? get('stz2'), stsc = get('stsc'), stco = get('stco') ?? get('co64'), stts = get('stts'), ctts = get('ctts'), stss = get('stss');
   if (!stsz || !stsc || !stco || !stts) return;
@@ -142,8 +144,10 @@ function readTables(view: View, stbl: Box, t: RawTrack): void {
   const sync = new Set<number>();
   if (stss) for (let i = 0, n = v.getUint32(stss.start + 4); i < n; i++) sync.add(v.getUint32(stss.start + 8 + i * 4) - 1);
   const signed = ctts && v.getUint8(ctts.start) === 1, offsets = ctts ? v.getUint32(ctts.start + 4) : 0;
+  let until = performance.now() + SLICE_MS;
   let run = 0, left = runs ? v.getUint32(stts.start + 8) : 0, dts = 0, off = 0, offLeft = offsets ? v.getUint32(ctts!.start + 8) : 0;
   for (let c = 0, g = 0, i = 0; c < chunks && i < total; c++) {
+    if ((c & 63) === 0 && performance.now() > until) { await new Promise((r) => setTimeout(r)); until = performance.now() + SLICE_MS; }
     while (g + 1 < groups && groupAt(g + 1, 0) <= c + 1) g++;
     let at = chunkAt(c);
     for (let k = groupAt(g, 1); k > 0 && i < total; k--, i++) {
@@ -210,7 +214,7 @@ export async function demuxMp4(blob: Blob): Promise<MediaInfo | null> {
   const reader = new BlobReader(blob, 1 << 16);
   const load = async (at: number, size: number): Promise<View> => { const d = (await reader.read(at, size)).slice(); return { d, v: new DataView(d.buffer) }; };
   const tracks = new Map<number, RawTrack>();
-  const unsupported: string[] = [];
+  const unsupported: string[] = [], unsupportedAudio: string[] = [];
   let fragments = false, found = false;
   for (let at = 0; at + 8 <= blob.size;) {
     const head = await load(at, 16);
@@ -236,8 +240,8 @@ export async function demuxMp4(blob: Blob): Promise<MediaInfo | null> {
         const rotation = (((Math.round(Math.atan2(b, a) / (Math.PI / 2)) * 90) % 360) + 360) % 360 as RawTrack['rotation'];
         const timescale = v.getUint32(mdhd.start + (v.getUint8(mdhd.start) === 1 ? 20 : 12)) || 1;
         const t: RawTrack = { id: v.getUint32(tkhd.start + (wide ? 20 : 12)), handler, timescale, rotation, entry: parseEntry(view, stsd), list: new PacketList(), decodeTime: 0, defaults: { duration: 0, size: 0, flags: 0 }, ...parseEdits(view, trak, movieScale, timescale) };
-        if (typeof t.entry === 'string') { unsupported.push(t.entry); continue; }
-        readTables(view, stbl, t);
+        if (typeof t.entry === 'string') { unsupported.push(t.entry); if (handler === 'soun') unsupportedAudio.push(t.entry); continue; }
+        await readTables(view, stbl, t);
         tracks.set(t.id, t);
       }
       const mvex = child(view, moov, 'mvex');
@@ -265,5 +269,5 @@ export async function demuxMp4(blob: Blob): Promise<MediaInfo | null> {
     }
     if (entry.audio && !audio) audio = { kind: 'audio', codec: entry.codec, description: entry.description, packets, durationMs, ...entry.audio };
   }
-  return { container: 'mp4', video, audio, unsupported };
+  return { container: 'mp4', video, audio, unsupported, unsupportedAudio };
 }

@@ -18,8 +18,10 @@ export interface PlaybackState {
   scrubMs: number | null;
   /** 监看素材期间，时间线播放头停留的位置；监看时间线时为 null */
   parkedMs: number | null;
+  /** 播放时预览的清晰度比例：1 为正常，机器吃力时自动降低，停下恢复 */
+  previewScale: number;
 }
-export const playbackStore = create<PlaybackState>(() => ({ timeMs: 0, playing: false, durationMs: 0, rate: 1, volume: 1, muted: false, loop: false, buffering: false, scrubMs: null, parkedMs: null }));
+export const playbackStore = create<PlaybackState>(() => ({ timeMs: 0, playing: false, durationMs: 0, rate: 1, volume: 1, muted: false, loop: false, buffering: false, scrubMs: null, parkedMs: null, previewScale: 1 }));
 /** 时间线播放头：监看素材时 timeMs 是素材时间，时间线上的操作都用这里的值 */
 export const headTime = ({ timeMs, parkedMs } = playbackStore.getState()): number => parkedMs ?? timeMs;
 export const usePlayback = playbackStore;

@@ -17,6 +17,8 @@ interface Job {
 }
 
 export function createAnalysis(library: MediaLibrary, audio: AudioEngine): Analysis {
+  // 丢失的文件回来后重画缩略图与波形
+  library.files.onAdded?.((key) => { for (const k of failed) if (k.startsWith(`${key}|`)) failed.delete(k); if (waves.get(key)?.wave === null) waves.delete(key); changed(); });
   const listeners = new Set<() => void>();
   let timer = 0;
   const changed = () => { if (!timer) timer = window.setTimeout(() => { timer = 0; listeners.forEach((l) => l()); }, 80); };
@@ -25,7 +27,7 @@ export function createAnalysis(library: MediaLibrary, audio: AudioEngine): Analy
   const images = new Map<string, { image: ImageBitmap; exact: boolean }>(), failed = new Set<string>();
   let bytes = 0, order = 0, working = false;
   const jobs = new Map<string, Job>();
-  const source = new MediaFrameSource(library, { ahead: 0, proxy: true });
+  const source = new MediaFrameSource(library, { ahead: 0, proxy: true, background: true });
   const store = (key: string, image: ImageBitmap, exact: boolean) => {
     const old = images.get(key);
     if (old) { bytes -= old.image.width * old.image.height * 4; images.delete(key); }
@@ -38,6 +40,7 @@ export function createAnalysis(library: MediaLibrary, audio: AudioEngine): Analy
     working = true;
     let last: Job | null = null;
     while (jobs.size) {
+      await library.activity.quiet();
       // 最近请求的素材优先（通常正在屏幕上）；同一素材按时间先后，顺序解码最省
       const all = [...jobs.values()], fresh = all.filter((j) => !j.refine), pool = fresh.length ? fresh : all, newest = pool.reduce((a, b) => (b.urgent > a.urgent ? b : a));
       const same = pool.filter((j) => sourceKey(j.asset) === sourceKey(newest.asset)).sort((a, b) => a.ms - b.ms), at = last ? Math.max(0, same.findIndex((j) => j.ms >= last!.ms)) : 0, job: Job = same[at]!;

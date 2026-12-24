@@ -23,12 +23,13 @@ export async function importFiles(files: readonly File[], options: { folder?: st
     importStore.setState((s) => ({ tasks: [...s.tasks, { id, name: file.name, ratio: 0 }] }));
     try {
       const { warning, ...info } = await media.probe(file, file.name);
-      if (warning) toast.info(`${file.name}：${warning}`, { durationMs: 6000 });
+      if (warning) toast.info(`${file.name}：${warning}`, { durationMs: 10_000 });
       const key = await store.put(file, update);
       calls.push(call('add_asset', { ...info, name: file.name, source: { kind: 'file', key }, folder: options.folder ?? '', addedAtMs: Date.now() }));
     } catch (error) {
-      failures.push(`${file.name}：${error instanceof MediaError ? error.message : error instanceof DOMException && error.name === 'QuotaExceededError' ? '磁盘空间不足' : '导入失败'}`);
-      if (!(error instanceof MediaError)) console.error(error);
+      const full = error instanceof DOMException && error.name === 'QuotaExceededError';
+      failures.push(`${file.name}：${error instanceof MediaError ? error.message : full ? '磁盘空间不足' : '导入失败'}`);
+      if (!full && !(error instanceof MediaError)) console.error(error);
     } finally {
       importStore.setState((s) => ({ tasks: s.tasks.filter((t) => t.id !== id) }));
     }

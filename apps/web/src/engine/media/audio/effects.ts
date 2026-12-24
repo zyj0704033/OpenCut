@@ -7,6 +7,8 @@ export interface VoiceEffect {
   /** 半音数，由变速环节一并完成 */
   pitch?(p: Params): number;
   create?(p: Params): Processor;
+  /** 输入停止后余音还要持续多久（毫秒）；没有余音的效果不写 */
+  tailMs?(p: Params): number;
 }
 
 // ---------- 基本单元 ----------
@@ -83,6 +85,12 @@ const echo = (ms: number, feedback: number, wet: number, tone = 4000, pingPong =
     }
   };
 };
+/** 余音低于此幅度（-54dB）便听不见 */
+const FADED = 0.002, MAX_TAIL = 8000;
+const decay = (loopMs: number, feedback: number, level = 1): number => (level <= FADED || feedback <= 0 ? (level <= FADED ? 0 : loopMs) : Math.min(MAX_TAIL, loopMs * (1 + Math.log(FADED / level) / Math.log(feedback))));
+const echoTail = (ms: number, feedback: number, wet: number): number => decay(ms, feedback, wet);
+/** 最长一路梳状滤波约 37ms 循环一次 */
+const reverbTail = (size: number, wet: number): number => decay(37, 0.7 + size * 0.28, wet);
 /** 八路梳状 + 四路全通的混响。size 0..1 决定空间大小与衰减，damp 为高频吸收 */
 function reverb(size: number, damp: number, wet: number): Processor {
   const combs = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617], passes = [556, 441, 341, 225], feedback = 0.7 + size * 0.28;
@@ -144,22 +152,22 @@ export const voiceEffects: Record<string, VoiceEffect> = {
   voice_boy: { pitch: (p) => -1 - 3 * power(p), create: (p) => filter(biquad('peak', 220, 0.9, 3 * power(p))) },
   voice_chipmunk: { pitch: (p) => 6 + 7 * power(p) },
   voice_monster: { pitch: (p) => -5 - 7 * power(p), create: (p) => chain(drive(0.25 * power(p)), blend(0.35 * power(p), modulatedDelay(18, 4, 0.7)), filter(biquad('lowshelf', 120, 0.7, 6))) },
-  voice_robot: { create: (p) => { const k = power(p), wave = oscillator(55); return chain(blend(k, eachSample((x, n) => x * wave(n) * 1.6)), echo(9, 0.55 * k, 0.6 * k, 9000)); } },
+  voice_robot: { create: (p) => { const k = power(p), wave = oscillator(55); return chain(blend(k, eachSample((x, n) => x * wave(n) * 1.6)), echo(9, 0.55 * k, 0.6 * k, 9000)); }, tailMs: (p) => echoTail(9, 0.55 * power(p), 0.6 * power(p)) },
   voice_electronic: { create: (p) => blend(0.35 + 0.65 * power(p), chain(vocoder(() => { const a = sawtooth(110), b = sawtooth(110.7), c = sawtooth(165); return (n) => a(n) + b(n) + c(n) * 0.7; }), boost(9))) },
   voice_whisper: { create: (p) => blend(0.4 + 0.6 * power(p), chain(vocoder(() => { const r = noise(3); return () => r(); }), boost(14))) },
   voice_telephone: { create: (p) => blend(0.3 + 0.7 * power(p), chain(filter(biquad('highpass', 400), biquad('highpass', 400), biquad('lowpass', 3000), biquad('lowpass', 3000)), drive(0.12), gain(1.1))) },
   voice_walkie: { create: (p) => { const hiss = noise(5); return blend(0.3 + 0.7 * power(p), chain(filter(biquad('highpass', 550), biquad('highpass', 550), biquad('lowpass', 2600), biquad('lowpass', 2600)), drive(0.5, 0.8), eachSample((x) => x + hiss() * 0.006))); } },
-  voice_megaphone: { create: (p) => blend(0.3 + 0.7 * power(p), chain(filter(biquad('highpass', 500), biquad('peak', 1600, 1.2, 9), biquad('lowpass', 4500)), drive(0.4, 0.9), echo(70, 0.25, 0.2))) },
+  voice_megaphone: { create: (p) => blend(0.3 + 0.7 * power(p), chain(filter(biquad('highpass', 500), biquad('peak', 1600, 1.2, 9), biquad('lowpass', 4500)), drive(0.4, 0.9), echo(70, 0.25, 0.2))), tailMs: (p) => echoTail(70, 0.25, 0.2) },
   voice_radio: { create: (p) => blend(0.3 + 0.7 * power(p), chain(filter(biquad('highpass', 250), biquad('peak', 1100, 0.8, 5), biquad('lowpass', 4200)), drive(0.15), crackle(9, 0.05 * power(p)))) },
   voice_vinyl: { create: (p) => chain(blend(power(p), modulatedDelay(6, 0.7, 0.55)), filter(biquad('highpass', 60), biquad('lowpass', 15000 - 8000 * power(p))), crackle(14, 0.09 * power(p))) },
-  voice_echo: { create: (p) => echo(num(p, 'timeMs', 320), 0.25 + 0.45 * power(p), 0.35 + 0.45 * power(p)) },
-  voice_valley: { create: (p) => chain(echo(520, 0.3 + 0.35 * power(p), 0.3 + 0.4 * power(p), 2600, true), reverb(0.75, 0.35, 0.35 * power(p))) },
-  voice_hall: { create: (p) => reverb(num(p, 'size', 0.7), 0.25, power(p)) },
-  voice_bathroom: { create: (p) => chain(reverb(0.3, 0.08, power(p)), filter(biquad('peak', 1900, 1, 3 * power(p)))) },
-  voice_ktv: { create: (p) => chain(filter(biquad('highshelf', 6000, 0.7, 2.5), biquad('lowshelf', 160, 0.7, 2)), echo(170, 0.32 * power(p), 0.32 * power(p), 5000), reverb(0.5, 0.3, 0.55 * power(p))) },
+  voice_echo: { create: (p) => echo(num(p, 'timeMs', 320), 0.25 + 0.45 * power(p), 0.35 + 0.45 * power(p)), tailMs: (p) => echoTail(num(p, 'timeMs', 320), 0.25 + 0.45 * power(p), 0.35 + 0.45 * power(p)) },
+  voice_valley: { create: (p) => chain(echo(520, 0.3 + 0.35 * power(p), 0.3 + 0.4 * power(p), 2600, true), reverb(0.75, 0.35, 0.35 * power(p))), tailMs: (p) => Math.max(echoTail(520, 0.3 + 0.35 * power(p), 0.3 + 0.4 * power(p)), reverbTail(0.75, power(p))) },
+  voice_hall: { create: (p) => reverb(num(p, 'size', 0.7), 0.25, power(p)), tailMs: (p) => reverbTail(num(p, 'size', 0.7), power(p)) },
+  voice_bathroom: { create: (p) => chain(reverb(0.3, 0.08, power(p)), filter(biquad('peak', 1900, 1, 3 * power(p)))), tailMs: (p) => reverbTail(0.3, power(p)) },
+  voice_ktv: { create: (p) => chain(filter(biquad('highshelf', 6000, 0.7, 2.5), biquad('lowshelf', 160, 0.7, 2)), echo(170, 0.32 * power(p), 0.32 * power(p), 5000), reverb(0.5, 0.3, 0.55 * power(p))), tailMs: (p) => reverbTail(0.5, power(p)) },
   voice_underwater: { create: (p) => chain(blend(0.6, modulatedDelay(9, 3 * power(p), 0.9, 1.2)), filter(biquad('lowpass', 1400 - 900 * power(p), 1.4), biquad('lowpass', 1800 - 900 * power(p))), gain(1.3)) },
   voice_tremble: { create: (p) => modulatedDelay(4, 1.6 * power(p), 6.2) },
   voice_chorus: { create: (p) => { const k = power(p); return chain(blend(0.45 * k, modulatedDelay(17, 3, 0.8, 1.6), 1 - 0.2 * k), blend(0.4 * k, modulatedDelay(26, 4, 0.53, 2.4), 1 - 0.1 * k)); } },
-  voice_surround: { create: (p) => chain(autoPan(num(p, 'speed', 0.15), 0.35 + 0.65 * power(p)), reverb(0.35, 0.4, 0.2 * power(p))) },
+  voice_surround: { create: (p) => chain(autoPan(num(p, 'speed', 0.15), 0.35 + 0.65 * power(p)), reverb(0.35, 0.4, 0.2 * power(p))), tailMs: (p) => reverbTail(0.35, 0.3 * power(p)) },
   voice_bass: { create: (p) => chain(filter(biquad('lowshelf', 130, 0.7, 4 + 9 * power(p))), gain(0.85)) },
 };

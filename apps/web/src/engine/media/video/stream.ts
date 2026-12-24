@@ -17,7 +17,9 @@ export class VideoIndex {
   constructor(blob: Blob, track: VideoTrack) {
     this.id = VideoIndex.next++; this.blob = blob; this.track = track;
     const { pts, key, count } = track.packets;
-    this.order = Uint32Array.from({ length: count }, (_, i) => i).sort((a, b) => pts[a]! - pts[b]! || a - b);
+    this.order = new Uint32Array(count);
+    // 显示顺序与解码顺序只差几个位置，插入排序几乎是线性的；数小时的素材也只需几毫秒
+    for (let i = 0; i < count; i++) { const t = pts[i]!; let k = i; while (k > 0 && pts[this.order[k - 1]!]! > t) { this.order[k] = this.order[k - 1]!; k--; } this.order[k] = i; }
     this.rank = new Uint32Array(count);
     this.times = new Float64Array(count);
     this.order.forEach((d, r) => { this.rank[d] = r; this.times[r] = pts[d]!; });
@@ -90,8 +92,14 @@ export class VideoStream {
     this.reverseSpan = Math.max(8, Math.min(48, Math.floor(REVERSE_BYTES / (index.track.codedWidth * index.track.codedHeight * 1.5))));
   }
 
+  /** 已解出的画面占用的内存 */
+  get bytes(): number { return this.frames.size * this.index.track.codedWidth * this.index.track.codedHeight * 1.5; }
+  /** 以现有最接近的帧结束等待，之后仍继续解码 */
+  hurry(): void { if (!this.frames.size) return; const { waiters } = this; this.waiters = []; for (const w of waiters) w.resolve(); }
   /** 想要的帧是否已经无法得到（文件损坏） */
-  get broken(): boolean { return this.failures > 3; }
+  get broken(): boolean { return this.unreadable || this.failures > 3; }
+  /** 使用期间文件被删除或无法读取，须重新打开素材 */
+  unreadable = false;
 
   private aim(rank: number): void {
     if (rank === this.want) return;
@@ -212,7 +220,8 @@ export class VideoStream {
     for (const p of this.pending) if (p < rank) { this.pending.delete(p); if (p >= first) this.lost.add(p); }
     const farthest = this.backward ? this.high : this.high + 24;
     // 解码跟不上播放时，追赶途中的帧虽已过时，仍比停在旧画面好
-    const catching = rank < this.low && !this.backward && rank > (this.best(this.want) ?? -1);
+    // 定位后从关键帧解起的途中同理：越来越接近目标的帧可供界面先行显示
+    const nearest = this.best(this.want), catching = rank < this.low && !this.backward && (nearest === null || this.want - rank < Math.abs(nearest - this.want));
     const wanted = catching || (rank >= this.low && rank <= farthest) || this.waiters.some((w) => w.rank === rank);
     // 开放式 GOP 中早于关键帧的前导帧缺少参考，画面不可用
     if (rank < first || !wanted || this.frames.has(rank) || this.closed) frame.close();
@@ -240,7 +249,9 @@ export class VideoStream {
         }
         // 离目标还远时多排一些，减少往返等待；中途的帧一出来就释放，不占内存
         if (decoder.decodeQueueSize >= (decode - this.cursor > this.burst ? this.burst : 4)) { await this.pause(); continue; }
-        const i = this.cursor++, { offset, size, key: isKey, duration } = index.track.packets, data = this.reader.peek(offset[i]!, size[i]!) ?? await this.reader.read(offset[i]!, size[i]!);
+        const i = this.cursor++, { offset, size, key: isKey, duration } = index.track.packets;
+        let data = this.reader.peek(offset[i]!, size[i]!);
+        try { data ??= await this.reader.read(offset[i]!, size[i]!); } catch (e) { console.warn('读取素材失败', e); this.unreadable = true; break; }
         // 读取期间可能已重新定位
         if (this.closed || decoder !== this.decoder || decoder.state !== 'configured' || i !== this.cursor - 1) continue;
         const rank = index.rank[i]!;

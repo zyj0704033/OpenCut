@@ -25,6 +25,7 @@ async function directory(): Promise<FileSystemDirectoryHandle> {
 export class OpfsAssetFiles implements AssetFiles {
   private resolver: ((id: string) => Promise<Blob | null>) | null = null;
   private readonly open = new Map<string, Promise<File | null>>();
+  private readonly listeners = new Set<(key: string) => void>();
 
   async put(file: Blob, onProgress?: (ratio: number) => void): Promise<string> {
     const key = await fingerprint(file);
@@ -46,6 +47,7 @@ export class OpfsAssetFiles implements AssetFiles {
     }
     this.open.delete(key);
     onProgress?.(1);
+    for (const l of this.listeners) l(key);
     return key;
   }
 
@@ -63,6 +65,7 @@ export class OpfsAssetFiles implements AssetFiles {
     return pending;
   }
 
+  onAdded(listener: (key: string) => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   setResourceResolver(resolve: (resourceId: string) => Promise<Blob | null>): void { this.resolver = resolve; }
 
   /** 删除不在 used 中、且不是刚写入的文件 */

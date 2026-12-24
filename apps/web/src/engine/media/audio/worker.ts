@@ -7,9 +7,9 @@ import { EnergyMeter } from './loudness.ts';
 import { Mixer } from './mixer.ts';
 import { Mp3Encoder } from './mp3.ts';
 import { BufferSound, PacketSound } from './pcm.ts';
-import { sourceKey, type AudioRequests, type FromWorker, type RequestName, type ToWorker } from './protocol.ts';
+import { sourceKey, type AudioRequests, type FromWorker, type MixOutput, type RequestName, type ToWorker } from './protocol.ts';
 import { interpolate, reach } from './resample.ts';
-import { StageSound, StretchStage, type Stage } from './stretch.ts';
+import { StageSound, StretchStage, VarispeedStage, type Stage } from './stretch.ts';
 
 const scope = self as unknown as { postMessage(m: FromWorker, transfer?: Transferable[]): void; onmessage: ((e: MessageEvent<ToWorker>) => void) | null };
 
@@ -21,8 +21,19 @@ const ask = <T,>(kind: 'file' | 'decode', asset: Asset) => new Promise<T>((resol
 
 interface Opened { sound: SoundReader; frames: number }
 const sounds = new Map<string, Promise<Opened | null>>();
+/** 整段解码的声音（内置配乐、FLAC 等）占用的字节，按最近使用排列。一分钟约 23MB，试听很多首时只留最近的 */
+const whole = new Map<string, number>();
+const WHOLE_BYTES = 192 << 20;
+function keep(key: string, bytes: number): void {
+  whole.delete(key); whole.set(key, bytes);
+  let total = 0;
+  for (const n of whole.values()) total += n;
+  // 正在混音的会话自己持有引用，不受影响
+  for (const [k, n] of whole) { if (total <= WHOLE_BYTES || k === key) break; whole.delete(k); sounds.delete(k); total -= n; }
+}
 function open(asset: Asset): Promise<Opened | null> {
-  const key = sourceKey(asset);
+  const key = sourceKey(asset), known = whole.get(key);
+  if (known !== undefined) keep(key, known);
   let p = sounds.get(key);
   if (!p) {
     p = (async () => {
@@ -33,9 +44,10 @@ function open(asset: Asset): Promise<Opened | null> {
       if (track && supported) return { sound: new PacketSound(blob, track), frames: Math.round((track.durationMs / 1000) * RATE) };
       if (info?.video && !track) return null;
       // 其余格式（FLAC、OGG 等）交给浏览器整段解码
-      const whole = await ask<PcmAudio | null>('decode', asset);
-      if (!whole) return null;
-      const sound = new BufferSound(whole.channels, whole.sampleRate);
+      const pcm = await ask<PcmAudio | null>('decode', asset);
+      if (!pcm) return null;
+      const sound = new BufferSound(pcm.channels, pcm.sampleRate);
+      keep(key, sound.length * 8);
       return { sound, frames: sound.length };
     })();
     sounds.set(key, p);
@@ -88,11 +100,18 @@ async function runAnalysis(asset: Asset, key: string): Promise<Analysis | null> 
 
 // ---------- 请求处理 ----------
 
-interface Session { stage: Stage; mixer: Mixer; mp3?: { encoder: Mp3Encoder; samples: number; bytes: number } }
+interface Session { stage: Stage; mixer: Mixer; output: MixOutput; mp3?: { encoder: Mp3Encoder; samples: number; bytes: number } }
 const sessions = new Map<number, Session>();
+/** 取声音，需要时合并成单声道 */
+async function take({ stage, output }: Session, frames: number): Promise<Float32Array<ArrayBuffer>[]> {
+  const [l, r] = await stage.pull(frames);
+  if (output.channels === 2) return [l, r];
+  for (let i = 0; i < frames; i++) l[i] = (l[i]! + r[i]!) / 2;
+  return [l];
+}
 let nextSession = 1;
 const handlers: { [K in RequestName]: (p: AudioRequests[K][0]) => Promise<AudioRequests[K][1]> } = {
-  async open({ draft, sequenceId, fromMs, rate }) {
+  async open({ draft, sequenceId, fromMs, rate, output = { sampleRate: RATE, channels: 2 } }) {
     // 变速曲线的换算表按冻结对象缓存
     for (const tracks of [draft.tracks, ...Object.values(draft.compounds).map((c) => c.tracks)]) for (const t of tracks) for (const c of t.clips) if ('speed' in c) Object.freeze(c.speed);
     const asset = (id: string) => draft.assets[id];
@@ -101,17 +120,19 @@ const handlers: { [K in RequestName]: (p: AudioRequests[K][0]) => Promise<AudioR
       energies: async (id) => { const a = asset(id); return a ? (await analyze(a).catch(() => null))?.energies ?? null : null; },
     });
     const from = Math.round(fromMs * PER_MS), id = nextSession++;
-    sessions.set(id, { mixer, stage: rate === 1 ? mixer : new StretchStage(new StageSound(mixer, from), (t) => from + t * rate, 0) });
+    const stage = rate !== 1 ? new StretchStage(new StageSound(mixer, from), (t) => from + t * rate, 0)
+      : output.sampleRate !== RATE ? new VarispeedStage(new StageSound(mixer, from), (t) => from + (t * RATE) / output.sampleRate, 0) : mixer;
+    sessions.set(id, { mixer, stage, output });
     return id;
   },
   async pull({ session, frames }) {
     const s = sessions.get(session);
-    return s ? await s.stage.pull(frames) : stereo(frames);
+    return s ? await take(s, frames) : stereo(frames);
   },
   async mp3({ session, frames, kbps }) {
     const s = sessions.get(session);
     if (!s) return { data: new Uint8Array(0), info: null };
-    const m = (s.mp3 ??= { encoder: new Mp3Encoder(kbps), samples: 0, bytes: 0 }), data = frames ? m.encoder.encode(...(await s.stage.pull(frames))) : m.encoder.finish();
+    const m = (s.mp3 ??= { encoder: new Mp3Encoder(kbps, s.output), samples: 0, bytes: 0 }), [left, right] = frames ? await take(s, frames) : [], data = left ? m.encoder.encode(left, right) : m.encoder.finish();
     m.samples += frames; m.bytes += data.length;
     return { data, info: frames ? null : m.encoder.info(m.samples, m.bytes) };
   },
@@ -132,6 +153,7 @@ const handlers: { [K in RequestName]: (p: AudioRequests[K][0]) => Promise<AudioR
     }
     return { sampleRate: rate, channels: out };
   },
+  async forget({ key }) { sounds.delete(key); whole.delete(key); analyses.delete(key); return null; },
   async analyze({ asset }) { return (await analyze(asset))?.wave ?? null; },
 };
 function resampleInto(source: Float32Array<ArrayBuffer>[] | Stereo, offset: number, step: number, n: number, out: Float32Array[], at: number): void {
@@ -147,7 +169,7 @@ scope.onmessage = ({ data }) => {
   const session = (params as { session?: number }).session, job = session === undefined ? run() : (chains.get(session) ?? Promise.resolve()).then(run, run);
   if (session !== undefined) { chains.set(session, job); if (name === 'close') void job.finally(() => chains.delete(session)); }
   job.then(
-    (value) => scope.postMessage({ id, value }, name === 'pull' ? (value as Stereo).map((c) => c.buffer) : name === 'decode' && value ? (value as PcmAudio).channels.map((c) => c.buffer) : []),
+    (value) => scope.postMessage({ id, value }, name === 'pull' ? (value as Float32Array<ArrayBuffer>[]).map((c) => c.buffer) : name === 'decode' && value ? (value as PcmAudio).channels.map((c) => c.buffer) : []),
     (error: unknown) => scope.postMessage({ id, error: error instanceof Error ? error.stack ?? error.message : String(error) }),
   );
 };

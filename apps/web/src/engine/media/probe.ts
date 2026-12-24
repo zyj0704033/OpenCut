@@ -1,12 +1,13 @@
 import { MediaError, type ProbedAsset } from '@/contracts';
-import { parseCube } from '@/engine/render/lut.ts';
+import { readCube } from '@/engine/render/lut.ts';
 import type { AudioTrack, VideoTrack } from './io/types.ts';
 import { openMedia } from './io/open.ts';
+import { BlobReader } from './io/reader.ts';
 import { loadImage } from './video/images.ts';
 import { VideoIndex, VideoStream } from './video/stream.ts';
 
 const FONTS = ['ttf', 'otf', 'woff', 'woff2'];
-const NAMES: [RegExp, string][] = [[/^hvc|^hev|HEVC/, 'HEVC (H.265)'], [/^avc/, 'H.264'], [/^av01/, 'AV1'], [/^vp09/, 'VP9'], [/^vp8/, 'VP8']];
+const NAMES: [RegExp, string][] = [[/^hvc|^hev|HEVC/, 'HEVC (H.265)'], [/^avc/, 'H.264'], [/^av01/, 'AV1'], [/^vp09/, 'VP9'], [/^vp8/, 'VP8'], [/^mp4a/, 'AAC'], [/^mp3/, 'MP3'], [/^opus/, 'Opus'], [/^flac/, 'FLAC']];
 const friendly = (codec: string) => NAMES.find(([r]) => r.test(codec))?.[1] ?? codec;
 
 async function checkVideo(blob: Blob, track: VideoTrack): Promise<void> {
@@ -17,10 +18,21 @@ async function checkVideo(blob: Blob, track: VideoTrack): Promise<void> {
   const stream = new VideoStream(index, { ahead: 0 });
   try { if (!(await stream.get(0))) throw new MediaError('视频已损坏，无法解码'); } finally { stream.close(); }
 }
-async function audioPlayable(track: AudioTrack): Promise<boolean> {
+async function audioPlayable(blob: Blob, track: AudioTrack): Promise<boolean> {
   if (track.pcm) return true;
-  const r = await AudioDecoder.isConfigSupported({ codec: track.codec, sampleRate: track.sampleRate, numberOfChannels: track.channels, ...(track.description ? { description: track.description } : {}) }).catch(() => null);
-  return r?.supported === true;
+  const config: AudioDecoderConfig = { codec: track.codec, sampleRate: track.sampleRate, numberOfChannels: track.channels, ...(track.description ? { description: track.description } : {}) };
+  if (!(await AudioDecoder.isConfigSupported(config).catch(() => null))?.supported) return false;
+  // Vorbis 由浏览器整段解码
+  if (track.codec === 'vorbis') return true;
+  // 声明的编码可能与实际内容不符，真正解几个包才算数
+  let failed = false, heard = 0;
+  const decoder = new AudioDecoder({ output: (d) => { heard++; d.close(); }, error: () => { failed = true; } }), reader = new BlobReader(blob, 1 << 16), { packets } = track;
+  try {
+    decoder.configure(config);
+    for (let i = 0; i < Math.min(8, packets.count) && !failed; i++) decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: Math.round(packets.pts[i]!), data: await reader.read(packets.offset[i]!, packets.size[i]!) }));
+    await decoder.flush();
+  } catch { failed = true; } finally { if (decoder.state !== 'closed') decoder.close(); }
+  return !failed && (heard > 0 || packets.count < 3);
 }
 
 /** 按文件内容识别类型；扩展名只用于 LUT 与字体 */
@@ -29,7 +41,8 @@ export async function probe(file: Blob, name: string): Promise<ProbedAsset> {
   const base: ProbedAsset = { type: 'image', mimeType: file.type, sizeBytes: file.size, durationMs: 0, width: 0, height: 0, fps: 0, hasAudio: false, codec: '' };
   if (!file.size) throw new MediaError('文件是空的');
   if (extension === 'cube') {
-    if (file.size > 64 << 20 || !parseCube(await file.text())) throw new MediaError('不是有效的 .cube 调色文件');
+    const lut = file.size > 64 << 20 ? { error: '文件太大' } : readCube(await file.text());
+    if ('error' in lut) throw new MediaError(`无效的 LUT：${lut.error}`);
     return { ...base, type: 'lut' };
   }
   if (FONTS.includes(extension)) return { ...base, type: 'font' };
@@ -38,12 +51,12 @@ export async function probe(file: Blob, name: string): Promise<ProbedAsset> {
   if (info?.video) {
     const { video, audio } = info;
     await checkVideo(file, video);
-    const hasAudio = audio !== null && (await audioPlayable(audio));
+    const hasAudio = audio !== null && (await audioPlayable(file, audio)), silent = hasAudio ? '' : audio ? friendly(audio.codec) : info.unsupportedAudio.join('、');
     // 时长以画面为准；录屏等声音明显更长的文件保留完整声音
     const durationMs = Math.round(hasAudio && audio.durationMs - video.durationMs > 500 ? audio.durationMs : video.durationMs);
-    return { ...base, type: 'video', mimeType: file.type || (info.container === 'matroska' ? 'video/x-matroska' : 'video/mp4'), durationMs: Math.max(1, durationMs), width: video.width, height: video.height, fps: video.fps, hasAudio, codec: video.codec, ...(audio && !hasAudio ? { warning: `浏览器无法解码它的 ${audio.codec} 声音，已只导入画面` } : {}) };
+    return { ...base, type: 'video', mimeType: file.type || (info.container === 'matroska' ? 'video/x-matroska' : 'video/mp4'), durationMs: Math.max(1, durationMs), width: video.width, height: video.height, fps: video.fps, hasAudio, codec: video.codec, ...(silent ? { warning: `浏览器无法解码它的 ${silent} 声音，只导入了画面。需要声音时，请先把文件的音频转换为 AAC` } : {}) };
   }
-  if (info?.audio && (await audioPlayable(info.audio))) return { ...base, type: 'audio', mimeType: file.type || 'audio/mpeg', durationMs: Math.max(1, Math.round(info.audio.durationMs)), hasAudio: true, codec: info.audio.codec };
+  if (info?.audio && (await audioPlayable(file, info.audio))) return { ...base, type: 'audio', mimeType: file.type || 'audio/mpeg', durationMs: Math.max(1, Math.round(info.audio.durationMs)), hasAudio: true, codec: info.audio.codec };
   if (info?.unsupported.length) throw new MediaError(`不支持 ${info.unsupported.join('、')} 编码，请先转换为 H.264 / AAC`);
 
   const image = await loadImage(file);

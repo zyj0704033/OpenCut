@@ -26,8 +26,10 @@ async function relink(asset: Asset): Promise<void> {
     const { media, files } = services(), info = await media.probe(file, file.name);
     if (info.type !== asset.type) { toast.error('文件类型与原素材不同'); return; }
     if (asset.durationMs && info.durationMs < asset.durationMs - 100) { toast.error('新文件比原素材短，无法替换'); return; }
-    dispatch('update_asset', { assetId: asset.id, source: { kind: 'file', key: await files.put(file) } }, { label: '重新链接素材' });
-  } catch (error) { toast.error(error instanceof Error ? error.message : '无法读取该文件'); }
+    const { mimeType, sizeBytes, width, height, fps, hasAudio, codec, warning } = info;
+    // 换成另一个版本（如更高分辨率）时，尺寸等参数随之更新
+    if (dispatch('update_asset', { assetId: asset.id, source: { kind: 'file', key: await files.put(file) }, info: { mimeType, sizeBytes, width, height, fps, hasAudio, codec } }, { label: '重新链接素材' }).ok) toast.success(warning ?? `已重新链接「${asset.name}」`);
+  } catch (error) { toast.error(error instanceof DOMException && error.name === 'QuotaExceededError' ? '磁盘空间不足，无法保存新文件' : error instanceof Error ? error.message : '无法读取该文件'); }
 }
 async function removeAssets(ids: readonly string[]): Promise<void> {
   const { draft } = editorStore.getState(), tracks = [...draft.tracks, ...Object.values(draft.compounds).flatMap((c) => c.tracks)];
@@ -117,7 +119,8 @@ function LocalAssets() {
     else if (e.key === 'Enter' && selected.length) { handled(); add(selected); }
     else if (e.key.toLowerCase() === 'a' && (e.metaKey || e.ctrlKey)) { handled(); setSelected(list.map((a) => a.id)); }
   };
-  const empty = !own.length && !tasks.length;
+  // 时间线还空着时，一直显示「+」，不必悬停才发现
+  const empty = !own.length && !tasks.length, starting = tracks.every((t) => !t.clips.length);
   return (
     <div className={css.local} data-testid="media-panel" onKeyDown={onKeyDown} data-dropping={dropping || undefined}
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDropping(true); } }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false); }}
@@ -139,7 +142,7 @@ function LocalAssets() {
             {folders.length > 0 && <i />}
             {folders.map((f) => <button key={f} type="button" aria-pressed={place === f} title={f} onClick={() => { setFolder(place === f ? null : f); setType('all'); }} onDragOver={(e) => e.preventDefault()}><Folder size={12} />{f}</button>)}
           </div>
-          <div ref={body} className={css.body} data-view={view} onPointerDown={startMarquee} role="listbox" aria-label="素材" aria-multiselectable>
+          <div ref={body} className={css.body} data-view={view} data-starting={starting || undefined} onPointerDown={startMarquee} role="listbox" aria-label="素材" aria-multiselectable>
             {tasks.map((t) => <div key={t.id} className={css.asset}><div className={css.thumb} data-task><span>{t.ratio > 0 ? `${Math.round(t.ratio * 100)}%` : '读取中'}</span><Progress value={t.ratio} /></div><p title={t.name}>{t.name}</p></div>)}
             {list.map((a) => <AssetCard key={a.id} asset={a} used={used.has(a.id)} selected={selected.includes(a.id)} watching={monitor.kind === 'asset' && monitor.assetId === a.id} onClick={click} onMenu={menu}
               onDrag={(e) => { const ids = selected.includes(a.id) ? list.filter((x) => selected.includes(x.id)).map((x) => x.id) : [a.id]; beginDrag(e, ids.map((assetId) => ({ kind: 'asset', assetId })), ids.length > 1 ? `${ids.length} 个素材` : a.name); }} />)}

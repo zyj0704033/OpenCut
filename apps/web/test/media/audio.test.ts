@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { catalog, call, createDraft, DraftEditor, type Asset, type RawCall } from '@opencut/core';
 import { describe, expect, test, vi } from 'vitest';
@@ -134,20 +134,94 @@ describe('混音', () => {
   });
 });
 
-test('MP3：ffmpeg 可解码，长度逐采样精确，位置无偏移，音质达标', async () => {
+describe('余音与转场', () => {
+  /** 一段声音放在时间线上，音源为 x */
+  const setup = (x: Float32Array<ArrayBuffer>, type: 'audio' | 'video' = 'audio') => {
+    const e = new DraftEditor(createDraft({ id: 'draft_test' })), must = (name: string, params: object) => { const r = e.run([{ name, params } as RawCall]); if (!r.ok) throw new Error(JSON.stringify(r.error)); return r.results[0] as Record<string, never>; };
+    const { assetId } = must('add_asset', { type, name: 'a', source: { kind: 'file', key: 'a' }, mimeType: '', sizeBytes: 1, durationMs: Math.round((x.length / RATE) * 1000), width: type === 'video' ? 640 : 0, height: type === 'video' ? 360 : 0, fps: type === 'video' ? 30 : 0, hasAudio: true, codec: '', folder: '', addedAtMs: 0 });
+    const mix = (fromMs: number, ms: number) => all(new Mixer(e.draft, 'root', fromMs, { sound: async () => new BufferSound([x], RATE), energies: async () => null }), ms * 48);
+    return { e, must, assetId: assetId as unknown as string, mix };
+  };
+  const effect = (clipId: string, resourceId: string, params: object = {}) => ({ clipIds: [clipId], resourceId, params });
+  const setEffect = (s: ReturnType<typeof setup>, clipId: string, resourceId: string, params: object = {}) => s.must('set_voice_effect', effect(clipId, resourceId, params));
+
+  test.each(['voice_echo', 'voice_valley', 'voice_hall', 'voice_bathroom', 'voice_ktv'])('%s 的余音在片段结束后自然衰减，不戛然而止', async (id) => {
+    const s = setup(tone(500, 6, 0.4)), clip = s.must('add_clip', { assetId: s.assetId, atMs: 0, sourceStartMs: 1000, durationMs: 1000 }).clipId as unknown as string;
+    const dry = await s.mix(0, 9500);
+    expect(rms(dry[0], 49000, 60000)).toBe(0);
+    setEffect(s, clip, id, { intensity: 0.8 });
+    const [wet] = await s.mix(0, 9500), level = (ms: number, span = 150) => rms(wet, ms * 48, (ms + span) * 48);
+    expect(level(1010)).toBeGreaterThan(level(700) * 0.02);
+    // 逐秒减弱，最终归零
+    expect(level(1000, 1000)).toBeGreaterThan(level(2500, 1000) * 1.5);
+    expect(level(9200)).toBe(0);
+    // 结束处及余音中没有跳变
+    let jump = 0;
+    for (let i = 900 * 48; i < 9000 * 48; i++) jump = Math.max(jump, Math.abs(wet[i - 1]! - 2 * wet[i]! + wet[i + 1]!));
+    expect(jump).toBeLessThan(0.02);
+  });
+  test('带混响的片段分割后与分割前一致；结尾淡出则没有余音；从余音中途开始播放与从头一致', async () => {
+    const x = tone(330, 8, 0.4), s = setup(x), clip = s.must('add_clip', { assetId: s.assetId, atMs: 0, sourceStartMs: 1000, durationMs: 3000 }).clipId as unknown as string;
+    setEffect(s, clip, 'voice_hall', { intensity: 0.8, size: 0.5 });
+    const whole = await s.mix(0, 6000), later = await s.mix(3400, 800), worst = (a: Float32Array, b: Float32Array, at: number) => a.reduce((m, v, i) => Math.max(m, Math.abs(v - b[at + i]!)), 0);
+    expect(rms(whole[0], 3400 * 48, 3500 * 48)).toBeGreaterThan(0.005);
+    expect(worst(later[0], whole[0], 3400 * 48)).toBeLessThan(0.002);
+    s.must('split_clips', { clipIds: [clip], atMs: 1500 });
+    const split = await s.mix(0, 6000);
+    expect(worst(split[0], whole[0], 0)).toBeLessThan(0.002);
+    const last = s.e.draft.tracks.flatMap((t) => t.clips).at(-1)!.id;
+    s.must('set_properties', { clipIds: [last], properties: { 'audio.fadeOutMs': 500 } });
+    expect(rms((await s.mix(3000, 500))[0], 200)).toBe(0);
+  });
+
+  const transition = (x: Float32Array<ArrayBuffer>, starts: [number, number], audioCrossfade = true) => {
+    const s = setup(x, 'video'), [a] = starts.map((sourceStartMs) => s.must('add_clip', { assetId: s.assetId, trackId: 'main', sourceStartMs, durationMs: 2000 }).clipId as unknown as string);
+    s.must('add_transition', { clipIds: [a!], resourceId: 'transition_dissolve', durationMs: 1000, audioCrossfade });
+    return s;
+  };
+  test('转场时两段原声等响度交叉淡化：总功率平稳、没有爆音，关闭后为直切', async () => {
+    // 前 6 秒 400Hz，之后 1000Hz，取自同一素材
+    const x = Float32Array.from({ length: 12 * RATE }, (_, i) => 0.4 * Math.sin((2 * Math.PI * (i < 6 * RATE ? 400 : 1000) * i) / RATE));
+    const [on] = await transition(x, [1000, 8000]).mix(0, 4000), [off] = await transition(x, [1000, 8000], false).mix(0, 4000);
+    const steady = rms(on, 500 * 48, 1000 * 48);
+    for (let ms = 1000; ms < 3000; ms += 50) expect(rms(on, ms * 48, (ms + 50) * 48) / steady, `${ms}ms`).toBeGreaterThan(0.93);
+    for (let ms = 1000; ms < 3000; ms += 50) expect(rms(on, ms * 48, (ms + 50) * 48) / steady, `${ms}ms`).toBeLessThan(1.07);
+    /** 某频率的幅度 */
+    const at = (y: Float32Array, hz: number, ms: number) => { let a = 0, b = 0; const n = 2400; for (let i = 0; i < n; i++) { const p = (2 * Math.PI * hz * i) / RATE, v = y[ms * 48 + i]!; a += v * Math.cos(p); b += v * Math.sin(p); } return (Math.hypot(a, b) * 2) / n; };
+    // 剪切点在 2 秒处，两侧各 0.5 秒里两种声音同时可闻
+    for (const ms of [1750, 2200]) { expect(at(on, 400, ms)).toBeGreaterThan(0.08); expect(at(on, 1000, ms)).toBeGreaterThan(0.08); }
+    expect(at(off, 1000, 1750)).toBeLessThan(0.005); expect(at(off, 400, 2200)).toBeLessThan(0.005);
+    let jump = 0;
+    for (let i = 1400 * 48; i < 2600 * 48; i++) jump = Math.max(jump, Math.abs(on[i - 1]! - 2 * on[i]! + on[i + 1]!));
+    expect(jump).toBeLessThan(0.4 * ((2 * Math.PI * 1000) / RATE) ** 2 * 1.2);
+  });
+  test('同一素材分割处加转场：交叉淡化与未分割的原声一致', async () => {
+    const x = tone(431, 10, 0.5), [y] = await transition(x, [1000, 3000]).mix(0, 4000);
+    let worst = 0;
+    // 开头 120 个采样为片段自身的淡入
+    for (let i = 120; i < y.length; i++) worst = Math.max(worst, Math.abs(y[i]! - x[48000 + i]!));
+    expect(worst).toBeLessThan(0.003);
+  });
+});
+
+test.each([[48000, 2], [44100, 2], [48000, 1], [44100, 1]] as const)('MP3 %i Hz %i 声道：ffmpeg 可解码，长度逐采样精确，位置无偏移，音质达标', async (sampleRate, channels) => {
   const run = (kbps: number, x: Float32Array<ArrayBuffer>, y: Float32Array<ArrayBuffer>) => {
-    const e = new Mp3Encoder(kbps), parts: Uint8Array[] = [];
+    const e = new Mp3Encoder(kbps, { sampleRate, channels }), parts: Uint8Array[] = [];
     for (let i = 0; i < x.length; i += 7000) parts.push(e.encode(x.slice(i, i + 7000), y.slice(i, i + 7000)));
     parts.push(e.finish());
     const file = Buffer.concat([e.info(x.length, parts.reduce((n, p) => n + p.length, 0)), ...parts]);
-    const b = execFileSync(ffmpeg, ['-v', 'error', '-i', '-', '-f', 'f32le', '-ac', '2', '-'], { input: file, maxBuffer: 1 << 28 }), all = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
-    expect(file.length % mp3FrameBytes(kbps)).toBe(0);
-    return [all.filter((_, i) => i % 2 === 0), all.filter((_, i) => i % 2 === 1)] as const;
+    const b = execFileSync(ffmpeg, ['-v', 'error', '-i', '-', '-f', 'f32le', '-'], { input: file, maxBuffer: 1 << 28 }), log = spawnSync(ffmpeg, ['-hide_banner', '-i', '-'], { input: file }).stderr.toString(), all = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+    expect(log).toContain(`${sampleRate} Hz, ${channels === 1 ? 'mono' : 'stereo'}`);
+    // 固定码率：平均每帧大小准确
+    const frames = file.length / ((kbps * 144_000) / sampleRate);
+    expect(Math.abs(frames - Math.round(frames))).toBeLessThan(0.01);
+    if (sampleRate === 48000) expect(file.length % mp3FrameBytes(kbps)).toBe(0);
+    return channels === 1 ? [all, all] as const : [all.filter((_, i) => i % 2 === 0), all.filter((_, i) => i % 2 === 1)] as const;
   };
   const snr = (a: Float32Array, b: Float32Array) => { let p = 0, e = 0; for (let i = 2000; i < a.length - 2000; i++) { p += a[i]! ** 2; e += (a[i]! - b[i]!) ** 2; } return 10 * Math.log10(p / e); };
   const x = beeps(2).slice(0, 90001), y = tone(330, 2).slice(0, 90001), [l, r] = run(192, x, y);
   expect([l.length, r.length]).toEqual([90001, 90001]);
-  expect(Math.min(snr(x, l), snr(y, r))).toBeGreaterThan(30);
+  expect(Math.min(snr(x, l), channels === 2 ? snr(y, r) : Infinity)).toBeGreaterThan(30);
   // 密集和弦在最低码率下仍可用
   const chord = Float32Array.from({ length: 48000 }, (_, i) => 0.1 * [220, 277, 330, 880, 2500, 7000].reduce((s, f) => s + Math.sin((2 * Math.PI * f * i) / RATE), 0));
   expect(snr(chord, run(128, chord, chord)[0])).toBeGreaterThan(25);

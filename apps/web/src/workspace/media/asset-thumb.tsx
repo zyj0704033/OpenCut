@@ -14,7 +14,9 @@ export function useMissing(asset: Asset): boolean {
     let check = missing.get(key);
     if (!check) { check = services().files.get(asset).then((f) => f === null); missing.set(key, check); void check.then((v) => { if (v) missing.delete(key); }); }
     void check.then((v) => { if (live) setLost(v); });
-    return () => { live = false; };
+    // 用同一个文件重新链接时来源不变，由写入通知得知文件已回来
+    const { source } = asset, off = services().files.onAdded?.((k) => { if (k === source.key) { missing.delete(key); if (live) setLost(false); } });
+    return () => { live = false; off?.(); };
   }, [key]);
   return lost;
 }

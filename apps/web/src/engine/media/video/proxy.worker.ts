@@ -16,7 +16,7 @@ async function build(key: string, blob: Blob): Promise<boolean> {
   let config: VideoEncoderConfig | null = null;
   for (const codec of ['avc1.640033', 'avc1.4d0033', 'avc1.42e033']) { const c: VideoEncoderConfig = { codec, width, height, bitrate, latencyMode: 'realtime' }; if ((await VideoEncoder.isConfigSupported(c)).supported) { config = c; break; } }
   if (!config) return false;
-  const sink = await diskCache.sink('proxy', key), stream = new VideoStream(index, { ahead: 8 }), canvas = new OffscreenCanvas(width, height), g = canvas.getContext('2d', { alpha: false })!;
+  const sink = await diskCache.sink('proxy', key), stream = new VideoStream(index, { ahead: 4 }), canvas = new OffscreenCanvas(width, height), g = canvas.getContext('2d', { alpha: false })!;
   let done = false, muxer: Mp4Muxer | null = null, writing: Promise<void> = Promise.resolve(), failure: unknown = null;
   const encoder = new VideoEncoder({
     output: (chunk, meta) => {

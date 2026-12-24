@@ -37,17 +37,19 @@ async function animated(blob: Blob, type: string): Promise<ImageSet | null> {
   } finally { decoder.close(); }
 }
 
-export async function loadImage(blob: Blob): Promise<ImageSet | null> {
+/** svg：矢量图要借助页面栅格化，在线程里使用时由外部代办 */
+export async function loadImage(blob: Blob, svg: (blob: Blob) => Promise<ImageBitmap | null> = loadSvg): Promise<ImageSet | null> {
   const head = new Uint8Array(await blob.slice(0, 16).arrayBuffer()), type = TYPES.find(([, test]) => test(head))?.[0];
   if (type) { const set = await animated(blob, type).catch(() => null); if (set) return set; }
   let source: ImageBitmap | null = await createImageBitmap(blob).catch(() => null);
-  if (!source && typeof document !== 'undefined' && (blob.type.includes('svg') || /^\s*(<\?xml|<svg|<!--)/.test(await blob.slice(0, 256).text()))) source = await loadSvg(blob);
+  if (!source && (blob.type.includes('svg') || /^\s*(<\?xml|<svg|<!--)/.test(await blob.slice(0, 256).text()))) source = await svg(blob);
   if (!source) return null;
   const { width, height } = source, resize = fit(width, height, MAX_SIDE);
   if (resize.resizeWidth) { const small = await createImageBitmap(source, resize); source.close(); source = small; }
   return { width, height, durationMs: 0, frames: [{ startMs: 0, bitmap: source }] };
 }
-async function loadSvg(blob: Blob): Promise<ImageBitmap | null> {
+export async function loadSvg(blob: Blob): Promise<ImageBitmap | null> {
+  if (typeof document === 'undefined') return null;
   const url = URL.createObjectURL(blob.type.includes('svg') ? blob : new Blob([blob], { type: 'image/svg+xml' })), image = new Image();
   try {
     image.src = url;
