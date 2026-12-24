@@ -13,6 +13,25 @@ No uploads, no sign-up, no watermark. And everything you can do, AI can do too.
 
 ## Get started
 
+### Let your AI agent do it (recommended)
+
+Copy this whole prompt into Claude Code, Codex, Cursor or any agent that can run commands on your computer. It sets everything up and opens OpenCut in Chrome:
+
+```text
+Please install and open OpenCut on this computer. It is a video editor that runs in the browser:
+https://github.com/zyj0704033/OpenCut
+
+Carry out the steps below. I may not know how to code, so try to solve problems yourself first:
+1. Check for Git, Node.js (22.18 or newer) and desktop Chrome. If something is missing or too old, tell me what is needed and install it only after I agree.
+2. Clone the repository into a folder named OpenCut in my home directory. If this project is already there, update it with git pull. If the folder holds something else, use another name; do not overwrite or delete it.
+3. In the project folder, run npm ci --ignore-scripts to install dependencies.
+4. Run npm start in the background. It builds first, then serves the app, and it must keep running after you finish. If port 8700 is in use, check whether OpenCut is already running there and use it if so. Otherwise pick another port with the PORT environment variable; do not stop other programs.
+5. Once the page responds, open http://localhost:8700 in Chrome (or the port you chose), not in another browser.
+6. Finally, tell me in plain words the address, how to start it next time and how to stop it. Remind me that drafts are stored in Chrome, so I should keep using the same address, and that clearing site data deletes them.
+```
+
+### Do it yourself
+
 You need the latest **desktop Chrome** and [Node.js](https://nodejs.org/) 22.18 or newer.
 
 ```bash
