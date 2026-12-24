@@ -86,8 +86,8 @@ export function demoCalls(keys: Readonly<Record<string, string>>, sizes: Readonl
   // 星形蒙版里的海面叠在行星上
   const badge = push('add_clip', { assetId: assets.ocean, trackId: 'overlay', ...span(48, 2), sourceStartMs: 4200 });
   push('set_mask', { clipIds: [ref(badge)], mask: { resourceId: 'mask_star', width: 0.5, height: 0.86, feather: 0.02 } });
-  // 第二个蒙版从星形里挖掉一个圆，露出后面的行星
-  push('add_mask', { clipIds: [ref(badge)], mask: { resourceId: 'mask_circle', mode: 'subtract', width: 0.16, height: 0.284, feather: 0.02 } });
+  // 第二个蒙版与星形重叠处互相抵消，拼成一枚徽章
+  push('add_mask', { clipIds: [ref(badge)], mask: { resourceId: 'mask_circle', mode: 'exclude', width: 0.33, height: 0.587, feather: 0.01 } });
   keys_(badge, 'mask.rotation', [[0, -24], [2, 16]]); animate(badge, 'in', 'anim_bounce_in', 400);
   const bird = push('add_clip', { assetId: assets.crane, trackId: 'overlay', ...span(50, 2), sourceStartMs: 2000 });
   push('set_chroma_key', { clipIds: [ref(bird)], chromaKey: { color: '#00b83d', similarity: 0.42, smoothness: 0.12, spill: 0.7 } });
@@ -140,7 +140,7 @@ export function demoCalls(keys: Readonly<Record<string, string>>, sizes: Readonl
   for (const [id, beat, volume, beats] of sounds) set(push('add_clip', { assetId: id, atMs: at(beat), ...(beats ? { durationMs: at(beats) } : {}) }), { 'audio.volume': volume, ...(id === 'sfx_ocean' ? { 'audio.fadeInMs': 800, 'audio.fadeOutMs': 1200 } : {}) });
 
   // ---------- 导览标记 ----------
-  const notes: [number, string, string, string][] = [[1.4, '文字关键帧', '标题的字距打了关键帧，字体、颜色旁的菱形都可以点', '#5ff0df'], [4, '绿幕抠像', '纸鹤片段：色度抠图，位置、缩放、旋转都打了关键帧', '#ff7a45'], [16, '曲线变速', '城市片段：在右侧「变速」里看速度曲线', '#4fb8ff'], [30, '蒙版转场', '圆形蒙版的宽高关键帧，放大后无缝接到下一镜头', '#b18bff'], [40, '卡点混剪', '每两拍一个镜头，剪切点吸附在节拍上', '#ffd84d'], [44, '复合片段', '双击「四宫格调色」进入内部时间线', '#4cd98a'], [48, '组合蒙版', '星形减去圆形：在右侧「蒙版」里可以继续叠加', '#ff8ac2']];
+  const notes: [number, string, string, string][] = [[1.4, '字距动画', '标题的字距打了关键帧，字体、颜色旁的菱形都可以点', '#5ff0df'], [4, '绿幕抠像', '纸鹤片段：色度抠图，位置、缩放、旋转都打了关键帧', '#ff7a45'], [16, '曲线变速', '城市片段：在右侧「变速」里看速度曲线', '#4fb8ff'], [30, '蒙版转场', '圆形蒙版的宽高关键帧，放大后无缝接到下一镜头', '#b18bff'], [40, '卡点混剪', '每两拍一个镜头，剪切点吸附在节拍上', '#ffd84d'], [44, '复合片段', '双击「四宫格调色」进入内部时间线', '#4cd98a'], [48, '组合蒙版', '星形与圆形重叠处抵消：在右侧「蒙版」里换合并方式看看', '#ff8ac2']];
   for (const [beat, name, note, color] of notes) push('add_marker', { timeMs: at(beat), name, note, color });
   push('set_cover', { timeMs: at(DEMO_COVER_BEAT) });
   return calls;

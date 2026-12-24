@@ -1,5 +1,6 @@
 import { call, catalog } from '@opencut/core';
-import { expect, expectColor, test } from '../../support/app.ts';
+import type { TestInfo } from '@playwright/test';
+import { expect, expectColor, test, type AppDriver } from '../../support/app.ts';
 import { extractAudio, extractFrame, probeFile, rms } from '../../support/video.ts';
 import { exportFile } from './util.ts';
 
@@ -68,3 +69,39 @@ test('只导出声音：采样率与声道按所选输出', async ({ app, page }
   }
   if (!caps.formats.includes('m4a')) expect(await page.evaluate(() => window.opencut.services().media.exporter.run(window.opencut.draft(), { name: 'x', format: 'm4a', width: 2, height: 2, fps: 30, videoCodec: 'h264', videoBitrate: 1, audioBitrate: 128_000 }).then(() => '', (e: Error) => e.message))).toContain('不能编码 AAC');
 });
+
+test('导出的字体与预览一致：后面才用到的字形分片也不会退回默认字体', async ({ app }, info) => {
+  await app.newProject();
+  const style = (fontId: string) => ({ fontId, fontSize: 24 });
+  await app.run(
+    call('add_text', { content: '一日', atMs: 0, durationMs: 300, style: style('font_smiley') }),
+    // 第二段才用到同一款字体里的另一批字
+    call('add_text', { content: '鹤鸣霓虹', atMs: 300, durationMs: 300, style: style('font_smiley') }),
+  );
+  await exportAndCompare(app, info, [100, 450]);
+  const plain = await ink(app, 450);
+  const [, second] = (await app.draft()).tracks.flatMap((t) => t.clips);
+  await app.run(call('set_text_style', { clipIds: [second!.id], style: { fontId: 'font_sans' } }));
+  // 对照：换成默认字体后字形明显不同，说明上面的比较确实分得出字体
+  expect(overlap(plain, await ink(app, 450))).toBeLessThan(0.8);
+});
+const W = 160, H = 90;
+/** 预览画面里的笔画，按 160×90 取样 */
+async function ink(app: AppDriver, ms: number): Promise<boolean[]> {
+  await app.seek(ms);
+  return app.page.evaluate(async ({ ms: t, w, h }) => {
+    const image = await createImageBitmap((await window.opencut.capture(t, 360))!), g = new OffscreenCanvas(640, 360).getContext('2d')!;
+    g.drawImage(image, 0, 0, 640, 360);
+    const { data } = g.getImageData(0, 0, 640, 360);
+    return Array.from({ length: w * h }, (_, i) => data[((Math.floor(i / w) * 4 + 2) * 640 + (i % w) * 4 + 2) * 4]! > 128);
+  }, { ms, w: W, h: H });
+}
+const overlap = (a: boolean[], b: boolean[]): number => { let both = 0, either = 0; a.forEach((v, i) => { if (v && b[i]) both++; if (v || b[i]) either++; }); return both / Math.max(1, either); };
+async function exportAndCompare(app: AppDriver, info: TestInfo, times: number[]): Promise<void> {
+  const { path } = await exportFile(app, info, { width: 640, height: 360, videoBitrate: 8_000_000 });
+  for (const ms of times) {
+    const frame = await extractFrame(path, Math.round((ms * 30) / 1000)), shown = await ink(app, ms), out = Array.from({ length: W * H }, (_, i) => frame.at(((i % W) * 4 + 2) / 640, (Math.floor(i / W) * 4 + 2) / 360)[0] > 128);
+    expect(shown.filter(Boolean).length).toBeGreaterThan(150);
+    expect(overlap(shown, out), `${ms} 毫秒处的文字`).toBeGreaterThan(0.9);
+  }
+}

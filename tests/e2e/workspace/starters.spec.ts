@@ -65,3 +65,25 @@ test('查看素材不丢时间线播放头：插入、标尺和返回都以原�
   await page.mouse.click(ruler.x + 200, ruler.y + 10);
   await expect(page.getByTestId('asset-bar')).toHaveCount(0);
 });
+
+test('模板占位：拖上去或选中后点「+」就换成自己的素材，一次多个依次填入', async ({ app, page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: '使用模板 知识口播' }).click();
+  await page.getByRole('dialog', { name: /知识口播/ }).getByRole('button', { name: '套用模板' }).click();
+  const main = async () => (await app.draft()).tracks.find((t) => t.main)!.clips as { id: string; assetId: string; startMs: number; durationMs: number }[];
+  await expect.poll(async () => (await main()).length, { timeout: 60_000 }).toBe(4);
+  const before = await main(), ids = await app.importFixtures('photo.jpg', 'square.png');
+  await page.locator(`[data-clip="${before[0]!.id}"]`).click();
+  await page.evaluate((list) => window.opencut.insertItems(list.map((assetId) => ({ kind: 'asset' as const, assetId }))), ids);
+  const filled = await main();
+  expect(filled.map((c) => c.assetId)).toEqual([ids[0], ids[1], before[2]!.assetId, before[3]!.assetId]);
+  // 节奏不变
+  expect(filled.map((c) => [c.startMs, c.durationMs])).toEqual(before.map((c) => [c.startMs, c.durationMs]));
+
+  const card = (await page.locator(`[data-asset="${ids[0]}"]`).boundingBox())!, to = (await page.locator(`[data-clip="${before[3]!.id}"]`).boundingBox())!;
+  await page.mouse.move(card.x + 30, card.y + 30); await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2 - 6, to.y + to.height / 2, { steps: 5 }); await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 3 });
+  await expect(page.getByText(/^替换「/)).toBeVisible();
+  await page.mouse.up();
+  await expect.poll(async () => (await main()).map((c) => c.assetId)).toEqual([ids[0], ids[1], before[2]!.assetId, ids[0]]);
+});

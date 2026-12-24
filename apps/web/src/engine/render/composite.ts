@@ -125,11 +125,15 @@ void main() {
 export const keyShader = (): string => `${HEAD}${COMMON}
 uniform sampler2D uTex; uniform vec3 uKey; uniform float uSimilarity; uniform float uSmoothness; uniform float uSpill;
 vec2 chroma(vec3 c) { return vec2(dot(c, vec3(-0.1146, -0.3854, 0.5)), dot(c, vec3(0.5, -0.4542, -0.0458))); }
-float opaque(vec3 c) {
-  vec2 k = chroma(uKey); float m = length(k), t = mix(0.96, 0.04, pow(uSimilarity, 0.7)), w = 0.02 + uSmoothness * 0.45;
+// 有多接近目标颜色：1 为幕布，0 以下为主体
+float keyness(vec3 c) {
+  vec2 k = chroma(uKey); float m = length(k);
   // 目标接近灰色时没有色相可依，退回按颜色距离判断
-  float keyness = m > 0.08 ? (dot(chroma(c), k) / m - 0.75 * abs(dot(chroma(c), vec2(-k.y, k.x) / m))) / m : 1.0 - length(c - uKey) * 1.1;
-  return 1.0 - smoothstep(t - w, t, keyness);
+  return m > 0.08 ? (dot(chroma(c), k) / m - 0.75 * abs(dot(chroma(c), vec2(-k.y, k.x) / m))) / m : 1.0 - length(c - uKey) * 1.1;
+}
+float opaque(vec3 c) {
+  float t = mix(0.96, 0.04, pow(uSimilarity, 0.7)), w = 0.02 + uSmoothness * 0.45;
+  return 1.0 - smoothstep(t - w, t, keyness(c));
 }
 void main() {
   vec4 c = texture(uTex, vUv); vec2 px = 1.0 / vec2(textureSize(uTex, 0));
@@ -138,6 +142,15 @@ void main() {
   for (int i = 0; i < 4; i++) { vec4 s = texture(uTex, vUv + px * (i < 2 ? vec2(float(i) * 2.0 - 1.0, 0.0) : vec2(0.0, float(i) * 2.0 - 5.0))); a += opaque(s.rgb / max(s.a, 1e-4)); }
   a /= 6.0;
   vec3 rgb = c.rgb / c.a; vec2 k = chroma(uKey); float m = length(k);
+  if (a > 0.0) {
+    // 轮廓上的像素是主体与幕布的混合：按混入的比例减掉幕布颜色，同时变透明，不留暗绿的边。
+    // 只处理紧挨着幕布的两个像素，主体内部的反光交给下面的去溢色
+    // 接近程度随混入比例线性变化，附近最不像幕布的像素当作纯主体，由此算出比例
+    float inside = 1.0, here = keyness(rgb), pure = min(here, 0.0);
+    for (int i = 0; i < 8; i++) { float r = float(i) * PI * 0.25; vec4 s = texture(uTex, vUv + px * 2.0 * vec2(cos(r), sin(r))); vec3 n = s.rgb / max(s.a, 1e-4); inside = min(inside, opaque(n)); pure = min(pure, keyness(n)); }
+    float mixed = clamp((here - pure) / (1.0 - pure), 0.0, 0.85) * (1.0 - inside);
+    rgb = sat3((rgb - uKey * mixed) / (1.0 - mixed)); a *= 1.0 - mixed;
+  }
   if (m > 0.08) {
     // 去溢色：削去朝向目标颜色的色度分量，亮度不变
     float extra = max(0.0, dot(chroma(rgb), k) / m) * uSpill * mix(1.0, 1.25, 1.0 - a); vec2 d = -k / m * extra;
