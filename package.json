@@ -1,9 +1,12 @@
 {
   "name": "opencut",
   "private": true,
+  "license": "MIT",
+  "engines": { "node": ">=22.18" },
   "type": "module",
   "workspaces": ["packages/*", "apps/*"],
   "scripts": {
+    "start": "npm run build -w apps/web && npm run preview",
     "dev": "npm run dev -w apps/web",
     "build": "npm run typecheck && npm run build -w apps/web",
     "preview": "npm run preview -w apps/web",

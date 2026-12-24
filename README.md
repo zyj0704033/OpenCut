@@ -1,46 +1,188 @@
-# OpenCut
+<p align="center"><img src="docs/images/banner-zh.jpg" alt="OpenCut：打开浏览器就能剪，AI 也能动手剪" width="880"></p>
 
-浏览器里的多轨视频剪辑器，布局和操作习惯贴近剪映专业版，每一步操作同时向 AI 开放。素材、草稿和识别都留在本机；只有使用 AI 助手时，时间线、文稿和它要查看的画面会发给你自己填写的模型服务。
+<h1 align="center">OpenCut</h1>
 
-![编辑器](docs/images/editor.jpg)
+<p align="center">
+在浏览器里运行的多轨视频剪辑器，熟悉剪映就能直接上手。<br>
+素材不上传，不用注册，导出没有水印。每一步操作也都能交给 AI 来做。
+</p>
 
-## 运行
+<p align="center">
+<img src="https://img.shields.io/badge/Chrome-%E6%A1%8C%E9%9D%A2%E7%89%88-4285F4?logo=googlechrome&logoColor=white" alt="桌面版 Chrome">
+<img src="https://img.shields.io/badge/Node-22.18%2B-5FA04E?logo=nodedotjs&logoColor=white" alt="Node 22.18+">
+<img src="https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white" alt="TypeScript">
+<a href="LICENSE"><img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-MIT-blue" alt="MIT"></a>
+</p>
 
-需要 Node 22+ 和最新版 Chrome（用到 WebCodecs、WebGL2 和 OPFS）。
+<p align="center">
+<a href="#三步开始使用"><b>开始使用</b></a> ·
+<a href="#功能">功能</a> ·
+<a href="#让-ai-来剪">让 AI 来剪</a> ·
+<a href="#常见问题">常见问题</a> ·
+<a href="PRIVACY.md">隐私说明</a> ·
+<a href="README.en.md">English</a>
+</p>
+
+<p align="center"><img src="docs/images/demo.webp" alt="示例短片《一日》片段" width="720"></p>
+<p align="center"><sub>用 OpenCut 剪辑并导出的示例短片《一日》。画面、配乐和旁白都是生成的，工程就在首页，点开能看到每一处是怎么做的。</sub></p>
+
+## 三步开始使用
+
+需要**桌面版 Chrome**（最新版）和 [Node.js](https://nodejs.org/) 22.18 或更新版本。
+
+**1. 下载代码**
 
 ```bash
-npm install
-npm run dev        # http://127.0.0.1:8700
+git clone https://github.com/zyj0704033/OpenCut.git
+cd OpenCut
 ```
 
-正式使用：`npm run build && npm run preview`。首页的「示例工程：一日」用到了大部分功能，适合先打开看看。
+**2. 安装并启动**
+
+```bash
+npm ci --ignore-scripts
+npm start
+```
+
+**3. 用 Chrome 打开 <http://localhost:8700>**
+
+第一次用，建议先点首页的示例工程《一日》。终端窗口要保持打开；以后再用，只需要运行 `npm start`。
 
 ## 功能
 
-- **剪辑**：多轨时间线、主轨磁吸、分割裁剪、波纹删除、替换片段、复合片段、编组、标记、曲线变速、倒放、定格、关键帧
-- **画面**：裁剪、6 种蒙版（可叠加组合）、色度抠图、智能抠像、防抖、运动跟踪、美颜美型、17 种混合模式、调色（基础、HSL、曲线、色轮、LUT）
-- **素材**：53 个滤镜、84 个特效、52 个转场、146 个动画、45 款字体、花字与文字模板、127 个贴纸、32 首配乐、69 个音效、12 个成片模板，全部原创或可商用
-- **声音**：录音、变速不变调、24 种变声、降噪、响度统一、淡入淡出、自动踩点
-- **智能**：识别字幕、文稿剪辑、去静音、文本朗读、智能调色、转比例、镜头分割、音乐卡点，均在本机运行，首次使用时下载模型
-- **一键成片**：口播精剪、卡点混剪、长剪短、自动包装，不需要大模型
-- **AI 助手**：用一句话剪辑，知道你选中了什么、看得到当前画面，先预览再决定是否应用，一步撤销。需自备 DeepSeek 等 OpenAI 兼容接口或 Anthropic 的密钥；用 Ollama 可全程不出本机
-- **导出**：MP4（H.264、HEVC、AV1）、WebM、GIF，或只导出声音（M4A、MP3、WAV，可选采样率与声道），最高 4K 60 帧；工程文件可带素材搬到另一台电脑
+<table>
+<tr>
+<td width="50%"><img src="docs/images/masks.jpg" alt="蒙版：多个形状叠加组合"></td>
+<td width="50%"><img src="docs/images/speed.jpg" alt="曲线变速"></td>
+</tr>
+<tr>
+<td align="center"><sub>蒙版：多个形状可以叠加组合，直接在画面上拖</sub></td>
+<td align="center"><sub>曲线变速：用预设，或者自己拉曲线</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/color.jpg" alt="调色"></td>
+<td width="50%"><img src="docs/images/smart-tools.jpg" alt="智能工具"></td>
+</tr>
+<tr>
+<td align="center"><sub>调色：基础、HSL、曲线、色轮，也能导入 LUT</sub></td>
+<td align="center"><sub>智能工具：字幕、配音、抠像，一键成片</sub></td>
+</tr>
+</table>
 
-## 给 AI 和脚本用
+- **剪辑**：多轨时间线、主轨磁吸、关键帧、曲线变速、倒放、定格、复合片段、替换片段
+- **画面**：6 种蒙版、绿幕抠图、智能抠像、防抖、运动跟踪、美颜美型、17 种混合模式
+- **声音**：录音、变速不变调、24 种变声、降噪、响度统一、自动踩点
+- **素材**：53 个滤镜、84 个特效、52 个转场、146 个动画、45 款字体、46 个文字模板、127 个贴纸、32 首配乐、69 个音效、12 个成片模板
+- **智能工具**：识别字幕、按文稿剪辑、去静音、文本朗读、智能调色、横竖屏互转、镜头分割，都在你的电脑上运行，不需要密钥
+- **一键成片**：口播精剪、卡点混剪、长剪短、自动包装
+- **导出**：MP4、WebM、GIF，或只导出声音；最高 4K 60 帧
 
-界面、助手和脚本执行的是同一套命令，草稿是可读的 JSON：
+## 让 AI 来剪
 
-- 浏览器控制台：`opencut.summary()` 查看时间线，`opencut.run([{ name: 'add_text', params: { content: '你好' } }])` 执行命令
-- 命令行与 MCP 服务：见 [packages/cli](packages/cli/README.md)
+界面上的每个操作背后都是一条命令，AI 用的是同一套，所以你能做的它基本也能做。
 
-## 已知限制
+**在编辑器里**：点右上角「AI 助手」，填入自己的 API Key，然后直接说想要的效果，例如“把所有字幕改成黄色，字号大一点”。它会先给出可预览的方案，你确认后才应用，一步就能撤销。支持 DeepSeek、Claude、OpenAI、通义千问、Kimi、本机 Ollama，以及其他兼容接口。费用由服务商收取，效果取决于你选的模型。
 
-- 只支持桌面版 Chrome。HEIC、ProRes、AVI、FLV、TS 需先转换；杜比等浏览器不能解码的声音会被忽略并提示
-- 部分模型服务不允许浏览器直接访问。用 `npm run dev` 或 `npm run preview` 打开时会自动经本机转发；放在其他静态服务器上时没有转发，办法见 [packages/cli](packages/cli/README.md)
-- 同一份草稿一次只能在一个窗口里编辑，另一个窗口打开时可以接手
-- 没有画笔抠像、补帧和自定义快捷键；录音前请戴耳机或打开「录音时静音原声」，避免录进原声
-- 导出时需保持页面打开；素材存在浏览器里，清除网站数据会一并删除，重要草稿请导出工程文件
+**在编辑器外**：草稿是可读的 JSON。附带的命令行和 MCP 服务可以让 Claude Code 之类的智能体直接剪辑：
 
-## 开发
+```bash
+npx opencut new tips.json --ratio 9:16
+npx opencut apply tips.json packages/cli/examples/text-short.json   # 只用内置资源做一条竖屏短视频
+npx opencut inspect tips.json                                        # 给模型看的文本时间线
+```
 
-`npm run typecheck`、`npm test`、`npm run test:e2e`（需要 Chrome，约 40 分钟）。设计见 [架构](docs/architecture.md) 和 [模块契约](docs/contracts.md)；示例画面由 `scripts/demo` 生成。
+把 `tips.json` 拖进首页就能播放、修改和导出。更多用法见 [packages/cli](packages/cli/README.md)。
+
+## 隐私
+
+没有账号，没有统计，素材和草稿只存在你的浏览器里。只有使用 AI 助手（包括字幕校对和翻译）时，时间线摘要、文稿和当前画面等内容才会发给**你自己填写**的模型服务。完整说明见 [PRIVACY.md](PRIVACY.md)。
+
+## 常见问题
+
+<details>
+<summary><b>草稿存在哪里？会丢吗？</b></summary>
+
+存在 Chrome 的本地存储里。**清除网站数据会一起删掉**，换浏览器、换电脑或换端口也看不到。重要的草稿请在首页的草稿菜单里选「导出工程文件」，素材会一起打包。
+</details>
+
+<details>
+<summary><b>识别字幕、朗读或抠像一直在下载</b></summary>
+
+这些功能第一次使用时要下载模型，识别字幕约 250 MB，下载后会缓存。会自动在 huggingface.co 和 hf-mirror.com 之间选择，也可以在 AI 设置里换成别的地址。
+</details>
+
+<details>
+<summary><b>有的素材导入不了，或者没有声音</b></summary>
+
+暂不支持 HEIC、ProRes、AVI、FLV 和 TS，请先转成 MP4。杜比等浏览器不能解码的声音会被忽略并提示。
+</details>
+
+<details>
+<summary><b>播放卡顿</b></summary>
+
+预览和导出都用你电脑的显卡。先在 <code>chrome://gpu</code> 确认 WebGL 是 “Hardware accelerated”，再在播放器右上角的菜单里打开「流畅优先」，它会降低预览清晰度，不影响导出。
+</details>
+
+<details>
+<summary><b>提示端口 8700 被占用</b></summary>
+
+换一个端口启动：`PORT=8800 npm start`（macOS / Linux），然后打开 <http://localhost:8800>。草稿按网址分开保存，之后请固定用同一个端口。
+</details>
+
+<details>
+<summary><b>支持 Safari、Firefox 或手机吗？</b></summary>
+
+目前只支持桌面版 Chrome。
+</details>
+
+<details>
+<summary><b>还缺什么？</b></summary>
+
+还没有画笔抠像、智能补帧和自定义快捷键。同一份草稿一次只能在一个窗口里编辑。
+</details>
+
+## 工作原理
+
+```mermaid
+flowchart LR
+    A["界面操作"] --> D["命令层<br>校验 · 撤销"]
+    B["AI 助手"] --> D
+    C["命令行 / MCP"] --> D
+    D --> E["草稿 JSON"]
+    E --> F["WebGL2 渲染"]
+    F --> G["实时预览"]
+    F --> H["WebCodecs 导出"]
+```
+
+预览和导出共用同一套渲染，看到的就是导出的。设计说明见[架构](docs/architecture.md)。
+
+## 参与开发
+
+```bash
+npm ci             # 含测试用的 ffmpeg
+npm run dev        # 开发服务器，改完即时生效
+npm run typecheck
+npm test           # 单元测试
+npm run test:e2e   # 在真实 Chrome 里跑，约 40 分钟
+```
+
+| 目录 | 内容 |
+| --- | --- |
+| `packages/core` | 草稿协议、命令、资源目录，不依赖浏览器 |
+| `packages/cli` | 命令行与 MCP 服务 |
+| `apps/web/src/engine` | 渲染、媒体解码、混音、导出、画面分析 |
+| `apps/web/src/timeline`、`workspace` | 时间线、播放器、属性面板、首页 |
+| `apps/web/src/content` | 文字、贴纸、配乐和模板 |
+| `apps/web/src/ai` | AI 助手与智能工具 |
+
+各模块的接口约定见[模块契约](docs/contracts.md)。这是业余时间维护的项目，欢迎提 issue 和 PR，但不保证每个需求都会做。反馈问题时请附上 Chrome 版本、操作步骤，以及控制台（<kbd>⌥⌘J</kbd> / <kbd>Ctrl+Shift+J</kbd>）里的红色报错。
+
+## 致谢与声明
+
+[Transformers.js](https://github.com/huggingface/transformers.js) · [ONNX Runtime](https://github.com/microsoft/onnxruntime) · [Whisper](https://github.com/openai/whisper) · [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) · [MediaPipe](https://github.com/google-ai-edge/mediapipe) · [RNNoise](https://github.com/xiph/rnnoise) · [React](https://react.dev/) · [Lucide](https://lucide.dev/)
+
+交互习惯参考了剪映专业版。本项目独立开发，与剪映、CapCut 及其公司没有关联，也不包含它们的素材；与 GitHub 上其他名为 OpenCut 的项目也没有关联。
+
+## 许可证
+
+代码使用 [MIT 许可证](LICENSE)。字体、模型等第三方内容各有自己的许可，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
