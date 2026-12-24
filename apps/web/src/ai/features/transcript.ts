@@ -1,7 +1,7 @@
 import { call, type Asset, type RawCall } from '@opencut/core';
 import { services } from '@/app/services.ts';
 import type { JobContext } from '../jobs.ts';
-import { mergeSpans, type Span } from '../lib/spans.ts';
+import { mergeSpans, unheard, type Span } from '../lib/spans.ts';
 import type { Segment } from '../lib/words.ts';
 import type { AsrModel } from '../models/registry.ts';
 import { callAi } from '../worker/client.ts';
@@ -11,13 +11,11 @@ export interface Transcript { language: string; segments: Segment[] }
 interface Covered { spans: Span[]; language: string; segments: Segment[] }
 export interface TranscribeOptions { model: AsrModel['id']; /** null 自动判断 */ language: string | null; verbatim?: boolean; onPartial?: (segments: Segment[]) => void; /** 在整个任务中的进度区间 */ from?: number; to?: number }
 
-const MARGIN = 300;
 /** 识别素材中用到的区间。识别过的部分直接取缓存，只补没有识别过的 */
 export async function transcribeAsset(asset: Asset, wanted: readonly Span[], job: JobContext, o: TranscribeOptions): Promise<Transcript> {
   const key = cacheKey('asr2', asset, o.model, o.language, Boolean(o.verbatim));
   const known = (await readCache<Covered>(key)) ?? { spans: [], language: o.language ?? '', segments: [] };
-  const limit = asset.durationMs || Infinity;
-  const missing = subtract(mergeSpans(wanted, 4000), known.spans).map((s) => ({ startMs: Math.max(0, s.startMs - MARGIN), endMs: Math.min(limit, s.endMs + MARGIN) })).filter((s) => s.endMs - s.startMs > 200);
+  const missing = unheard(wanted, known, asset.durationMs || Infinity);
   const { from = 0, to = 1 } = o, total = missing.reduce((n, s) => n + s.endMs - s.startMs, 0);
   let done = 0, { segments, language } = known;
   for (const span of missing) {
@@ -42,11 +40,6 @@ export async function transcribeAsset(asset: Asset, wanted: readonly Span[], job
   return { language: language || 'zh', segments: segments.filter((s) => wanted.some((w) => s.endMs > w.startMs && s.startMs < w.endMs)) };
 }
 
-export function subtract(spans: readonly Span[], holes: readonly Span[]): Span[] {
-  let left = spans.map((s) => ({ ...s }));
-  for (const h of holes) left = left.flatMap((s) => (h.endMs <= s.startMs || h.startMs >= s.endMs ? [s] : [{ startMs: s.startMs, endMs: h.startMs }, { startMs: h.endMs, endMs: s.endMs }].filter((x) => x.endMs - x.startMs > 0)));
-  return left;
-}
 /** 把文稿写进素材分析，AI 助手据此理解内容 */
 export function transcriptCall(asset: Asset, t: Transcript): RawCall {
   const spans = t.segments.map((s) => ({ startMs: s.startMs, endMs: s.endMs }));

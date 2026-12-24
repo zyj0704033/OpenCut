@@ -62,3 +62,20 @@ export function packSpeech(spans: readonly Span[], maxMs: number, quietest: (fro
   }
   return windows;
 }
+
+const MARGIN = 300;
+/** 还需要识别的区间。零头忽略不计（片段按帧对齐，会比声音长出几毫秒）；两侧留余量，且不从识别过的句子中间切开，否则替换时会丢掉整句 */
+export function unheard(wanted: readonly Span[], known: { spans: readonly Span[]; segments: readonly Span[] }, limit: number): Span[] {
+  const gaps = subtract(mergeSpans(wanted, 4000).map((s) => ({ startMs: s.startMs, endMs: Math.min(limit, s.endMs) })), known.spans).filter((s) => s.endMs - s.startMs > 200);
+  return mergeSpans(gaps.map((gap) => {
+    const s = { startMs: Math.max(0, gap.startMs - MARGIN), endMs: Math.min(limit, gap.endMs + MARGIN) };
+    const cut = known.segments.filter((x) => x.endMs > s.startMs && x.startMs < s.endMs);
+    return { startMs: Math.min(s.startMs, ...cut.map((x) => x.startMs)), endMs: Math.max(s.endMs, ...cut.map((x) => x.endMs)) };
+  }), 0);
+}
+
+export function subtract(spans: readonly Span[], holes: readonly Span[]): Span[] {
+  let left = spans.map((s) => ({ ...s }));
+  for (const h of holes) left = left.flatMap((s) => (h.endMs <= s.startMs || h.startMs >= s.endMs ? [s] : [{ startMs: s.startMs, endMs: h.startMs }, { startMs: h.endMs, endMs: s.endMs }].filter((x) => x.endMs - x.startMs > 0)));
+  return left;
+}
