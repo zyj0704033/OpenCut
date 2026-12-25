@@ -1,7 +1,7 @@
 import { call, type AudioClip, type Clip, type RawCall, type VideoClip } from '@opencut/core';
 import { services } from '@/app/services.ts';
 import { findSilences, mergeSpans, type Span } from '../lib/spans.ts';
-import { analyzeSpeech, cutRanges, type MarkKind, type SpeechToken } from '../lib/speech-edit.ts';
+import { analyzeSpeech, cutRanges, readableSpeech, type MarkKind, type SpeechToken } from '../lib/speech-edit.ts';
 import { segmentsToWords } from '../lib/segment.ts';
 import type { AsrModel } from '../models/registry.ts';
 import { assetOf, hasSound, Notice, rangeCall, requireClips, seconds, soundSegments, sourceSpan, toTimeline, within, type FeatureContext, type FeatureResult } from './common.ts';
@@ -62,19 +62,23 @@ export function speechCuts(ctx: FeatureContext, clipId: string, tokens: readonly
 }
 export async function cleanSpeech(ctx: FeatureContext, p: { clipIds?: string[] | undefined; include?: MarkKind[]; model: AsrModel['id']; language: string | null }): Promise<FeatureResult> {
   const clips = requireClips(ctx, p.clipIds, (c): c is VideoClip | AudioClip => isSpeechClip(c) && hasSound(ctx.draft)(c) && !c.reversed, '有声音的视频或音频');
-  const include = new Set(p.include ?? ['filler', 'repeat', 'pause']), count: Record<MarkKind, number> = { filler: 0, repeat: 0, pause: 0 }, ranges: Span[] = [], cut: string[] = [];
+  const include = new Set(p.include ?? ['filler', 'repeat', 'pause']), count: Record<MarkKind, number> = { filler: 0, repeat: 0, pause: 0 }, ranges: Span[] = [], cut: string[] = [], lines: string[] = [];
   for (const clip of clips) {
     const tokens = await speechTokens(ctx, clip.id, p);
     const removed = new Set(tokens.flatMap((t, i) => (t.mark && include.has(t.mark) ? [i] : [])));
     for (const i of removed) { count[tokens[i]!.mark!]++; if (tokens[i]!.kind === 'word') cut.push(tokens[i]!.text); }
     ranges.push(...(speechCuts(ctx, clip.id, tokens, removed)?.ranges ?? []));
+    const [segment] = ctx.suggest ? soundSegments(ctx, [clip.id]) : [];
+    if (segment) lines.push(`片段 ${clip.id}：`, ...readableSpeech(tokens, (ms) => Math.round(toTimeline(segment, ms))));
   }
+  const evidence = { transcript: lines, format: '每行为「起-止 时间线毫秒 文字」，方括号里是规则标出的删除建议。没标出的也可能该删，标出的也可能该留' };
+  if (!ranges.length && ctx.suggest) return { calls: [], label: '清理口误', summary: '规则没有标出要删的内容', data: evidence };
   if (!ranges.length) throw new Notice('没有找到需要清理的语气词、重复或停顿');
   const merged = mergeSpans(ranges);
   return {
     calls: [rangeCall(ctx, clips, merged)], label: '清理口误',
     summary: `已清理 ${[count.filler && `${count.filler} 处语气词`, count.repeat && `${count.repeat} 处重复`, count.pause && `${count.pause} 处停顿`].filter(Boolean).join('、')}，共 ${seconds(lengthOf(merged))}`,
-    data: { removedWords: cut },
+    data: ctx.suggest ? evidence : { removedWords: cut },
   };
 }
 /** 一键优化人声：降噪并统一响度，处理在播放和导出的同一条声音链路上完成 */
