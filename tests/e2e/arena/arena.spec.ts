@@ -168,8 +168,9 @@ test('会写脚本的旧版本也能改对；只跑新版本时自动和以前�
   await expect(page.getByRole('checkbox', { name: /^Claude Code/ })).toHaveCount(4);
   await button(page, /新版本 对 旧版本/).click();
   await expect(page.getByRole('checkbox', { name: /^Claude Code/, checked: true })).toHaveCount(2);
-  await expect(page.getByRole('checkbox', { name: `Claude Code · ${OLD}` })).toBeChecked();
-  await page.getByRole('checkbox', { name: `Claude Code · ${OLD}` }).click();
+  // 旧版本是历史里最近的标签，会随发布变化
+  await page.getByRole('checkbox', { name: /^Claude Code(?!.*当前版本)/, checked: true }).click();
+  await expect(page.getByRole('checkbox', { name: /^Claude Code/, checked: true })).toHaveCount(1);
 
   await button(page, '新增').click();
   const dialog = page.getByRole('dialog');

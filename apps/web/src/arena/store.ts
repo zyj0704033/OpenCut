@@ -161,10 +161,17 @@ export async function whileIdle<T>(roundIds: readonly string[], run: () => Promi
     return whileIdle(rest, run);
   }) as T;
 }
-/** 删除成绩，连同草稿、相关投票与空了的轮次。正在跑的不删 */
-export async function removeTrials(ids: readonly string[]): Promise<void> {
-  await whileIdle([...new Set(get().trials.filter((t) => ids.includes(t.id)).map((t) => t.roundId))], () => removeIdle(ids));
+let turn: Promise<unknown> = Promise.resolve();
+/** 本窗口里的重跑与删除依次进行：连着点两个「重跑」时，不会互相当成别的窗口占着锁 */
+export function inTurn<T>(run: () => Promise<T>): Promise<T> {
+  const p = turn.then(run);
+  turn = p.catch(() => undefined);
+  return p;
 }
+/** 删除成绩，连同草稿、相关投票与空了的轮次。正在跑的不删 */
+export const removeTrials = (ids: readonly string[]): Promise<void> => inTurn(async () => {
+  await whileIdle([...new Set(get().trials.filter((t) => ids.includes(t.id)).map((t) => t.roundId))], () => removeIdle(ids));
+});
 async function removeIdle(ids: readonly string[]): Promise<void> {
   const { trials, votes, rounds } = get(), gone = trials.filter((t) => ids.includes(t.id) && !active(t)), left = trials.filter((t) => !gone.includes(t)), { projects } = services();
   const names = gone.map((t) => t.id), sources = new Set(gone.map((t) => t.sourceDraftId).filter((id) => !left.some((t) => t.sourceDraftId === id)));

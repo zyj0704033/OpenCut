@@ -93,6 +93,18 @@ describe('评测运行', () => {
     expect(trials()[0]).toMatchObject({ state: 'running', log: [], error: null });
     expect(S.arenaStore.getState().votes).toEqual([]);
   });
+  it('连着点两份成绩的重跑，两份都会重跑；连点同一份只跑一次', async () => {
+    await start();
+    await until(() => expect(h.runs).toHaveLength(2));
+    finish(0, { type: 'failed', message: '没有登录' }); finish(1, { type: 'failed', message: '没有登录' });
+    await until(() => expect(S.running.size).toBe(0));
+    const [a, b] = trials().map((t) => t.id);
+    await Promise.all([R.rerunTrial(a!), R.rerunTrial(b!), R.rerunTrial(a!)]);
+    await until(() => expect(state()).toBe('running,running'));
+    expect([h.runs.length, S.running.size]).toEqual([4, 1]);
+    finish(2, CALL, DONE); finish(3, CALL, DONE);
+    await until(() => expect([state(), S.running.size]).toEqual(['done,done', 0]));
+  });
   it('停止一个会轮到下一个；停止整轮时不再补上', async () => {
     const round = await start({ attempts: 2 });
     await until(() => expect(h.runs).toHaveLength(2));

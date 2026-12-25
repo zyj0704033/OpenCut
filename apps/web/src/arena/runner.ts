@@ -7,7 +7,7 @@ import { drop } from './db.ts';
 import { closeFrame, openFrame, type FrameWindow } from './pool.ts';
 import { OFFLINE, fetchLaunch, streamRun } from './service.ts';
 import { rivalOf } from './stats.ts';
-import { BUSY, active, arenaStore, loadDraft, newId, prepareVersions, record, roundLock, running, snapshotOf, whileIdle } from './store.ts';
+import { BUSY, active, arenaStore, inTurn, loadDraft, newId, prepareVersions, record, roundLock, running, snapshotOf, whileIdle } from './store.ts';
 import { frozenId, type LaunchInfo, type RunMetrics, type RunRequest } from '../../../../packages/cli/src/arena/protocol.ts';
 import type { ArenaCase, Round, Trial } from './types.ts';
 
@@ -96,7 +96,7 @@ export async function startRound({ caseIds, contenderIds, attempts, mode }: Roun
   return round;
 }
 /** 重跑中断或失败的一次：从起始草稿重新开始，用此刻的代码 */
-export async function rerunTrial(id: string): Promise<void> {
+export const rerunTrial = (id: string): Promise<void> => inTurn(async () => {
   const old = find(id);
   if (!old) return;
   // 别的窗口可能已经重跑过，先看最新的情况
@@ -107,13 +107,14 @@ export async function rerunTrial(id: string): Promise<void> {
   await prepareVersions([contender]);
   const source = await loadDraft(t.sourceDraftId);
   await hold(t.roundId);
-  try { await services().projects.save(copyOf(source, id, t.case.title)); } catch (e) { settleRound(t.roundId); throw e; }
+  // 先标为等待：同一轮的另一份这时跑完，也不会把锁放掉
+  await patch(id, { contender: snapshotOf(contender), state: 'waiting', error: null, metrics: null, problems: null, log: [] });
+  try { await services().projects.save(copyOf(source, id, t.case.title)); } catch (e) { await patch(id, t); settleRound(t.roundId); throw e; }
   // 旧结果已经不在，针对它的投票一并作废
   const votes = arenaStore.getState().votes.filter((v) => v.trialIds.includes(id));
   if (votes.length) { arenaStore.setState((s) => ({ votes: s.votes.filter((v) => !votes.includes(v)) })); await drop('votes', votes.map((v) => v.id)); }
-  await patch(id, { contender: snapshotOf(contender), state: 'waiting', error: null, metrics: null, problems: null, log: [] });
   queue.push([id]);
-}
+});
 
 // ---------- 一次成绩 ----------
 
