@@ -9,9 +9,10 @@ import { expect, test, type AppDriver } from '../../support/app.ts';
 
 // claude 与 codex 是 tests/support/agents 里的假程序：真的经 MCP 修改草稿，但不调用模型。当前版本会改对，早期版本会改错
 test.describe.configure({ timeout: 420_000 });
-const OLD = 'before-code-editing', PROMPT = '把标题改成“新品”，颜色改成 #00FF00。';
+const OLD = 'before-code-editing', SCRIPTED = 'code-editing-v1', PROMPT = '把标题改成“新品”，颜色改成 #00FF00。';
 
 test.beforeEach(async ({ request, baseURL }) => {
+  expect((await request.get(baseURL!)).headers()['content-security-policy'], '不许别的网站嵌入').toBe("frame-ancestors 'self'");
   const agents = await (await request.get(`${baseURL}/api/arena/agents`)).json() as AgentInfo[];
   expect(agents.map((a) => a.version), '只能用假的 Agent 测试，免得花掉模型额度').toEqual(['0.0.0-test', '0.0.0-test']);
 });
@@ -46,14 +47,14 @@ async function addContender(page: Page, agent: string, model = ''): Promise<stri
 const load = (page: Page, id: string) => page.evaluate((i) => window.opencut.services().projects.load(i), id) as Promise<Draft | null>;
 const title = (d: Draft | null) => d!.tracks.flatMap((t) => t.clips).flatMap((c) => (c.type === 'text' ? [c.text.content] : [])).join();
 const columns = (page: Page) => page.getByRole('article');
-/** 每一栏正在显示的草稿 */
-const shownIds = (page: Page) => page.locator('article iframe').evaluateAll((list) => list.map((f) => /#\/p\/(\w+)/.exec((f as HTMLIFrameElement).contentWindow!.location.hash)![1]!));
+/** 每一栏正在显示的草稿。看地址而不是里面的页面：剪完时会换成回看用的画面，那一刻里面是空的 */
+const shownIds = (page: Page) => page.locator('article iframe').evaluateAll((list) => list.map((f) => /#\/p\/(\w+)/.exec((f as HTMLIFrameElement).src)![1]!));
 const settled = (page: Page) => expect(page.getByRole('region', { name: '投票', exact: true })).toBeVisible({ timeout: 120_000 });
 /** 盲评时页面上哪里都不能看出是谁剪的，包括提示文字和属性 */
 async function expectSealed(page: Page): Promise<void> {
   await expect(page.getByRole('switch', { name: '盲评' })).toBeChecked();
   // 一次读完：正在剪的画面剪完时会换成回看用的
-  const html = await page.evaluate(() => [document, ...[...document.querySelectorAll('iframe')].flatMap((f) => f.contentDocument ?? [])].map((d) => d.body.innerHTML).join());
+  const html = await page.evaluate(() => [document, ...[...document.querySelectorAll('iframe')].flatMap((f) => f.contentDocument ?? [])].map((d) => d.body?.innerHTML ?? '').join());
   expect(html).not.toMatch(/Claude|Codex|当前版本|before-code|标题改好了|应该改好了|\$0|用时<|自动核对|处不对/);
 }
 const button = (scope: Page | Locator, name: string | RegExp) => scope.getByRole('button', { name });
@@ -155,6 +156,80 @@ test('新旧两个版本自动对比：存题、运行、盲评、揭晓、成�
   await app.screenshot(info.outputPath('6-窄栏.png'));
 });
 
+test('会写脚本的旧版本也能改对；只跑新版本时自动和以前的成绩并排；投完去下一组', async ({ app, page }, info) => {
+  // 旧版 Chrome 没有 moveBefore：正在剪的画面留在后台，不会因为挪动而重新加载
+  await page.addInitScript(() => { Reflect.deleteProperty(Element.prototype, 'moveBefore'); });
+  await app.newProject({ name: '原稿' });
+  await page.evaluate(() => window.opencut.openArena());
+  // 「常见的比法」点几次都不会多出一样的选手
+  await expect(page.getByRole('checkbox', { name: `Claude Code · ${OLD}` })).toBeChecked({ timeout: 60_000 });
+  await page.getByText('常见的比法').click();
+  for (let i = 0; i < 2; i++) await button(page, /换个模型/).click();
+  await expect(page.getByRole('checkbox', { name: /^Claude Code/ })).toHaveCount(4);
+  await button(page, /新版本 对 旧版本/).click();
+  await expect(page.getByRole('checkbox', { name: /^Claude Code/, checked: true })).toHaveCount(2);
+  await expect(page.getByRole('checkbox', { name: `Claude Code · ${OLD}` })).toBeChecked();
+  await page.getByRole('checkbox', { name: `Claude Code · ${OLD}` }).click();
+
+  await button(page, '新增').click();
+  const dialog = page.getByRole('dialog');
+  await button(dialog, 'OpenCut 版本').click();
+  await app.screenshot(info.outputPath('7-选版本.png'));
+  await page.getByRole('menuitemcheckbox', { name: new RegExp(SCRIPTED) }).click();
+  await button(dialog, '保存').click();
+  await expect(page.getByRole('checkbox', { name: `Claude Code · ${SCRIPTED}` })).toBeChecked();
+  await page.getByRole('checkbox', { name: '改标题', exact: true }).click();
+  await page.getByRole('radiogroup', { name: '每题跑几次' }).getByRole('radio', { name: '2' }).click();
+  await button(page, '开始对比').click();
+  await expect(page.getByText('正在后台剪，剪完就能看')).toHaveCount(2, { timeout: 60_000 });
+  await settled(page);
+  await expect(page.locator('article iframe')).toHaveCount(2);
+  for (const id of await shownIds(page)) expect(title(await load(page, id))).toBe('新品发布');
+  await expect(page.getByRole('radio', { name: '第 2 次 •' })).toBeVisible({ timeout: 120_000 });
+
+  // 很宽的窗口里，各区块左右对齐
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const [bar, sealed] = [await page.getByRole('group', { name: '同步播放' }).boundingBox(), await page.getByText('会在投票后显示').boundingBox()];
+  expect([sealed!.x, sealed!.width]).toEqual([bar!.x, bar!.width]);
+  await app.screenshot(info.outputPath('7-很宽的窗口.png'));
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // 没揭晓时采用，草稿名里看不出是谁
+  await button(page, '采用 A').click();
+  await expect(page.getByText('已存成草稿')).toBeVisible();
+  expect((await page.evaluate(async () => (await window.opencut.services().projects.list()).map((p) => p.name))).sort()).toEqual(['原稿', '改标题 作品 A'].sort());
+  await button(page, 'A 更好').click();
+  const checks = page.getByRole('region', { name: '数据对照' }).locator('tr', { hasText: '核对结果' }).getByRole('cell');
+  await expect(checks).toHaveText(['通过', '通过']);
+  await expect(page.getByRole('radio', { name: '第 1 次 ✓' })).toBeVisible();
+  await expect(columns(page).filter({ hasText: '当前版本' })).toHaveCount(1);
+  await app.screenshot(info.outputPath('8-投完一组.png'));
+  await button(page, '下一组').click();
+  await expect(page.getByRole('radio', { name: /^第 2 次/ })).toBeChecked();
+  await expectSealed(page);
+  await button(page, '差不多').click();
+  await expect(checks).toHaveText(['通过', '通过']);
+  await expect(button(page, '下一组')).toHaveCount(0);
+
+  // 只选一位：以前的成绩自动拿来对照，照样盲评；删除只删这一次的
+  await button(page.getByRole('navigation', { name: '评测' }), '新对比').click();
+  await page.getByRole('checkbox', { name: `Claude Code · ${SCRIPTED}` }).click();
+  await page.getByRole('radiogroup', { name: '每题跑几次' }).getByRole('radio', { name: '1' }).click();
+  await expect(page.getByText('剪完后自动和以前的成绩并排')).toBeVisible();
+  await app.screenshot(info.outputPath('9-只选一位.png'));
+  await button(page, '开始对比').click();
+  await settled(page);
+  await expect(columns(page)).toHaveCount(2);
+  await expectSealed(page);
+  await button(page, 'B 更好').click();
+  await expect(columns(page).filter({ hasText: SCRIPTED })).toHaveCount(1);
+  await app.screenshot(info.outputPath('10-和旧成绩并排.png'));
+  await button(page, '删除').click();
+  await expect(page.getByRole('dialog')).toContainText('这 1 份');
+  await button(page.getByRole('dialog'), '删除').click();
+  await expect(page.getByRole('row')).toHaveCount(3);
+});
+
 test('手动运行：在终端里执行给出的命令；剪完后同步播放', async ({ app, page }) => {
   await titledDraft(app);
   await toCase(page);
@@ -190,7 +265,7 @@ test('手动运行：在终端里执行给出的命令；剪完后同步播放',
   expect(gaps.sort((a, b) => a - b)[Math.floor(gaps.length / 2)]).toBeLessThan(300);
   if (await button(bar, '暂停').isVisible()) await page.keyboard.press('Space');
   await expect.poll(async () => (await player()).some((p) => p.playing)).toBe(false);
-  await page.keyboard.press('ArrowLeft');
+  // 停下就在同一刻，不用再对齐
   await expect.poll(async () => { const [a, b] = await player(); return a!.timeMs === b!.timeMs && a!.timeMs > 0; }).toBe(true);
   const colors = () => page.locator('article iframe').evaluateAll((list) => Promise.all(list.map(async (f) => { const p = (f as HTMLIFrameElement & { contentWindow: Window }).contentWindow.opencut.services().media.player; let bits = ''; for (let k = 0; k < 12; k++) bits += parseInt((await p.pickColor((k + 0.5) / 12, 0.95))!.slice(3, 5), 16) > 128 ? 1 : 0; return bits; })));
   await expect.poll(async () => { const [a, b] = await colors(); return a === b && a!.includes('1'); }).toBe(true);
@@ -202,7 +277,7 @@ test('手动运行：在终端里执行给出的命令；剪完后同步播放',
   await expect(data.locator('tr', { hasText: '费用' }).getByRole('cell')).toHaveText(['—', '—']);
 });
 
-test('停止与刷新：没跑完的标为中断，不计成绩，重跑后照常完成', async ({ app, page }, info) => {
+test('停止与刷新：没跑完的标为中断，不计成绩，重跑后照常完成；不受用户自己的 Agent 影响', async ({ app, page, baseURL }, info) => {
   await titledDraft(app);
   await toCase(page);
   await page.getByRole('checkbox', { name: 'Claude Code · 当前版本' }).click();
@@ -214,6 +289,15 @@ test('停止与刷新：没跑完的标为中断，不计成绩，重跑后照�
   // 关掉盲评才看得到谁在剪、才能单独停下
   await page.getByRole('switch', { name: '盲评' }).click({ timeout: 60_000 });
   await expect(column(/^Codex/)).toContainText('查看草稿', { timeout: 60_000 });
+  // 用户自己的 Agent 这时来操作：不会落到选手的草稿上
+  const mine = new Client({ name: 'claude-code', version: '1' });
+  await mine.connect(new StdioClientTransport({ command: process.execPath, args: [join(import.meta.dirname, '../../../packages/cli/src/main.ts'), 'mcp', '--port', new URL(baseURL!).port], stderr: 'inherit' }));
+  try {
+    for (const [name, args] of [['get_editor_state', {}], ['run_script', { code: "d.addText({ content: '乱入', atMs: 0, durationMs: 1000 })" }], ['get_editor_state', { draftId: (await shownIds(page))[0]! }]] as const) {
+      const r = await mine.callTool({ name, arguments: args }) as { isError?: boolean; content: { text: string }[] };
+      expect([r.isError, r.content[0]!.text]).toEqual([true, expect.stringContaining('评测')]);
+    }
+  } finally { await mine.close(); }
   await app.screenshot(info.outputPath('2-进行中（公开）.png'));
   await button(column(/^Codex/), '停止').click();
   await expect(column(/^Codex/)).toContainText('中断了');

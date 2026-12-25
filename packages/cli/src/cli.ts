@@ -157,7 +157,7 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
       const open = (await liveStatus(port))?.pages.filter((p) => p.projectId).map((p) => `「${p.name}」（${p.projectId}）`) ?? [];
       throw new LiveError(`请用 --draft 写明要操作的草稿编号${open.length ? `。现在打开着：${open.join('、')}` : ''}。用户没有给出编号时，先用 opencut live state 查看他正在看的草稿`);
     }
-    const client = createLiveClient({ agent: () => agent, session: `cli:${agent}:${v.draft ?? ''}`, port, draft: v.draft });
+    const client = createLiveClient({ agent: () => agent, session: `cli:${agent}:${v.draft ?? ''}`, port, draft: FREE_TOOLS.includes(tool) ? undefined : v.draft });
     if (action === 'run') { const r = await scriptOnPage(client, await script(need(1, '脚本文件（或 - 表示标准输入）'))); (r.isError ? io.err : io.out)(r.content); return r.isError ? 1 : 0; }
     if (action === 'apply') {
       const source = need(1, '命令文件（或 - 表示标准输入）');

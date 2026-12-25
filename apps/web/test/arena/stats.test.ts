@@ -1,6 +1,7 @@
 import { DraftEditor, createDraft } from '@opencut/core';
 import { describe, expect, it } from 'vitest';
-import { compareDrafts, scoreboard } from '@/arena/stats.ts';
+import type { VersionInfo } from '../../../../packages/cli/src/arena/protocol.ts';
+import { compareDrafts, isEarlier, rivalOf, scoreboard } from '@/arena/stats.ts';
 import type { Trial, Vote } from '@/arena/types.ts';
 
 const player = (over = {}) => ({ id: 'a', name: '', agent: 'claude', model: '', version: 'current', edit: 'default', commit: 'c1', changes: '', versionLabel: 'c1', ...over }) as Trial['contender'];
@@ -14,6 +15,19 @@ describe('成绩单', () => {
     const rows = scoreboard([trial('1', player()), trial('2', player({ id: 'b', name: '改名了' })), trial('3', player({ commit: 'c2' })), trial('4', player({ changes: 'x' })), trial('5', player({ model: 'opus' })), trial('6', player({ edit: 'code' }))], []);
     expect(rows.map((r) => r.total.runs)).toEqual([1, 1, 1, 1, 2]);
     expect(rows.at(-1)!.contender.name).toBe('改名了');
+  });
+  it('「其他 Agent」按名字分开', () => {
+    const rows = scoreboard([trial('1', player({ agent: 'other', name: 'Cursor' })), trial('2', player({ agent: 'other', name: 'Gemini CLI' }))], [vote('1', '2', '1')]);
+    expect(rows.map((r) => [r.contender.name, r.total.wins, r.total.losses])).toEqual([['Gemini CLI', 0, 1], ['Cursor', 1, 0]]);
+  });
+  it('上一版只算历史里的，并行的分支不算；没有上一版时拿最近的别的选手对照', () => {
+    const v = (id: string, before: string[]) => ({ id, commit: id, before }) as VersionInfo, versions = [v('c3', ['c2', 'c1']), v('side', ['c1']), v('c2', ['c1']), v('c1', [])], now = player({ commit: 'c3' });
+    expect([isEarlier(player({ commit: 'c2' }), now, versions), isEarlier(player({ commit: 'side' }), now, versions), isEarlier(player({ commit: 'c2', model: 'opus' }), now, versions)]).toEqual([true, false, false]);
+    expect(isEarlier(player({ commit: 'side' }), now, [])).toBe(true);
+    const trials = [trial('a', player({ commit: 'c2' })), trial('b', player({ commit: 'c1' })), trial('c', player({ commit: 'side' })), trial('d', now), trial('e', player({ commit: 'c2' }), { state: 'failed' })];
+    expect(rivalOf(now, 'x', trials, versions)?.id).toBe('a');
+    expect(rivalOf(player({ model: 'opus' }), 'x', trials, versions)?.id).toBe('d');
+    expect(rivalOf(now, 'y', trials, versions)).toBeUndefined();
   });
   it('中断的不算；没做完的算没通过；取不到的数据不当作 0', () => {
     const [row] = scoreboard([

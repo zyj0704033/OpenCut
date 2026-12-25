@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { main } from '../src/cli.ts';
-import { createLiveClient, filesFor } from '../src/live/client.ts';
+import { createLiveClient, filesFor, liveStatus } from '../src/live/client.ts';
 import { createLiveHub, type LiveHub } from '../src/live/hub.ts';
 import type { LiveCall, LiveEndpoint, LiveReply, ToPage } from '../src/live/protocol.ts';
 
@@ -75,6 +75,43 @@ it('第一次操作后锁定草稿：用户看别处也不影响，草稿关掉�
   expect((await one.call('x')).content).toBe('b:x');
   expect((await one.call('get_editor_state', { draftId: 'zzz' })).isError).toBe(true);
   expect((await one.call('x')).content).toContain('草稿 zzz 现在没有打开');
+});
+
+it('启动时指定了草稿的，不能换成别的', async () => {
+  const b = await page('b'), one = client('a');
+  await page('a', (c) => ({ content: `a:${c.tool}`, bind: 'b' }));
+  for (const [tool, args] of [['get_editor_state', { draftId: 'b' }], ['open_draft', { draftId: 'b' }], ['create_draft', {}]] as const) expect(await one.call(tool, args)).toMatchObject({ isError: true, content: expect.stringContaining('不能换草稿') });
+  for (const args of [{}, { draftId: 'a' }]) expect((await one.call('get_editor_state', args)).content).toBe('a:get_editor_state');
+  expect((await one.call('x')).content).toBe('a:x');
+  expect(b.calls).toEqual([]);
+});
+
+it('评测选手只能操作自己的草稿，看不到别的；其他智能体碰不到选手的草稿', async () => {
+  const now = Date.now(), raw = async (session: string, tool: string, args: object = {}, draft?: string) => {
+    const { token } = JSON.parse(await readFile(join(dir, 'home', `live-${port}.json`), 'utf8')) as LiveEndpoint;
+    return await (await fetch(`http://127.0.0.1:${port}/api/live/call`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ session, agent: 'x', tool, args, ...(draft ? { draft } : {}) }) })).json() as LiveReply;
+  };
+  // 主窗口停在评测页，两位选手各有一个页面
+  const home = await page(null, undefined, { activeAtMs: now }), one = await page('trial_1', undefined, { activeAtMs: 1 }), two = await page('trial_2', undefined, { activeAtMs: 1 });
+  expect((await raw('p1', 'run', {}, 'trial_1')).content).toBe('trial_1:run');
+  // 不经过客户端、直接改请求也换不了
+  for (const [args, draft] of [[{}, 'trial_2'], [{}, 'u'], [{}, undefined], [{ draftId: 'trial_2' }, 'trial_1']] as const) expect(await raw('p1', 'get_editor_state', args, draft)).toMatchObject({ isError: true, content: expect.stringContaining('不能换草稿') });
+  expect((await raw('p1', 'list_browser_drafts', {}, 'trial_1')).content).toBe('trial_1:list_browser_drafts');
+
+  // 用户自己的智能体：没有别的草稿开着就停下
+  expect((await raw('user', 'get_editor_state')).content).toContain('正在进行 Agent 评测');
+  const u = await page('u', undefined, { activeAtMs: 2 });
+  expect((await raw('user', 'get_editor_state')).content).toBe('u:get_editor_state');
+  for (const [tool, args, draft] of [['get_editor_state', { draftId: 'trial_1' }, undefined], ['open_draft', { draftId: 'trial_1' }, undefined], ['x', {}, 'trial_1']] as const) expect(await raw('user', tool, args, draft)).toMatchObject({ isError: true, content: expect.stringContaining('只有参加评测的') });
+  const missing = (await raw('user', 'x', {}, 'zzz')).content;
+  expect(missing).toContain('「稿 u」'); expect(missing).not.toContain('trial_');
+
+  // 选手的页面关掉了：不提别的草稿
+  one.ws.terminate(); await new Promise((ok) => setTimeout(ok, 30));
+  const gone = (await raw('p1', 'x', {}, 'trial_1')).content;
+  expect(gone).toContain('没有打开'); expect(gone).not.toMatch(/稿 u|trial_2/);
+  expect([home.calls.length, two.calls.length, u.calls.length]).toEqual([0, 0, 1]);
+  expect((await liveStatus(port))!.pages.map((p) => p.projectId)).toEqual([null, 'u']);
 });
 
 it('耗时任务回到原来的页面去等，即使用户已经换到别的窗口', async () => {

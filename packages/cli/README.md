@@ -99,8 +99,9 @@ codex mcp add opencut -- node "<仓库目录>/packages/cli/src/main.ts" mcp
 
 网页的「Agent 评测」经由 `src/arena/` 里的服务工作，它附在 `npm start` 和 `npm run dev` 的服务器上，接口约定见 [protocol.ts](src/arena/protocol.ts)：
 
-- 列出可以比较的 OpenCut 版本：每个能操作网页的提交都算一个，包括标签和分支。评测旧版本时，把那个提交的 `packages/` 取出到 `.opencut/versions/`，只保留最近用过的几个，不影响当前代码。
+- 列出可以比较的 OpenCut 版本：每个能操作网页的提交都算一个，包括标签和分支。评测旧版本时，把那个提交的 `packages/` 取出到 `.opencut/versions/`，只保留最近用过的几个，不影响当前代码。测当前代码时，也先把此刻的 `packages/` 存成固定的一份，跑的途中可以继续改。
 - 在空的临时目录里启动 `claude` 或 `codex`，只给它 OpenCut 的工具，读取过程、用时、token 和费用。页面关闭或点停止时，它也随之结束。
+- 选手始终只能操作自己那份草稿；`opencut mcp --draft <编号>` 启动后也不能换草稿。
 - 只接受本机、同源的页面。
 
 内置题里能自动核对的几道也可以在命令行批量跑（会消耗模型额度）：`node tests/bench/run.mjs <应用地址> <结果.jsonl>`。

@@ -6,9 +6,9 @@ import { newProjectId } from '@/storage/projects.ts';
 import { editorStore } from '@/store';
 import { builtinCases } from './cases/index.ts';
 import { drop, put, readAll, type Records } from './db.ts';
-import { fetchAgents, fetchVersions } from './service.ts';
+import { fetchAgents, fetchVersions, freezeCurrent } from './service.ts';
 import type { AgentInfo, AgentKind, EditChoice, VersionInfo } from '../../../../packages/cli/src/arena/protocol.ts';
-import { versionNick, type ArenaCase, type Contender, type ContenderSnapshot, type Round, type Trial, type Vote } from './types.ts';
+import { isArenaDraft, versionNick, type ArenaCase, type Contender, type ContenderSnapshot, type Round, type Trial, type Vote } from './types.ts';
 
 export interface ArenaState {
   /** 历史记录已读出 */
@@ -45,7 +45,8 @@ async function forget(table: keyof Records, ids: readonly string[]): Promise<voi
 // ---------- 读取 ----------
 
 /** 一轮进行期间，所在窗口持有这把锁；窗口关闭或刷新时浏览器自动释放 */
-export const roundLock = (roundId: string): string => `opencut-arena:${roundId}`;
+const LOCK = 'opencut-arena:';
+export const roundLock = (roundId: string): string => `${LOCK}${roundId}`;
 /** 本窗口正在跑的轮次 */
 export const running = new Set<string>();
 
@@ -56,14 +57,27 @@ async function loadRecords(): Promise<void> {
   // 拿得到锁说明没有窗口在跑它：没跑完的是中途关掉的。别的窗口正在跑时，等它结束再读一次
   for (const id of new Set(r.trials.filter(active).map((t) => t.roundId))) void navigator.locks.request(roundLock(id), async () => {
     const { trials } = await readAll();
-    for (const t of trials.filter((x) => x.roundId === id)) await record('trials', active(t) ? { ...t, state: 'interrupted', error: '页面在中途关闭或刷新了' } : t);
+    for (const t of trials.filter((x) => x.roundId === id)) await record('trials', settled(t));
   });
+  void removeStrays().catch((e: unknown) => console.warn('清理评测草稿失败', e));
+}
+/** 准备途中关掉页面会留下没有记录的草稿，界面上看不到。先列草稿、再看有没有窗口在准备或运行、最后读记录，这样不会误删别的窗口刚存下的 */
+async function removeStrays(): Promise<void> {
+  const { projects } = services(), drafts = (await projects.ids()).filter(isArenaDraft);
+  if (!drafts.length || (await navigator.locks.query()).held?.some((l) => l.name?.startsWith(LOCK))) return;
+  const { cases, trials } = await readAll(), known = new Set([...cases.map((c) => c.id), ...trials.flatMap((t) => [t.id, t.sourceDraftId])]), strays = drafts.filter((id) => !known.has(id));
+  for (const id of strays) await projects.remove(id);
+  if (strays.length) await projects.collectGarbage();
 }
 async function loadService(): Promise<void> {
   const [agents, versions] = await Promise.all([fetchAgents(), fetchVersions()]);
   set(agents && versions ? { agents, versions, service: 'ok' } : { service: 'missing' });
 }
-export const refreshVersions = async (): Promise<void> => { const versions = await fetchVersions(); if (versions) set({ versions }); };
+/** 开始前取得最新的版本；要用当前代码时，先存成固定的一份，之后再改也不影响这一轮 */
+export async function prepareVersions(contenders: readonly Pick<Contender, 'version'>[]): Promise<void> {
+  const frozen = contenders.some((c) => c.version === 'current') ? await freezeCurrent() : null, versions = await fetchVersions();
+  if (versions) set({ versions: frozen ? [frozen, ...versions.filter((v) => v.id !== 'current')] : versions });
+}
 
 const SEEDED = 'opencut-arena-ready', BASELINE = 'before-code-editing';
 /** 第一次使用时给出两个选手作为起点，之后完全由用户决定 */
@@ -114,8 +128,10 @@ export async function loadDraft(id: string): Promise<Draft> {
 export async function createCase({ title, group, prompt, focus, draftId }: Pick<ArenaCase, 'title' | 'group' | 'prompt' | 'focus'> & { draftId: string }): Promise<ArenaCase> {
   if (editorStore.getState().projectId === draftId && !(await saveNow())) throw new Error('草稿还没有保存成功，请稍后再试');
   const id = newId('case'), item: ArenaCase = { id, title, group, prompt, focus, builtin: false, checkable: false, createdAtMs: Date.now() };
-  await services().projects.save({ ...await loadDraft(draftId), id, name: title.slice(0, MAX_NAME) });
-  await put('cases', item);
+  await navigator.locks.request(roundLock(id), async () => {
+    await services().projects.save({ ...await loadDraft(draftId), id, name: title.slice(0, MAX_NAME) });
+    await put('cases', item);
+  });
   set((s) => ({ cases: [...builtinCases, item, ...s.cases.filter((c) => !c.builtin)] }));
   return item;
 }
@@ -131,8 +147,25 @@ export async function removeCase(id: string): Promise<void> {
 // ---------- 成绩与评选 ----------
 
 export const addVote = (v: Vote): Promise<void> => record('votes', v, 'last');
+/** 没有窗口在跑它却还没跑完的，是中途关掉的 */
+const settled = (t: Trial): Trial => (active(t) ? { ...t, state: 'interrupted', error: '页面在中途关闭或刷新了' } : t);
+export const BUSY = '这一轮正在另一个窗口里运行，等它结束再试';
+/** 占住没在本窗口运行的几轮再做 run，期间别的窗口不能重跑它们。有一轮正在别的窗口里跑就不做 */
+export async function whileIdle<T>(roundIds: readonly string[], run: () => Promise<T>): Promise<T> {
+  const [id, ...rest] = roundIds.filter((r) => !running.has(r));
+  if (!id) return run();
+  return await navigator.locks.request(roundLock(id), { ifAvailable: true }, async (lock) => {
+    if (!lock) throw new Error(BUSY);
+    // 别的窗口可能重跑过，本窗口里的还是旧样子
+    for (const t of (await readAll()).trials) if (t.roundId === id && get().trials.some((x) => x.id === t.id)) await record('trials', settled(t));
+    return whileIdle(rest, run);
+  }) as T;
+}
 /** 删除成绩，连同草稿、相关投票与空了的轮次。正在跑的不删 */
 export async function removeTrials(ids: readonly string[]): Promise<void> {
+  await whileIdle([...new Set(get().trials.filter((t) => ids.includes(t.id)).map((t) => t.roundId))], () => removeIdle(ids));
+}
+async function removeIdle(ids: readonly string[]): Promise<void> {
   const { trials, votes, rounds } = get(), gone = trials.filter((t) => ids.includes(t.id) && !active(t)), left = trials.filter((t) => !gone.includes(t)), { projects } = services();
   const names = gone.map((t) => t.id), sources = new Set(gone.map((t) => t.sourceDraftId).filter((id) => !left.some((t) => t.sourceDraftId === id)));
   await forget('trials', names);
@@ -141,9 +174,9 @@ export async function removeTrials(ids: readonly string[]): Promise<void> {
   for (const id of [...names, ...sources]) await projects.remove(id);
   await projects.collectGarbage();
 }
-/** 采用这一版：复制成普通草稿，返回编号 */
-export async function adoptTrial(id: string): Promise<string> {
-  const t = get().trials.find((x) => x.id === id), draft = await loadDraft(id), copy = { ...draft, id: newProjectId(), name: `${t?.case.title ?? draft.name} ${t ? contenderLabel(t.contender) : ''}`.trim().slice(0, MAX_NAME), createdAtMs: Date.now() };
+/** 采用这一版：复制成普通草稿，返回编号。盲评还没揭晓时用 alias 代替选手的名字 */
+export async function adoptTrial(id: string, alias?: string): Promise<string> {
+  const t = get().trials.find((x) => x.id === id), draft = await loadDraft(id), copy = { ...draft, id: newProjectId(), name: `${t?.case.title ?? draft.name} ${alias ?? (t ? contenderLabel(t.contender) : '')}`.trim().slice(0, MAX_NAME), createdAtMs: Date.now() };
   await services().projects.save(copy);
   return copy.id;
 }

@@ -1,4 +1,4 @@
-import { Check, CircleAlert, CircleSlash, Equal, EyeOff, FileCheck2, Film, Pause, Play, RotateCw, Swords, ThumbsUp, Trash2 } from 'lucide-react';
+import { ArrowRight, Check, CircleAlert, CircleSlash, Equal, EyeOff, FileCheck2, Film, Pause, Play, RotateCw, Swords, ThumbsUp, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatTimecode } from '@opencut/core';
 import { openProject } from '@/app/projects.ts';
@@ -10,7 +10,7 @@ import { cancelRound, cancelTrial, finishManual, launchInfo, rerunTrial, startRo
 import { addVote, adoptTrial, arenaStore, contenderLabel, removeTrials } from '../store.ts';
 import type { Round, Trial, Vote } from '../types.ts';
 import { CopyBox, problemText } from './bits.tsx';
-import { NAMES, finished, formatDay, groupKey, pairsOf, shuffled, voteId, voteOf } from './lib.ts';
+import { NAMES, codeNote, finished, formatDay, groupKey, groupsOf, pairsOf, progressOf, shuffled, voteId, voteOf, type Progress } from './lib.ts';
 import { Metrics } from './metrics.tsx';
 import { go } from './route.ts';
 import css from './arena.module.css';
@@ -20,23 +20,23 @@ interface Column { trial: Trial; name: string }
 const usable = (t: Trial) => t.state === 'done';
 
 export function RoundView({ roundId, caseId, attempt }: { roundId: string | null; caseId: string | null; attempt: number }) {
-  const rounds = arenaStore((s) => s.rounds), trials = arenaStore((s) => s.trials);
+  const rounds = arenaStore((s) => s.rounds), trials = arenaStore((s) => s.trials), votes = arenaStore((s) => s.votes);
   const list = useMemo(() => [...rounds].filter((r) => trials.some((t) => t.roundId === r.id)).sort((a, b) => b.createdAtMs - a.createdAtMs), [rounds, trials]);
   const round = roundId ? list.find((r) => r.id === roundId) : list[0];
   if (!round) return <Nothing text={roundId && list.length ? '这一轮的成绩已经删除' : '还没有做过对比'} />;
-  const mine = trials.filter((t) => t.roundId === round.id), ids = [...new Set([...round.caseIds, ...mine.map((t) => t.case.id)])].filter((id) => mine.some((t) => t.case.id === id));
-  const current = caseId && ids.includes(caseId) ? caseId : ids[0]!, ofCase = mine.filter((t) => t.case.id === current), attempts = [...new Set(ofCase.map((t) => t.attempt))].sort((a, b) => a - b), at = attempts.includes(attempt) ? attempt : attempts[0]!;
-  const shown = ofCase.filter((t) => t.attempt === at).sort((a, b) => round.contenderIds.indexOf(a.contender.id) - round.contenderIds.indexOf(b.contender.id)), running = mine.filter((t) => !finished(t));
+  const groups = groupsOf(round, trials).map((g) => ({ ...g, progress: progressOf(g.trials, votes) })), ids = [...new Set(groups.map((g) => g.caseId))], running = trials.filter((t) => t.roundId === round.id && !finished(t));
+  const current = caseId && ids.includes(caseId) ? caseId : ids[0]!, ofCase = groups.filter((g) => g.caseId === current), shown = ofCase.find((g) => g.attempt === attempt) ?? ofCase[0]!, at = shown.attempt, i = groups.indexOf(shown);
+  const next = [...groups.slice(i + 1), ...groups.slice(0, i)].find((g) => g.progress === 'vote');
   return (
     <div className={css.compare}>
       <div className={css.roundBar}>
         <div className={css.roundPick}><Select label="选择哪一轮" value={round.id} options={list.slice(0, 40).map((r) => ({ value: r.id, label: roundTitle(r, trials) }))} onChange={(id) => go('round', id)} /></div>
-        {ids.length > 1 && <nav className={css.cases} aria-label="这一轮的题目">{ids.map((id) => { const of = mine.filter((t) => t.case.id === id); return <button key={id} type="button" aria-current={id === current || undefined} onClick={() => go('round', round.id, id)}><State trials={of} />{of[0]!.case.title}</button>; })}</nav>}
-        {attempts.length > 1 && <Segmented label="第几次" value={String(at)} options={attempts.map((n) => ({ value: String(n), label: `第 ${n} 次` }))} onChange={(n) => go('round', round.id, current, n)} />}
+        {ids.length > 1 && <nav className={css.cases} aria-label="这一轮的题目">{ids.map((id) => { const of = groups.filter((g) => g.caseId === id); return <button key={id} type="button" aria-current={id === current || undefined} onClick={() => go('round', round.id, id)}><State list={of.map((g) => g.progress)} />{of[0]!.trials[0]!.case.title}</button>; })}</nav>}
+        {ofCase.length > 1 && <Segmented label="第几次" value={String(at)} options={ofCase.map((g) => ({ value: String(g.attempt), label: `第 ${g.attempt} 次${g.progress === 'voted' ? ' ✓' : g.progress === 'vote' ? ' •' : ''}` }))} onChange={(n) => go('round', round.id, current, n)} />}
         <span className={css.gap} />
         {running.length > 0 && <><span className={css.muted}><Spinner />还剩 {running.length} 次</span><Button size="s" variant="danger" onClick={() => void confirmDialog({ title: '停止这一轮', message: '正在剪的会停下，还没开始的不再运行。已经完成的保留。', danger: true, confirm: '停止' }).then((ok) => { if (ok) cancelRound(round.id); })}>全部停止</Button></>}
       </div>
-      <Match key={`${round.id}/${current}/${at}`} trials={shown} blindable />
+      <Match key={`${round.id}/${current}/${at}`} trials={shown.trials} own={shown.trials.filter((t) => t.roundId === round.id)} blindable {...(next ? { onNext: () => go('round', round.id, next.caseId, next.attempt) } : {})} />
     </div>
   );
 }
@@ -44,9 +44,12 @@ const roundTitle = (r: Round, trials: readonly Trial[]): string => {
   const mine = trials.filter((t) => t.roundId === r.id), cases = new Set(mine.map((t) => t.case.id)).size;
   return `${formatDay(r.createdAtMs)} · ${cases > 1 ? `${cases} 道题` : mine[0]!.case.title}`;
 };
-function State({ trials }: { trials: Trial[] }) {
-  if (trials.some((t) => !finished(t))) return trials.some((t) => t.state === 'running') ? <Spinner /> : <i className={css.dot} />;
-  return trials.some((t) => t.state === 'done') ? <Check size={13} /> : <CircleAlert size={13} />;
+/** 一道题的几组里最需要留意的状态 */
+function State({ list }: { list: Progress[] }) {
+  if (list.includes('running')) return <Spinner />;
+  if (list.includes('waiting')) return <i className={css.dot} />;
+  if (list.includes('vote')) return <i className={css.dot} data-vote role="img" aria-label="还没投票" />;
+  return list.includes('voted') ? <Check size={13} aria-label="已投票" /> : <CircleAlert size={13} aria-label="没有可以比的" />;
 }
 
 /** 从成绩单回看：可以再挑同一题的另一份成绩来比，不必重跑旧版本 */
@@ -73,7 +76,7 @@ function Nothing({ text }: { text: string }) {
 
 const peeked = new Set<string>();
 /** 同一道题的几份成绩并排 */
-function Match({ trials, blindable }: { trials: Trial[]; blindable?: boolean }) {
+function Match({ trials, own = trials, blindable, onNext }: { trials: Trial[]; /** 其中属于这一轮的；其余是拿来对照的旧成绩 */ own?: Trial[]; blindable?: boolean; /** 去下一组还没投票的 */ onNext?(): void }) {
   const votes = arenaStore((s) => s.votes), key = groupKey(trials), [blindOn, setBlindOn] = useState(!peeked.has(key)), [pair, setPair] = useState<[string, string] | null>(null);
   const [picture, setPicture] = useState(false), [original, setOriginal] = useState(false), [apis, setApis] = useState<Record<string, FrameApi>>({});
   const good = trials.filter(usable), pairs = pairsOf(good.map((t) => t.id)), pending = pairs.filter(([a, b]) => !voteOf(votes, a, b)), done = trials.every(finished);
@@ -107,9 +110,9 @@ function Match({ trials, blindable }: { trials: Trial[]; blindable?: boolean }) 
         {original && <article className={css.column} aria-label="原片"><header><i data-original><Film size={13} /></i><b>原片</b><small>剪之前的样子</small></header><div className={css.frame}><TrialFrame draftId={trials[0]!.sourceDraftId} title="原片" onReady={(api) => ready(trials[0]!.sourceDraftId, api)} /></div></article>}
       </div>
       {!manual && <PlayBar frames={list} names={trials.length < 2 ? names.map((n) => (n === 'A' ? '成片' : n)) : names} disabled={anyRunning} picture={picture} onPicture={setPicture} original={original} onOriginal={setOriginal} />}
-      {done && judge.length === 2 && <VoteBar key={judge.map((c) => c.trial.id).join()} pair={[judge[0]!, judge[1]!]} blind={blind} left={pending.length} vote={voteOf(votes, judge[0]!.trial.id, judge[1]!.trial.id)} fair={blind && !peeked.has(key)} onVoted={() => setPair(null)} />}
+      {done && judge.length === 2 && <VoteBar key={judge.map((c) => c.trial.id).join()} pair={[judge[0]!, judge[1]!]} blind={blind} left={pending.length} vote={voteOf(votes, judge[0]!.trial.id, judge[1]!.trial.id)} fair={blind && !peeked.has(key)} onVoted={() => setPair(null)} {...(onNext && !pending.length ? { onNext } : {})} />}
       {active.some((c) => finished(c.trial)) && (blind ? done && <p className={css.sealed}><EyeOff size={14} />用时、费用、核对结果和过程会在投票后显示</p> : <Metrics columns={active.filter((c) => finished(c.trial))} />)}
-      {done && <Actions trials={trials} columns={columns} blind={blind} />}
+      {done && <Actions trials={own} columns={columns} blind={blind} />}
     </>
   );
 }
@@ -134,7 +137,7 @@ const clock = (ms: number) => { const s = Math.max(0, Math.floor(ms / 1000)); re
 const STATES: Record<Trial['state'], string> = { waiting: '排队中', running: '正在剪', done: '剪完了', failed: '没有完成', interrupted: '中断了' };
 
 function TrialColumn({ column: { trial: t, name }, blind, solo, open, onReady }: { column: Column; blind: boolean; solo: boolean; /** 是否显示画面 */ open: boolean; onReady(id: string, api: FrameApi): void }) {
-  const running = t.state === 'running', now = useNow(running), label = contenderLabel(t.contender), last = t.log.at(-1), online = arenaStore((s) => s.service === 'ok'), title = blind ? `作品 ${name}` : label;
+  const running = t.state === 'running', now = useNow(running), label = contenderLabel(t.contender), last = t.log.at(-1), online = arenaStore((s) => s.service === 'ok'), versions = arenaStore((s) => s.versions), note = codeNote(t.contender, versions), title = blind ? `作品 ${name}` : label;
   // 排队时间不算
   const began = useRef(0);
   if (running) began.current ||= Date.now();
@@ -142,7 +145,7 @@ function TrialColumn({ column: { trial: t, name }, blind, solo, open, onReady }:
   return (
     <article className={css.column} aria-label={title}>
       <header>
-        {!solo && <i>{name}</i>}<b title={blind ? undefined : label}>{title}</b>{!blind && t.contender.name && <small>{t.contender.versionLabel}</small>}
+        {!solo && <i>{name}</i>}<b title={blind ? undefined : label}>{title}</b>{!blind && <small title={note}>{note}</small>}
         <span className={css.gap} />
         <span className={css.state} data-state={t.state}>{running && <Spinner />}{STATES[t.state]}{running && !blind && <time>{clock(now - started)}</time>}</span>
         {(t.state === 'failed' || t.state === 'interrupted') && <Button size="s" icon={RotateCw} disabled={!online} onClick={() => void rerunTrial(t.id).catch((e: unknown) => toast.error(problemText(e)))}>重跑</Button>}
@@ -199,7 +202,7 @@ function PlayBar({ frames, names, disabled, picture, onPicture, original, onOrig
   );
 }
 
-function VoteBar({ pair: [a, b], blind, fair, left, vote, onVoted }: { pair: [Column, Column]; blind: boolean; /** 投票前确实没看过身份 */ fair: boolean; left: number; vote: Vote | undefined; onVoted(): void }) {
+function VoteBar({ pair: [a, b], blind, fair, left, vote, onVoted, onNext }: { pair: [Column, Column]; blind: boolean; /** 投票前确实没看过身份 */ fair: boolean; left: number; vote: Vote | undefined; onVoted(): void; onNext?(): void }) {
   const [note, setNote] = useState(vote?.note ?? ''), [again, setAgain] = useState(false);
   const cast = (winner: string) => {
     void addVote({ id: voteId(a.trial.id, b.trial.id), caseId: a.trial.case.id, trialIds: [a.trial.id, b.trial.id], winner, blind: vote ? vote.blind && !again : fair, note: note.trim(), createdAtMs: Date.now() });
@@ -211,6 +214,7 @@ function VoteBar({ pair: [a, b], blind, fair, left, vote, onVoted }: { pair: [Co
       {vote.winner === 'tie' ? <Equal size={17} /> : vote.winner === 'neither' ? <CircleSlash size={17} /> : <ThumbsUp size={17} />}
       <p><b>{vote.winner === 'tie' ? '你觉得差不多' : vote.winner === 'neither' ? '你觉得都不行' : `你选了 ${who(vote.winner === a.trial.id ? a : b)}`}</b>{vote.note && <span>「{vote.note}」</span>}{blind && left > 0 && <span>还有 {left} 组没投，全部投完后揭晓</span>}</p>
       <Button size="s" variant="ghost" onClick={() => setAgain(true)}>改投</Button>
+      {onNext && <Button variant="primary" icon={ArrowRight} onClick={onNext}>下一组</Button>}
     </section>
   );
   return (
@@ -228,16 +232,16 @@ function VoteBar({ pair: [a, b], blind, fair, left, vote, onVoted }: { pair: [Co
 function Actions({ trials, columns, blind }: { trials: Trial[]; columns: Column[]; blind: boolean }) {
   const contenders = arenaStore((s) => s.contenders), cases = arenaStore((s) => s.cases), service = arenaStore((s) => s.service), [busy, setBusy] = useState(false);
   const ids = [...new Set(trials.map((t) => t.contender.id))], first = trials[0]!, possible = ids.every((id) => contenders.some((c) => c.id === id)) && cases.some((c) => c.id === first.case.id);
-  const adopt = async (t: Trial) => { try { const id = await adoptTrial(t.id); toast.success('已存成草稿，可以接着剪', { action: { label: '打开', run: () => void openProject(id) }, durationMs: 10_000 }); } catch (e) { toast.error(problemText(e)); } };
+  const adopt = async ({ trial: t, name }: Column) => { try { const id = await adoptTrial(t.id, blind ? `作品 ${name}` : undefined); toast.success('已存成草稿，可以接着剪', { action: { label: '打开', run: () => void openProject(id) }, durationMs: 10_000 }); } catch (e) { toast.error(problemText(e)); } };
   const again = async () => {
     if (first.mode === 'auto' && !(await confirmDialog({ title: '再来一次', message: `同一道题再跑 ${ids.length} 次，会消耗你自己的账号额度。这次的成绩会保留。`, confirm: '开始' }))) return;
     setBusy(true);
     try { go('round', (await startRound({ caseIds: [first.case.id], contenderIds: ids, attempts: 1, mode: first.mode })).id); } catch (e) { toast.error(problemText(e)); setBusy(false); }
   };
-  const remove = async () => { if (await confirmDialog({ title: '删除成绩', message: `删除这 ${trials.length} 份成绩和剪好的草稿？投票也会一起删除，不可恢复。`, danger: true, confirm: '删除' })) { await removeTrials(trials.map((t) => t.id)); go('board'); } };
+  const remove = async () => { if (await confirmDialog({ title: '删除成绩', message: `删除这 ${trials.length} 份成绩和剪好的草稿？投票也会一起删除，不可恢复。`, danger: true, confirm: '删除' })) await removeTrials(trials.map((t) => t.id)).then(() => go('board'), (e: unknown) => toast.error(problemText(e))); };
   return (
     <footer className={css.actions}>
-      {columns.filter((c) => usable(c.trial)).map((c) => <Button key={c.name} icon={FileCheck2} onClick={() => void adopt(c.trial)}>{trials.length > 1 ? `采用 ${c.name}` : '采用这一版'}</Button>)}
+      {columns.filter((c) => usable(c.trial)).map((c) => <Button key={c.name} icon={FileCheck2} onClick={() => void adopt(c)}>{columns.length > 1 ? `采用 ${c.name}` : '采用这一版'}</Button>)}
       <small>采用后存成普通草稿，可以接着剪</small><span className={css.gap} />
       {ids.length > 0 && <Button icon={RotateCw} disabled={busy || !possible || service !== 'ok'} onClick={() => void again()}>再来一次</Button>}
       {!blind && <Button variant="ghost" icon={Trash2} onClick={() => void remove()}>删除</Button>}

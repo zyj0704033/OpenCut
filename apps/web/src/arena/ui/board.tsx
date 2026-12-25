@@ -1,9 +1,10 @@
 import { ArrowDown, ArrowUp, Ellipsis, Trash2, Trophy } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { Button, IconButton, MenuButton, confirmDialog } from '@/ui';
-import { contenderKey, scoreboard, type Score, type ScoreRow } from '../stats.ts';
+import { Button, IconButton, MenuButton, confirmDialog, toast } from '@/ui';
+import { contenderKey, isEarlier, scoreboard, type Score, type ScoreRow } from '../stats.ts';
 import { arenaStore, contenderLabel, removeTrials } from '../store.ts';
 import { CASE_GROUPS, type CaseGroup, type Trial } from '../types.ts';
+import { problemText } from './bits.tsx';
 import { GROUPS } from './case-form.tsx';
 import { finished, formatCost, formatCount, formatDay, formatSpan } from './lib.ts';
 import { go } from './route.ts';
@@ -27,9 +28,9 @@ export function Board() {
     return [...names.values()].sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group) || at(a.id) - at(b.id));
   }, [trials, cases]);
   const of = (r: ScoreRow, caseId?: string) => trials.filter((t) => contenderKey(t.contender) === r.key && finished(t) && (!caseId || t.case.id === caseId)).sort((a, b) => b.createdAtMs - a.createdAtMs);
-  const remove = async (list: Trial[], what: string) => { if (await confirmDialog({ title: '删除成绩', message: `删除${what}的 ${list.length} 份成绩？剪好的草稿和投票也会一起删除，不可恢复。`, danger: true, confirm: '删除' })) await removeTrials(list.map((t) => t.id)); };
-  /** 同样的 Agent、模型、编辑方式，往前最近的一个版本 */
-  const previous = (i: number) => rows.slice(i + 1).find((r) => (['agent', 'model', 'edit'] as const).every((k) => r.contender[k] === rows[i]!.contender[k]) && r.contender.commit !== rows[i]!.contender.commit);
+  const remove = async (list: Trial[], what: string) => { if (await confirmDialog({ title: '删除成绩', message: `删除${what}的 ${list.length} 份成绩？剪好的草稿和投票也会一起删除，不可恢复。`, danger: true, confirm: '删除' })) await removeTrials(list.map((t) => t.id)).catch((e: unknown) => toast.error(problemText(e))); };
+  /** 同样的 Agent、模型、编辑方式，往前最近的一个版本。并行的分支不算 */
+  const previous = (i: number) => rows.slice(i + 1).find((r) => isEarlier(r.contender, rows[i]!.contender, versions));
   /** 有上一版的成绩就直接并排，否则只看这一份 */
   const open = (r: ScoreRow, before: ScoreRow | undefined, caseId: string) => go('view', ...[r, before].flatMap((x) => (x && of(x, caseId).find((t) => t.state !== 'interrupted')?.id) ?? []));
   if (!rows.length && !picked) return <div className={css.nothing}><Trophy size={34} strokeWidth={1.2} /><h2>还没有成绩</h2><p>做过的每次对比都会记在这里：一行是一个选手，一列是一道题。Agent 改版之后再跑同样的题，就能看出哪几题变好、哪几题退步。</p><Button variant="primary" onClick={() => go()}>去做第一次对比</Button></div>;

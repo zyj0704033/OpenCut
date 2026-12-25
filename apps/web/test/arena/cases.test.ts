@@ -79,6 +79,16 @@ describe('改标题', () => {
   it('漏改颜色', () => expect(problems(text('新品发布'))).toEqual(['颜色不对']));
   it('另加了一个标题', () => expect(problems(color('#FFD400'), () => [{ name: 'add_text', params: { content: '新品发布' } }])).toEqual(['标题文字不对']));
   it('动了视频', () => expect(problems(text('新品发布'), color('#FFD400'), (d) => [{ name: 'trim_clip', params: { clipId: main(d)[0]!.id, endMs: 5000 } }])).toEqual(['改动了视频']));
+  it('动了音乐、挪了标题、改了标题的大小和时长、多加了东西', () => {
+    const right = [text('新品发布'), color('#FFD400')], also = (...calls: ((d: Draft) => RawCall[])[]) => problems(...right, ...calls), moved = '标题的位置、大小、样式或时间变了';
+    expect(also((d) => [{ name: 'delete_clips', params: { clipIds: [music(d).id] } }])).toEqual(['改动了音乐']);
+    expect(also((d) => [{ name: 'set_properties', params: { clipIds: [music(d).id], properties: { 'audio.volume': 0.6 } } }])).toEqual(['改动了音乐']);
+    expect(also((d) => [{ name: 'set_properties', params: { clipIds: [title(d)], properties: { 'transform.x': 0.4, 'transform.y': 0.45 } } }])).toEqual([moved]);
+    expect(also((d) => [{ name: 'set_text_style', params: { clipIds: [title(d)], style: { fontSize: 1 } } }])).toEqual([moved]);
+    expect(also((d) => [{ name: 'trim_clip', params: { clipId: title(d), endMs: 200 } }])).toEqual([moved]);
+    expect(also((d) => [{ name: 'add_clip', params: { assetId: Object.keys(d.assets)[0], atMs: 0, durationMs: 1000, newTrack: true } }])).not.toEqual([]);
+  });
+  it('只把音乐切开，听起来一样，不算动了', () => expect(problems(text('新品发布'), color('#FFD400'), (d) => [{ name: 'split_clips', params: { clipIds: [music(d).id], atMs: 20_000 } }])).toEqual([]));
 });
 
 describe('批量改字幕', () => {
@@ -106,6 +116,7 @@ describe('拆开长字幕', () => {
 describe('删掉跑题的话', () => {
   const { problems } = scene('judge'), off = drop(headphone, (k) => !k);
   it('删对并加字幕', () => expect(problems(off, captionAll())).toEqual([]));
+  it('把背景音乐也删了', () => expect(problems(off, captionAll(), (d) => [{ name: 'delete_clips', params: { clipIds: [music(d).id] } }])).toEqual(['背景音乐没了']));
   it('字幕带标点、拆成两条也对', () => {
     expect(problems(off, captionAll(undefined, (c) => ({ ...c, text: `${c.text.slice(0, 2)}，${c.text.slice(2)}。` })))).toEqual([]);
     expect(problems(off, (d) => [{ name: 'add_captions', params: { captions: timelineSpeech(d).lines.flatMap((l) => { const mid = l.words[5]!.startMs; return [{ startMs: l.startMs, endMs: mid, text: l.text.slice(0, 5) }, { startMs: mid, endMs: l.endMs, text: l.text.slice(5) }]; }) } }])).toEqual([]);

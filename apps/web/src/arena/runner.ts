@@ -5,9 +5,10 @@ import { agentName, type Activity } from '@/ai/live/store.ts';
 import { builtinCases } from './cases/index.ts';
 import { drop } from './db.ts';
 import { closeFrame, openFrame, type FrameWindow } from './pool.ts';
-import { fetchLaunch, streamRun } from './service.ts';
-import { active, arenaStore, loadDraft, newId, record, refreshVersions, roundLock, running, snapshotOf } from './store.ts';
-import type { LaunchInfo, RunMetrics, RunRequest } from '../../../../packages/cli/src/arena/protocol.ts';
+import { OFFLINE, fetchLaunch, streamRun } from './service.ts';
+import { rivalOf } from './stats.ts';
+import { BUSY, active, arenaStore, loadDraft, newId, prepareVersions, record, roundLock, running, snapshotOf, whileIdle } from './store.ts';
+import { frozenId, type LaunchInfo, type RunMetrics, type RunRequest } from '../../../../packages/cli/src/arena/protocol.ts';
 import type { ArenaCase, Round, Trial } from './types.ts';
 
 const MAX_LOG = 200;
@@ -44,7 +45,12 @@ const releases = new Map<string, () => void>();
 async function hold(roundId: string): Promise<void> {
   if (running.has(roundId)) return;
   running.add(roundId);
-  await new Promise<void>((held) => { void navigator.locks.request(roundLock(roundId), () => new Promise<void>((release) => { releases.set(roundId, release); held(); })); });
+  await new Promise<void>((held, busy) => {
+    void navigator.locks.request(roundLock(roundId), { ifAvailable: true }, (lock) => {
+      if (!lock) { running.delete(roundId); busy(new Error(BUSY)); return undefined; }
+      return new Promise<void>((release) => { releases.set(roundId, release); held(); });
+    });
+  });
 }
 function settleRound(roundId: string): void {
   if (arenaStore.getState().trials.some((t) => t.roundId === roundId && active(t))) return;
@@ -60,14 +66,17 @@ async function startDraft(c: ArenaCase, id: string): Promise<Draft> {
 }
 
 interface RoundOptions { caseIds: readonly string[]; contenderIds: readonly string[]; /** 每题每个选手跑几次 */ attempts: number; /** 「其他 Agent」只能手动 */ mode: 'auto' | 'manual' }
-/** 开始一轮：准备好所有草稿后返回，之后在后台依次进行。同题的选手排在一起 */
+/** 开始一轮：准备好所有草稿后返回，之后在后台依次进行。同题的选手排在一起。整轮都用开始那一刻的代码 */
 export async function startRound({ caseIds, contenderIds, attempts, mode }: RoundOptions): Promise<Round> {
-  await refreshVersions();
   const { cases, contenders } = arenaStore.getState(), { projects } = services();
   const chosen = caseIds.flatMap((id) => cases.find((c) => c.id === id) ?? []), players = contenderIds.flatMap((id) => contenders.find((c) => c.id === id) ?? []);
   if (!chosen.length || !players.length) throw new Error('请至少选择一道题和一个选手');
-  const createdAtMs = Date.now(), round: Round = { id: newId('round'), createdAtMs, caseIds: chosen.map((c) => c.id), contenderIds: players.map((c) => c.id) }, trials: Trial[] = [], saved: string[] = [];
+  await prepareVersions(players);
+  const { trials: past, versions } = arenaStore.getState(), rivals = players.length > 1 ? [] : chosen.flatMap((c) => { const r = rivalOf(snapshotOf(players[0]!), c.id, past, versions); return r ? [[c.id, r.id]] : []; });
+  const createdAtMs = Date.now(), round: Round = { id: newId('round'), createdAtMs, caseIds: chosen.map((c) => c.id), contenderIds: players.map((c) => c.id), ...(rivals.length ? { rivals: Object.fromEntries(rivals) as Record<string, string> } : {}) }, trials: Trial[] = [], saved: string[] = [];
   const save = async (d: Draft) => { await projects.save(d); saved.push(d.id); };
+  // 从准备起就占住：离开页面会提醒，别的窗口也不会把刚存下的草稿当成没人要的
+  await hold(round.id);
   try {
     const sources = new Map<string, Draft>();
     for (const c of chosen) { const d = await startDraft(c, newId('trial')); await save(d); sources.set(c.id, d); }
@@ -78,9 +87,9 @@ export async function startRound({ caseIds, contenderIds, attempts, mode }: Roun
     }
   } catch (e) {
     for (const id of saved) await projects.remove(id);
+    settleRound(round.id);
     throw e;
   }
-  await hold(round.id);
   await record('rounds', round);
   for (const t of trials.toReversed()) await record('trials', t);
   queue.push(trials.map((t) => t.id));
@@ -88,12 +97,17 @@ export async function startRound({ caseIds, contenderIds, attempts, mode }: Roun
 }
 /** 重跑中断或失败的一次：从起始草稿重新开始，用此刻的代码 */
 export async function rerunTrial(id: string): Promise<void> {
+  const old = find(id);
+  if (!old) return;
+  // 别的窗口可能已经重跑过，先看最新的情况
+  await whileIdle([old.roundId], async () => undefined);
   const t = find(id);
   if (!t || (t.state !== 'interrupted' && t.state !== 'failed')) return;
   const { versionLabel: _label, commit: _commit, changes: _changes, ...contender } = t.contender;
-  await refreshVersions();
-  await services().projects.save(copyOf(await loadDraft(t.sourceDraftId), id, t.case.title));
+  await prepareVersions([contender]);
+  const source = await loadDraft(t.sourceDraftId);
   await hold(t.roundId);
+  try { await services().projects.save(copyOf(source, id, t.case.title)); } catch (e) { settleRound(t.roundId); throw e; }
   // 旧结果已经不在，针对它的投票一并作废
   const votes = arenaStore.getState().votes.filter((v) => v.trialIds.includes(id));
   if (votes.length) { arenaStore.setState((s) => ({ votes: s.votes.filter((v) => !votes.includes(v)) })); await drop('votes', votes.map((v) => v.id)); }
@@ -103,7 +117,7 @@ export async function rerunTrial(id: string): Promise<void> {
 
 // ---------- 一次成绩 ----------
 
-const requestOf = (t: Trial): Omit<RunRequest, 'agent'> => ({ model: t.contender.model, version: t.contender.version, edit: t.contender.edit, draftId: t.id, draftName: t.case.title, prompt: t.case.prompt });
+const requestOf = (t: Trial): Omit<RunRequest, 'agent'> => ({ model: t.contender.model, version: t.contender.version === 'current' ? frozenId(t.contender) : t.contender.version, edit: t.contender.edit, draftId: t.id, draftName: t.case.title, prompt: t.case.prompt });
 
 interface Result { state: 'done' | 'failed' | 'interrupted'; error: string | null; metrics: RunMetrics | null }
 const appendLog = (id: string, item: LogItem): void => { const t = find(id); if (t) void patch(id, { log: [...t.log, item].slice(-MAX_LOG) }); };
@@ -122,7 +136,7 @@ async function runAuto(t: Trial, signal: AbortSignal): Promise<Result> {
       case 'failed': result = { state: worked ? 'failed' : 'interrupted', error: [e.message, e.hint].filter(Boolean).join('。'), metrics: e.metrics ?? null };
     }
   });
-  if (!result) throw new Error('和本机服务的连接断了');
+  if (!result) throw new Error(OFFLINE);
   return result;
 }
 /** 手动运行没有 Agent 自己的数据，按网页收到的操作统计。每个操作按编号记一次，列表只留最近几十条也不影响 */
@@ -147,7 +161,9 @@ async function runManual(t: Trial, w: FrameWindow, finished: Promise<void>): Pro
     for (const i of counter.update(items, Date.now())) appendLog(t.id, { atMs: Date.now(), kind: i.state === 'error' ? 'error' : 'call', text: `${agentName(i.agent)}：${[i.title, i.note].filter(Boolean).join('，')}` });
   });
   try { await finished; } finally { stop(); }
-  return { state: 'done', error: null, metrics: counter.metrics() };
+  const metrics = counter.metrics();
+  // 命令没接上或误点了一下，不是选手的问题
+  return metrics.calls ? { state: 'done', error: null, metrics } : { state: 'interrupted', error: '没有收到任何操作，请检查命令或接入配置有没有运行成功', metrics: null };
 }
 /** 核对有标准答案的题。核对程序自己出错时当作没有核对 */
 async function verify(t: Trial): Promise<string[] | null> {

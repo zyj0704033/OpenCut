@@ -8,7 +8,7 @@ import { handleCall, reportOverdue } from './tools.ts';
 
 const RETRY_MS = 1500, RETRY_MAX_MS = 15_000;
 let socket: WebSocket | null = null, attempts = 0;
-/** 精简布局不算用户在看的窗口：没有指明草稿的操作不会落到它上面 */
+/** 精简布局不算用户在看的窗口。它只接受选手对自己那份草稿的操作，见 hub.ts */
 let activeAtMs = embed ? 1 : Date.now();
 const greeted = new Set<string>();
 

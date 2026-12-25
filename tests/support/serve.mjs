@@ -17,7 +17,7 @@ const server = createServer((req, res) => {
   const file = join(root, path.endsWith('/') ? `${path}index.html` : path);
   let size;
   try { const s = statSync(file); if (!s.isFile()) throw new Error(); size = s.size; } catch { res.writeHead(404).end(); return; }
-  const headers = { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless', 'Accept-Ranges': 'bytes', 'Cache-Control': path.startsWith('/assets/') ? 'max-age=31536000' : 'no-cache' };
+  const headers = { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless', 'Content-Security-Policy': "frame-ancestors 'self'", 'Accept-Ranges': 'bytes', 'Cache-Control': path.startsWith('/assets/') ? 'max-age=31536000' : 'no-cache' };
   const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
   const start = range ? Number(range[1]) : 0, end = range?.[2] ? Math.min(size - 1, Number(range[2])) : size - 1;
   res.writeHead(range ? 206 : 200, { ...headers, 'Content-Length': Math.max(0, end - start + 1), ...(range ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {}) });

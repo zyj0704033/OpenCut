@@ -4,10 +4,10 @@ import { openArena } from '@/app/projects.ts';
 import { useEditor } from '@/store';
 import { Button, Spinner, toast } from '@/ui';
 import { arenaStore, contenderLabel, createCase, loadArena } from '../store.ts';
-import type { Trial } from '../types.ts';
+import type { Round } from '../types.ts';
 import { problemText } from './bits.tsx';
 import { CaseFields, EMPTY_CASE, caseFields, type CaseText } from './case-form.tsx';
-import { finished, formatDay, voteOf, pairsOf } from './lib.ts';
+import { finished, formatDay, groupsOf, pairsOf, pendingPairs, voteOf } from './lib.ts';
 import { setupStore } from './setup.ts';
 import css from './arena.module.css';
 
@@ -32,7 +32,7 @@ export function ArenaTab() {
         <h3>最近的对比</h3>
         {!ready ? <Spinner /> : !recent.length ? <p>还没有。也可以直接用准备好的题目来测。</p> : recent.map(({ round, list }) => (
           <button key={round.id} type="button" className={css.recent} onClick={() => void openArena(`round/${round.id}`)}>
-            <b>{[...new Set(list.map((t) => t.case.title))].join('、')}</b><span>{outcome(list)}</span><small>{formatDay(round.createdAtMs)}</small><ChevronRight size={13} />
+            <b>{[...new Set(list.map((t) => t.case.title))].join('、')}</b><span>{outcome(round)}</span><small>{formatDay(round.createdAtMs)}</small><ChevronRight size={13} />
           </button>
         ))}
         <Button block icon={Swords} onClick={() => void openArena()}>打开完整评测</Button>
@@ -41,12 +41,12 @@ export function ArenaTab() {
   );
 }
 /** 盲评没投完时不透露结果 */
-function outcome(list: Trial[]): string {
-  const votes = arenaStore.getState().votes, left = list.filter((t) => !finished(t)).length;
+function outcome(round: Round): string {
+  const { votes, trials } = arenaStore.getState(), groups = groupsOf(round, trials), list = groups.flatMap((g) => g.trials), left = list.filter((t) => !finished(t)).length;
   if (left) return `正在进行，还剩 ${left} 次`;
-  const pairs = pairsOf(list.filter((t) => t.state === 'done')).filter(([a, b]) => a.case.id === b.case.id && a.attempt === b.attempt), voted = pairs.flatMap(([a, b]) => voteOf(votes, a.id, b.id) ?? []);
-  if (!pairs.length) return '没有完成';
-  if (voted.length < pairs.length) return voted.length ? `投了 ${voted.length}/${pairs.length} 组` : '等你投票';
+  const pairs = groups.flatMap((g) => pairsOf(g.trials.filter((t) => t.state === 'done'))), pending = groups.flatMap((g) => pendingPairs(g.trials, votes)).length, voted = pairs.flatMap(([a, b]) => voteOf(votes, a.id, b.id) ?? []);
+  if (!pairs.length) return list.some((t) => t.state === 'done') ? '剪完了' : '没有完成';
+  if (pending) return voted.length ? `投了 ${voted.length}/${pairs.length} 组` : '等你投票';
   const wins = new Map<string, number>();
   for (const v of voted) { const t = list.find((x) => x.id === v.winner); if (t) { const n = contenderLabel(t.contender); wins.set(n, (wins.get(n) ?? 0) + 1); } }
   return wins.size ? [...wins].sort((a, b) => b[1] - a[1]).map(([n, k]) => `${n} 胜 ${k}`).join('，') : '不分胜负';

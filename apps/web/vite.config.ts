@@ -7,8 +7,8 @@ import { createAiProxy } from '../../packages/cli/src/proxy.ts';
 import type { Server } from 'node:http';
 
 const port = Number(process.env.PORT ?? 8700);
-// 跨源隔离：让 WebAssembly 多线程与高精度计时可用
-const headers = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless' };
+// 跨源隔离：让 WebAssembly 多线程与高精度计时可用。不许别的网站嵌入：点一下就可能启动本机的 Agent
+const headers = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless', 'Content-Security-Policy': "frame-ancestors 'self'" };
 
 /** 大模型请求经由本应用的服务器转发，用户不必另开程序；只监听本机、只转发到已知的模型服务 */
 function aiProxy(): Plugin {

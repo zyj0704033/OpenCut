@@ -54,10 +54,10 @@ export interface Trial {
   log: { atMs: number; kind: 'call' | 'error' | 'say'; text: string }[];
 }
 /** 一次「开始」产生的一组成绩 */
-export interface Round { id: string; createdAtMs: number; caseIds: string[]; contenderIds: string[] }
+export interface Round { id: string; createdAtMs: number; caseIds: string[]; contenderIds: string[]; /** 只有一位选手时，各题拿来对照的以前的成绩 */ rivals?: Record<string, string> }
 /** 评选：winner 为更好的成绩编号，'tie' 差不多，'neither' 都不行 */
 export interface Vote { id: string; caseId: string; trialIds: [string, string]; winner: string; blind: boolean; note: string; createdAtMs: number }
 
 /** 版本的名字。主分支会一直往前走，用它称呼某个旧版本会误导 */
 export const versionNick = (v: Pick<VersionInfo, 'names'>): string | undefined => v.names.find((n) => !/^(.+\/)?(main|master)$/.test(n));
-export const isArenaDraft = (id: string): boolean => /^(trial|case)_/.test(id);
+export { isArenaDraft } from '../../../../packages/cli/src/arena/protocol.ts';

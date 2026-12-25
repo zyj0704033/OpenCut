@@ -1,4 +1,5 @@
 import { CLIP_LABELS, diffDrafts, sequenceDuration, type Clip, type Draft } from '@opencut/core';
+import type { VersionInfo } from '../../../../packages/cli/src/arena/protocol.ts';
 import type { ContenderSnapshot, Trial, Vote } from './types.ts';
 
 export interface Score {
@@ -16,8 +17,11 @@ export interface Score {
 }
 export interface ScoreRow { key: string; /** 最近一次的快照 */ contender: ContenderSnapshot; /** 键为题目编号；没做过的题没有这一项 */ cells: Record<string, Score>; total: Score }
 
-/** 同一个选手：换了代码、模型或编辑方式就是新的一行，改名不影响 */
-export const contenderKey = ({ agent, model, commit, changes, edit }: ContenderSnapshot): string => [agent, model, commit, changes, edit].join('|');
+type Setup = Pick<ContenderSnapshot, 'agent' | 'model' | 'edit' | 'name'>;
+/** 除了 OpenCut 版本以外的设置。改名不影响；「其他 Agent」只能靠名字分辨是哪一个 */
+export const setupKey = ({ agent, model, edit, name }: Setup): string => [agent, model, edit, agent === 'other' ? name : ''].join('|');
+/** 同一个选手：换了代码、模型或编辑方式就是新的一行 */
+export const contenderKey = (c: ContenderSnapshot): string => [setupKey(c), c.commit, c.changes].join('|');
 const finished = (t: Trial): boolean => t.state === 'done' || t.state === 'failed';
 
 function group<T>(list: readonly T[], keyOf: (x: T) => string): [string, T[]][] {
@@ -47,6 +51,15 @@ export function scoreboard(trials: readonly Trial[], votes: readonly Vote[]): Sc
   }));
 }
 
+/** a 能不能算 b 的上一版：设置相同，代码在 b 的历史里。并行的分支不算；版本信息还没取到时无从分辨，先按能算 */
+export const isEarlier = (a: ContenderSnapshot, b: ContenderSnapshot, versions: readonly VersionInfo[]): boolean => setupKey(a) === setupKey(b) && a.commit !== b.commit && (!versions.length || Boolean(versions.find((v) => v.commit === b.commit)?.before.includes(a.commit)));
+/** 只跑了一位选手时拿谁来对照：同一题以前做完的成绩里，优先上一版，其次最近的别的选手 */
+export function rivalOf(contender: ContenderSnapshot, caseId: string, trials: readonly Trial[], versions: readonly VersionInfo[]): Trial | undefined {
+  const old = trials.filter((t) => t.case.id === caseId && t.state === 'done' && contenderKey(t.contender) !== contenderKey(contender)).sort((a, b) => b.createdAtMs - a.createdAtMs);
+  const history = versions.find((v) => v.commit === contender.commit)?.before ?? [], earlier = old.filter((t) => isEarlier(t.contender, contender, versions));
+  return earlier.sort((a, b) => history.indexOf(a.contender.commit) - history.indexOf(b.contender.commit))[0] ?? old[0];
+}
+
 export interface DraftChanges {
   beforeMs: number; afterMs: number;
   /** 数量有增减的片段类型 */
@@ -56,6 +69,8 @@ export interface DraftChanges {
   /** 一句话，如「时长 20 秒 → 12.5 秒，文字 +3」 */
   text: string;
 }
+/** 成片和原片一样时的说明 */
+export const UNCHANGED = '没有改动';
 const seconds = (ms: number): string => `${Math.round(ms / 100) / 10} 秒`;
 /** 成片相对起始草稿的变化概况 */
 export function compareDrafts(before: Draft, after: Draft): DraftChanges {
@@ -64,5 +79,5 @@ export function compareDrafts(before: Draft, after: Draft): DraftChanges {
   const counts = (Object.keys(CLIP_LABELS) as Clip['type'][]).map((type) => ({ type, label: CLIP_LABELS[type], before: a.get(type) ?? 0, after: b.get(type) ?? 0 })).filter((c) => c.before !== c.after);
   const changes = diffDrafts(before, { ...after, name: before.name }), of = (kind: string) => changes.filter((c) => c.entity === 'clip' && c.kind === kind).length, changed = of('changed');
   const parts = [...(beforeMs === afterMs ? [] : [`时长 ${seconds(beforeMs)} → ${seconds(afterMs)}`]), ...counts.map((c) => `${c.label} ${c.after > c.before ? '+' : '−'}${Math.abs(c.after - c.before)}`), ...(changed ? [`改动 ${changed} 个片段`] : [])];
-  return { beforeMs, afterMs, counts, added: of('added'), removed: of('removed'), changed, text: parts.join('，') || (changes.length ? '只改了画布或素材等设置' : '没有改动') };
+  return { beforeMs, afterMs, counts, added: of('added'), removed: of('removed'), changed, text: parts.join('，') || (changes.length ? '只改了画布或素材等设置' : UNCHANGED) };
 }

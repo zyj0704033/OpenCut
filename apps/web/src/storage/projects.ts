@@ -25,6 +25,7 @@ export class IdbProjectStore implements ProjectStore {
   async list(): Promise<ProjectMeta[]> {
     return (await (await this.open()).getAll('metas')).filter((m) => !isArenaDraft(m.id)).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
   }
+  async ids(): Promise<string[]> { return (await this.open()).getAllKeys('metas'); }
   async load(id: string): Promise<Draft | null> {
     const raw = await (await this.open()).get('drafts', id);
     return raw ? parseDraft(raw) : null;

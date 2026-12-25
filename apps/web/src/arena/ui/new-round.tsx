@@ -2,12 +2,13 @@ import { CircleCheck, Copy, Ellipsis, FolderPlus, Pencil, Play, Plug, Plus, Tras
 import { useEffect, useState } from 'react';
 import { Button, IconButton, MenuButton, Segmented, confirmDialog, toast, type MenuItem } from '@/ui';
 import { startRound } from '../runner.ts';
-import { AGENT_NAMES, EDIT_NAMES, arenaStore, contenderLabel, loadArena, removeCase, removeContender, saveContender } from '../store.ts';
+import { rivalOf } from '../stats.ts';
+import { AGENT_NAMES, EDIT_NAMES, arenaStore, contenderLabel, loadArena, removeCase, removeContender, saveContender, snapshotOf } from '../store.ts';
 import { CASE_GROUPS, type ArenaCase, type Contender } from '../types.ts';
 import { problemText } from './bits.tsx';
 import { GROUPS, openCaseDialog } from './case-form.tsx';
 import { OLD_VERSION_NOTE, newContender, openContenderDialog } from './contender-dialog.tsx';
-import { FIELDS, differences, versionName } from './lib.ts';
+import { FIELDS, differences, previousVersion, sameContender, versionName } from './lib.ts';
 import { go } from './route.ts';
 import { selectCase, setupStore, toggled } from './setup.ts';
 import css from './arena.module.css';
@@ -69,14 +70,15 @@ function ContenderList({ contenders, chosen }: { contenders: Contender[]; chosen
   const copy = (c: Contender) => openContenderDialog(newContender({ agent: c.agent, model: c.model, version: c.version, edit: c.edit }), { base: c, onSaved: select });
   const remove = async (c: Contender) => { if (await confirmDialog({ title: '删除选手', message: `删除「${contenderLabel(c)}」？以前的成绩会保留。`, danger: true, confirm: '删除' })) await removeContender(c.id); };
   const pair = async (a: Partial<Contender>, b: Partial<Contender>) => {
-    const list = [newContender(a), newContender(b)];
-    try { for (const c of list) await saveContender(c); setupStore.setState({ contenderIds: list.map((c) => c.id) }); } catch (error) { toast.error(problemText(error)); }
+    // 已有同样设置的就直接选中，免得列表里堆满一样的
+    const list = [a, b].map((x) => { const c = newContender(x); return sameContender(c, contenders) ?? c; });
+    try { for (const c of list) if (!contenders.includes(c)) await saveContender(c); setupStore.setState({ contenderIds: list.map((c) => c.id) }); } catch (error) { toast.error(problemText(error)); }
   };
-  const older = versions.find((v) => v.id !== 'current' && v.names.length > 0 && v.commit !== versions[0]?.commit) ?? versions.find((v) => v.id !== 'current' && v.commit !== versions[0]?.commit), diff = differences(chosen);
+  const older = previousVersion(versions), diff = differences(chosen);
   const kinds = versions[0]?.editChoices ?? [];
   return (
     <section className={css.step} aria-labelledby="arena-contenders">
-      <header><i>2</i><h2 id="arena-contenders">选选手</h2><small>{chosen.length ? `已选 ${chosen.length} 位` : '两位以上'}</small><span className={css.gap} /><Button size="s" icon={Plus} onClick={() => openContenderDialog(newContender(), { onSaved: select })}>新增</Button></header>
+      <header><i>2</i><h2 id="arena-contenders">选选手</h2><small>{chosen.length ? `已选 ${chosen.length} 位` : '一位或多位'}</small><span className={css.gap} /><Button size="s" icon={Plus} onClick={() => openContenderDialog(newContender(), { onSaved: select })}>新增</Button></header>
       <div className={css.scroll}>
         {contenders.map((c) => {
           const on = chosen.includes(c), missing = c.agent !== 'other' && agents.find((a) => a.kind === c.agent)?.installed === false, gone = versions.length > 0 && !versions.some((v) => v.id === c.version);
@@ -111,14 +113,16 @@ function ContenderList({ contenders, chosen }: { contenders: Contender[]; chosen
 }
 
 function Start({ cases, contenders }: { cases: ArenaCase[]; contenders: Contender[] }) {
-  const { attempts, mode } = setupStore(), service = arenaStore((s) => s.service), agents = arenaStore((s) => s.agents), versions = arenaStore((s) => s.versions), [busy, setBusy] = useState(false);
+  const { attempts, mode } = setupStore(), service = arenaStore((s) => s.service), agents = arenaStore((s) => s.agents), versions = arenaStore((s) => s.versions), trials = arenaStore((s) => s.trials), [busy, setBusy] = useState(false);
   const runs = cases.length * contenders.length * attempts, diff = differences(contenders), manual = mode === 'manual';
   const missing = [...new Set(contenders.filter((c) => agents.find((a) => a.kind === c.agent)?.installed === false).map((c) => c.agent))], others = contenders.some((c) => c.agent === 'other'), old = contenders.some((c) => c.version !== 'current');
   const gone = versions.length > 0 && contenders.some((c) => !versions.some((v) => v.id === c.version));
   /** 每位都能找到一位只差一项的对手 */
   const paired = contenders.every((a) => contenders.some((b) => differences([a, b]).length === 1));
   const accounts = [...new Set(contenders.map((c) => (c.agent === 'claude' ? 'Claude' : c.agent === 'codex' ? 'Codex' : '其他 Agent')))].join('、');
-  const todo = !cases.length ? '先选至少一道题目' : contenders.length < 2 ? '再选至少两位选手' : service === 'missing' ? '先连上本机服务' : gone ? '有选手的版本找不到了，请先换一个' : !manual && missing.length ? `先安装 ${missing.join('、')}，或改成手动运行` : null;
+  /** 只选一位时，用以前的成绩来对照 */
+  const [only] = contenders, alone = contenders.length === 1, rivals = alone ? cases.map((c) => rivalOf(snapshotOf(only!), c.id, trials, versions)) : [], bare = cases.filter((_, i) => !rivals[i]);
+  const todo = !cases.length ? '先选至少一道题目' : !contenders.length ? '再选至少一位选手' : alone && bare.length ? `${bare.length === cases.length ? '' : `「${bare[0]!.title}」`}还没有以前的成绩可以对照，请再选一位选手` : service === 'missing' ? '先连上本机服务' : gone ? '有选手的版本找不到了，请先换一个' : !manual && missing.length ? `先安装 ${missing.join('、')}，或改成手动运行` : null;
   const start = async () => {
     setBusy(true);
     try { const round = await startRound({ caseIds: cases.map((c) => c.id), contenderIds: contenders.map((c) => c.id), attempts, mode }); go('round', round.id); } catch (error) { toast.error(problemText(error)); setBusy(false); }
@@ -138,6 +142,7 @@ function Start({ cases, contenders }: { cases: ArenaCase[]; contenders: Contende
             <p>{cases.length} 道题 × {contenders.length} 位选手 × {attempts} 次</p>
           </div>
           {runs > 0 && <p className={css.note}>用的是你自己的 {accounts} 账号额度，每次运行都会消耗。</p>}
+          {alone && cases.length > 0 && !bare.length && <p className={css.note}><CircleCheck size={13} />剪完后自动和以前的成绩并排：{[...new Set(rivals.map((t) => contenderLabel(t!.contender)))].join('、')}。</p>}
           {contenders.length > 1 && <p className={css.note} data-kind={diff.length > 1 && !paired ? 'warn' : undefined}>{!diff.length ? '这几位选手的设置完全相同，比的是发挥是否稳定。' : diff.length === 1 ? <><CircleCheck size={13} />只有「{FIELDS[diff[0]!]}」不同，差别就来自它。</> : paired ? '两两比较时，看只差一项的那一组，最能说明问题。' : `选手的${diff.map((d) => FIELDS[d]).join('、')}都不同，分不清差别来自哪一项。`}</p>}
           {!manual && others && <p className={css.note}>「其他 Agent」不能自动启动，轮到它时按页面上的说明手动运行。</p>}
           {old && <p className={css.note}>{OLD_VERSION_NOTE}</p>}

@@ -8,6 +8,7 @@ import type { Duplex } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { pipeline } from 'node:stream/promises';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { isArenaDraft } from '../arena/protocol.ts';
 import { isLocal, isSameOrigin } from '../local.ts';
 import { endpointDir, endpointPath } from './endpoint.ts';
 import { FREE_TOOLS, LIVE_PATH, taskIdOf, type AgentRequest, type FromPage, type LiveEndpoint, type LiveReply, type LiveStatus, type PageState, type ToPage } from './protocol.ts';
@@ -42,6 +43,8 @@ export function createLiveHub(options: { /** 仓库目录 */ root: string; overd
   const token = randomBytes(24).toString('hex'), pages = new Set<Page>(), waiting = new Map<string, Waiting>(), files = new Map<string, Handout>();
   /** 转到后台的任务在哪个页面上 */
   const tasks = new Map<string, Page>();
+  /** 每个会话是不是评测选手，由第一次请求决定：选手为它的草稿，其余为 null */
+  const contestants = new Map<string, string | null>();
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE });
   let registered: string | null = null, address = '';
 
@@ -52,19 +55,27 @@ export function createLiveHub(options: { /** 仓库目录 */ root: string; overd
     return !request.headers.origin && given.length === wanted.length && timingSafeEqual(given, wanted);
   };
   const recent = (): Page[] => [...pages].filter((p) => p.state.activeAtMs > 0).sort((a, b) => b.state.activeAtMs - a.state.activeAtMs);
+  const inArena = (p: Page): boolean => p.state.projectId !== null && isArenaDraft(p.state.projectId);
   const named = (p: Page) => `「${p.state.name}」（${p.state.projectId}）`;
   /** 锁定了草稿就只找它所在的窗口，绝不换成别的；没有锁定时取用户最近在看的编辑窗口 */
-  function choose({ tool, args, draft }: AgentRequest): Page | LiveReply {
-    const all = recent(), viewing = all[0];
+  function choose({ session, tool, args, draft }: AgentRequest): Page | LiveReply {
+    const own = contestants.get(session) ?? null, wanted = tool === 'open_draft' || tool === 'get_editor_state' ? args.draftId || draft : draft;
+    if (own && (draft !== own || wanted !== own)) return failure('正在进行 Agent 评测，不能换草稿', '只操作指定的那份草稿');
+    if (!own && (draft && isArenaDraft(draft) || typeof wanted === 'string' && isArenaDraft(wanted))) return failure('这是 Agent 评测用的草稿，只有参加评测的 Agent 能操作');
+    // 选手只看得到自己的那一份，其他智能体看不到选手的
+    const all = recent().filter((p) => (own ? p.state.projectId === own : !inArena(p))), viewing = all[0];
+    if (own && !viewing) return failure(`没有执行：草稿 ${own} 现在没有打开`, '停下来告诉用户，不要改别的草稿');
     if (!viewing) return failure('没有打开着的 OpenCut 页面', `请用户用 Chrome 打开 ${address}，或替用户打开它，然后重试`);
     if (tool === 'wait_task') return tasks.get(String(args.taskId)) ?? failure('没有这个任务，或结果已经取走', '用 get_timeline 查看当前内容');
     if (FREE_TOOLS.includes(tool)) return all.find((p) => tool === 'open_draft' && p.state.projectId === args.draftId) ?? viewing;
-    if (!draft) return all.find((p) => p.state.projectId) ?? viewing;
+    const editing = all.find((p) => p.state.projectId);
+    if (!draft) return editing ?? ([...pages].some(inArena) ? failure('正在进行 Agent 评测，没有打开着的其他草稿', '请用户在另一个窗口打开要编辑的草稿，或等评测结束') : viewing);
     const others = all.filter((p) => p.state.projectId).map(named);
     return all.find((p) => p.state.projectId === draft) ?? failure(`没有执行：草稿 ${draft} 现在没有打开${others.length ? `，打开着的是${others.join('、')}` : ''}`, '停下来告诉用户，请他打开这份草稿。不要改别的草稿，也不要自行打开；用户明确要求换草稿时才用 open_draft，或带上新的草稿编号调用 get_editor_state');
   }
 
   async function call(request: AgentRequest): Promise<LiveReply> {
+    if (!contestants.has(request.session)) contestants.set(request.session, request.draft && isArenaDraft(request.draft) ? request.draft : null);
     const page = choose(request);
     if ('content' in page) return page;
     if (!page.state.enabled) return failure('用户暂停了本地 Agent 编辑', '请用户在 OpenCut 的「AI 助手 → 本地 Agent」里重新打开');
@@ -92,7 +103,7 @@ export function createLiveHub(options: { /** 仓库目录 */ root: string; overd
     });
     if (reply === GONE && REPEATABLE.includes(request.tool) && pages.size) return call(request);
     // 用户可能同时在看另一份：说明一下，由智能体判断指的是哪份
-    const viewing = recent()[0];
+    const viewing = contestants.get(request.session) ? undefined : recent().find((p) => !inArena(p));
     if (request.tool === 'get_editor_state' && !reply.isError && request.draft && viewing && viewing !== page && viewing.state.projectId) return { ...reply, content: `${reply.content}\n（用户此刻在看另一份草稿${named(viewing)}。你锁定的仍是上面这份）` };
     return reply;
   }

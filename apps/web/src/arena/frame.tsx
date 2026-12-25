@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createFrame, frameReady, placeFrame, poolStore, type FrameWindow } from './pool.ts';
+import { createFrame, frameReady, movable, placeFrame, poolStore, type FrameWindow } from './pool.ts';
 import { groupState, planSync, type SyncState } from './sync.ts';
 
 export interface FrameApi {
@@ -28,11 +28,12 @@ function apiOf(w: FrameWindow): FrameApi {
  * onReady 在可以播放时调用；比赛结束后会换成回看用的画面，届时再调用一次。
  */
 export function TrialFrame({ draftId, title, onReady }: { draftId: string; title: string; onReady?(api: FrameApi): void }) {
-  const host = useRef<HTMLDivElement>(null), live = poolStore((s) => s.frames[draftId]), ready = useRef(onReady);
+  const host = useRef<HTMLDivElement>(null), live = poolStore((s) => s.frames[draftId]), fixed = Boolean(live) && !movable, ready = useRef(onReady);
   const [problem, setProblem] = useState<string | null>(null);
   ready.current = onReady;
   // 用布局阶段的清理：此时容器还在页面里，正在比赛的 iframe 才能原样挪走
   useLayoutEffect(() => {
+    if (fixed) return undefined;
     const box = host.current!, el = live ?? createFrame(draftId, 'view');
     let current = true;
     el.title = title;
@@ -46,6 +47,7 @@ export function TrialFrame({ draftId, title, onReady }: { draftId: string; title
     }, (e: Error) => { if (current) setProblem(e.message); });
     return () => { current = false; leave(); };
   }, [draftId, live, title]);
+  if (fixed) return <div className="ui-empty" style={{ height: '100%' }}>正在后台剪，剪完就能看</div>;
   return <div style={{ position: 'relative', width: '100%', height: '100%' }}><div ref={host} style={{ height: '100%' }} />{problem && <div className="ui-empty" role="alert" style={{ position: 'absolute', inset: 0, background: 'var(--bg-panel)' }}>{problem}</div>}</div>;
 }
 
@@ -74,8 +76,14 @@ export function usePlaybackSync(frames: readonly FrameApi[]) {
 
   const seek = useCallback((ms: number) => { for (const f of list) f.seek(Math.min(ms, f.durationMs())); }, [list]);
   const toggle = useCallback(() => {
-    if (list.some((f) => f.playing())) { list.forEach((f) => f.pause()); return; }
-    const { timeMs, durationMs } = groupState(list.map((f) => ({ timeMs: f.timeMs(), durationMs: f.durationMs(), playing: false })), index), from = timeMs >= durationMs - 50 ? 0 : timeMs;
+    const read = (playing: (f: FrameApi) => boolean) => groupState(list.map((f) => ({ timeMs: f.timeMs(), durationMs: f.durationMs(), playing: playing(f) })), index);
+    if (list.some((f) => f.playing())) {
+      // 各自停下会差一点，再对齐到正在听的那一刻，看到的才是同一处
+      const at = read((f) => f.playing()).timeMs;
+      for (const f of list) { f.pause(); f.seek(Math.min(at, f.durationMs())); }
+      return;
+    }
+    const { timeMs, durationMs } = read(() => false), from = timeMs >= durationMs - 50 ? 0 : timeMs;
     for (const f of list) { f.seek(Math.min(from, f.durationMs())); if (from < f.durationMs()) f.play(); }
   }, [list, index]);
   return useMemo(() => ({ ...state, listening: index, toggle, seek, listenTo: setListening }), [state, index, toggle, seek]);

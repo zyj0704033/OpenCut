@@ -1,7 +1,7 @@
 import { clipBeats, clipEnd, type Clip, type Draft, type RawCall, type TextClip } from '@opencut/core';
 import type { ArenaCase } from '../types.ts';
 import { headphone, latte, sceneAsset, sceneFile, talkAsset, talkFile, voiceAssets, voiceFiles, type Stored } from './material.ts';
-import { checkSpeech, gone, heardLines, whole } from './speech.ts';
+import { checkSpeech, gone, heardLines, heardMusic, whole } from './speech.ts';
 
 /** 题目的内容：不依赖浏览器，测试和命令行的批量评测（tests/bench）用同一份 */
 export interface Task extends Omit<ArenaCase, 'builtin' | 'checkable' | 'createdAtMs'> {
@@ -32,12 +32,18 @@ const sound = (d: Draft) => clips(d).filter((c) => c.type === 'audio');
 const beatsOf = (d: Draft) => sound(d).flatMap((c) => clipBeats(d, c));
 const hex = (color: string) => color.toLowerCase().replace(/^(#.{6})ff$/, '$1');
 /** 样式可以设在整条上，也可以设在覆盖全文的局部样式上 */
-const look = (c: TextClip) => { const s = Object.assign({}, c.text.style, ...c.text.runs.filter((r) => r.start === 0 && r.end >= c.text.content.length).map((r) => r.style)) as TextClip['text']['style']; return { fontSize: s.fontSize, color: hex(s.color) }; };
+const styleOf = (c: TextClip) => Object.assign({}, c.text.style, ...c.text.runs.filter((r) => r.start === 0 && r.end >= c.text.content.length).map((r) => r.style)) as TextClip['text']['style'];
+const look = (c: TextClip) => { const s = styleOf(c); return { fontSize: s.fontSize, color: hex(s.color) }; };
+/** 除文字和颜色以外都一样 */
+const samePlace = (a: TextClip, b: TextClip) => near(a.startMs, b.startMs) && near(clipEnd(a), clipEnd(b)) && JSON.stringify(a.transform) === JSON.stringify(b.transform) && JSON.stringify({ ...styleOf(a), color: '' }) === JSON.stringify({ ...styleOf(b), color: '' });
 /** 忽略标点、空格和换行 */
 const plain = (s: string) => s.replace(/[^\p{L}\p{N}]/gu, '');
 /** 字幕与原话开头相同即可，允许一句拆成几条、数字换写法 */
 const says = (c: TextClip, line: string) => plain(c.text.content).slice(0, 3) === plain(line).slice(0, 3);
-const untouched = (before: Draft, after: Draft): string[] => (JSON.stringify(main(before)) === JSON.stringify(main(after)) ? [] : ['改动了视频']);
+const sameMusic = (before: Draft, after: Draft): string[] => { const a = heardMusic(before, headphone), b = heardMusic(after, headphone); return a.length === b.length && a.every((x, i) => near(x.startMs, b[i]!.startMs) && near(x.endMs, b[i]!.endMs) && near(x.fromMs, b[i]!.fromMs) && near(x.gain, b[i]!.gain, 0.01)) ? [] : ['改动了音乐']; };
+const untouched = (before: Draft, after: Draft): string[] => [...(JSON.stringify(main(before)) === JSON.stringify(main(after)) ? [] : ['改动了视频']), ...sameMusic(before, after)];
+/** 音乐可以跟着视频缩短，但不该没了 */
+const keptMusic = (after: Draft): string[] => (heardMusic(after, headphone).length ? [] : ['背景音乐没了']);
 
 const PRICE = '价格', YELLOW = '#ffd400';
 
@@ -50,6 +56,8 @@ export const tasks: Task[] = [
       const t = texts(after), out: string[] = [];
       if (t.length !== 1 || t[0]!.text.content.trim() !== '新品发布') out.push('标题文字不对');
       if (t[0] && look(t[0]).color !== YELLOW) out.push('颜色不对');
+      if (t.length === 1 && !samePlace(texts(before)[0]!, t[0]!)) out.push('标题的位置、大小、样式或时间变了');
+      if (clips(after).some((c) => c.type !== 'text' && c.type !== 'audio' && !main(after).includes(c))) out.push('多了别的内容');
       return [...out, ...untouched(before, after)];
     },
   },
@@ -83,7 +91,7 @@ export const tasks: Task[] = [
       if (missing.length) out.push(`${missing.length} 句字幕缺失或没对准`);
       const stale = lines.filter((h) => !h.line.keep && gone(h) && caps.some((c) => plain(c.text.content).includes(h.line.text.slice(0, 5))));
       if (stale.length) out.push(`${stale.length} 句已经不要的话还有字幕`);
-      return out;
+      return [...out, ...keptMusic(after)];
     },
   },
   {
@@ -103,7 +111,7 @@ export const tasks: Task[] = [
       const wrong = lines.filter((h, i) => !caps[i] || !near(caps[i].startMs, h.startMs, 100) || !says(caps[i], h.line.text));
       if (caps.length !== lines.length || wrong.length) out.push('字幕数量、文字或时间不对');
       else if (caps.some((c, i) => look(c).color !== (lines[i]!.line.text.includes(PRICE) ? YELLOW : '#ffffff'))) out.push('字幕颜色不对');
-      return out;
+      return [...out, ...keptMusic(after)];
     },
   },
   {
@@ -128,7 +136,7 @@ export const tasks: Task[] = [
       if (!options.some((o) => o.length === cuts.length && o.every((b, i) => near(b, cuts[i]!)))) out.push(`切点不对：应有 ${want.length} 刀，实际 ${cuts.length} 刀`);
       else if (list.some((c, i) => 'transform' in c && !near(c.transform.scale, i % 2 ? 1.15 : 1, 0.005) && !(near(c.startMs, end) && near(c.transform.scale, 1, 0.005)))) out.push('缩放不对');
       if (heardLines(after, headphone).some((h) => !whole(h))) out.push('说话内容被剪坏了');
-      return out;
+      return [...out, ...sameMusic(before, after)];
     },
   },
   {

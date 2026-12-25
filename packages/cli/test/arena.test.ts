@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { agentArgs, createReader, explain } from '../src/arena/agents.ts';
-import type { AgentInfo, LaunchInfo, RunEvent, VersionInfo } from '../src/arena/protocol.ts';
+import { frozenId, type AgentInfo, type LaunchInfo, type RunEvent, type VersionInfo } from '../src/arena/protocol.ts';
 import { createArenaService, promptFor, quote, type ArenaService } from '../src/arena/service.ts';
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -54,6 +54,8 @@ else if (program === 'claude') {
 }
 `;
 const MAIN = "import { core } from '@opencut/core'; console.log(core, process.argv.slice(2).join(' '));";
+/** 与真的一样：脚本进程只能读它那一版自己的目录 */
+const SCRIPT = "import { execFileSync } from 'node:child_process'; import { join, resolve } from 'node:path'; const root = resolve(import.meta.dirname, '../../..'); process.stdout.write(execFileSync(process.execPath, ['--permission', `--allow-fs-read=${root}`, join(import.meta.dirname, 'worker.ts')], { encoding: 'utf8' }));", WORKER = "import { core } from '@opencut/core'; import { dep } from 'dep'; console.log(core, dep);";
 
 beforeAll(async () => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'opencut-arena-test-'))); repo = join(dir, "it's a repo");
@@ -62,9 +64,10 @@ beforeAll(async () => {
   process.env.PATH = `${join(dir, 'bin')}:${path}`; process.env.FAKE_LOG = join(dir, 'log'); process.env.CLAUDECODE = '1'; delete process.env.OPENCUT_HOME;
   git('init', '-qb', 'main');
   put('packages/core/package.json', '{"type":"module","exports":"./index.ts"}'); put('packages/core/index.ts', "export const core: string = 'core-1';");
-  put('packages/cli/src/mcp.ts', 'file only'); put('packages/cli/src/cli.ts', "case 'mcp':"); put('packages/cli/src/main.ts', MAIN); put('packages/cli/test/x.test.ts', ''); put('.gitignore', '.opencut/'); commit('太旧');
+  put('packages/cli/src/mcp.ts', 'file only'); put('packages/cli/src/cli.ts', "case 'mcp':"); put('packages/cli/src/main.ts', MAIN); put('packages/cli/test/x.test.ts', ''); put('.gitignore', '.opencut/\nnode_modules/'); commit('太旧');
+  put('node_modules/dep/package.json', '{"type":"module","exports":"./index.js","dependencies":{"deeper":"1"}}'); put('node_modules/dep/index.js', "export { dep } from 'deeper';"); put('node_modules/dep/index.d.ts', ''); put('node_modules/deeper/package.json', '{"type":"module","exports":"./index.js"}'); put('node_modules/deeper/index.js', "export const dep = 'dep-ok';");
   put('packages/cli/src/mcp.ts', 'createLiveClient()'); commit('能连网页'); git('tag', '-am', 'x', 'v1');
-  put('packages/cli/src/cli.ts', "edit: { type: 'string' }\ncase 'mcp': serve({ draft: v.draft })"); put('packages/core/index.ts', "export const core: string = 'core-2';"); commit('能写脚本\t新');
+  put('packages/cli/src/cli.ts', "edit: { type: 'string' }\ncase 'mcp': serve({ draft: v.draft })"); put('packages/core/index.ts', "export const core: string = 'core-2';"); put('packages/core/package.json', '{"type":"module","exports":"./index.ts","dependencies":{"dep":"1"}}'); put('packages/cli/src/script.ts', SCRIPT); put('packages/cli/src/worker.ts', WORKER); commit('能写脚本\t新');
   service = createArenaService({ root: repo });
   server = createServer((q, s) => { if (!service.handle(q, s)) s.writeHead(404).end(); });
   service.attach(server);
@@ -83,10 +86,51 @@ it('列出本机的 Agent 与可比较的版本', async () => {
   expect(await (await fetch(`${base}/api/arena/agents`)).json() as AgentInfo[]).toEqual([{ kind: 'claude', installed: true, version: '1.2.3' }, { kind: 'codex', installed: true, version: '1.2.3' }]);
   const list = async () => await (await fetch(`${base}/api/arena/versions`)).json() as VersionInfo[];
   const [current, ...rest] = await list();
-  expect(current).toMatchObject({ id: 'current', commit: commits[2], changes: '', names: ['main'], title: '能写脚本\t新', editChoices: ['default', 'code', 'tools', 'both'] });
+  expect(current).toMatchObject({ id: 'current', commit: commits[2], changes: '', names: ['main'], tagged: false, before: [commits[1]], title: '能写脚本\t新', editChoices: ['default', 'code', 'tools', 'both'] });
   expect(rest.map((v) => [v.id, v.names, v.editChoices.length]).sort()).toEqual([[commits[1], ['v1'], 1], [commits[2], ['main'], 4]].sort());
   const changed = async (text: string) => { put('packages/core/new.ts', text); return (await list())[0]!.changes; }, [one, two, again] = [await changed('1'), await changed('2'), await changed('1')]; rmSync(join(repo, 'packages/core/new.ts'));
   expect([one !== '', one === two, one === again]).toEqual([true, false, true]);
+  // 目录链接和读不了的文件不影响列表
+  symlinkSync(tmpdir(), join(repo, 'packages/linkdir')); put('packages/core/secret', ''); chmodSync(join(repo, 'packages/core/secret'), 0);
+  try { const odd = await list(); expect(odd.length).toBe(3); expect(odd[0]!.changes).toMatch(/^[0-9a-f]{8}$/); expect((await list())[0]!.changes).toBe(odd[0]!.changes); } finally { rmSync(join(repo, 'packages/linkdir')); rmSync(join(repo, 'packages/core/secret')); }
+});
+
+it('并行的分支不算以前的版本', async () => {
+  git('checkout', '-qb', 'side', commits[1]!); put('packages/core/side.ts', ''); commit('并行'); const side = commits.pop()!; git('checkout', '-q', 'main');
+  try {
+    const list = await (await fetch(`${base}/api/arena/versions`)).json() as VersionInfo[], of = (id: string) => list.find((v) => v.id === id)!;
+    expect([of('current').before, of(side).before, of(commits[1]!).before]).toEqual([[commits[1]], [commits[1]], []]);
+    expect([of(commits[1]!).tagged, of(side).tagged]).toEqual([true, false]);
+  } finally { git('branch', '-qD', 'side'); }
+});
+
+const scriptOf = (main: string) => execFileSync(process.execPath, [main.replace(/main\.ts$/, 'script.ts')], { encoding: 'utf8' }).trim();
+it('取出的旧版本能运行脚本：依赖是目录里的真实文件；早先取出、缺依赖的会补上', async () => {
+  const open = async () => (await (await post('launch', { ...request, agent: 'other', version: commits[2] })).json() as LaunchInfo).mcp.args.find((a) => a.endsWith('main.ts'))!;
+  const main = await open(), modules = join(repo, '.opencut/versions', commits[2]!, 'node_modules');
+  expect(scriptOf(main)).toBe('core-2 dep-ok');
+  expect(readdirSync(join(modules, 'dep')).sort()).toEqual(['index.js', 'package.json']);
+  rmSync(join(modules, 'dep'), { recursive: true });
+  expect(scriptOf(await open())).toBe('core-2 dep-ok');
+});
+
+it('开始时把当前代码存成固定的一份，之后再改不影响它', async () => {
+  const freeze = async () => await (await post('freeze', {})).json() as VersionInfo;
+  // 没有修改时就用那个提交
+  expect(frozenId(await freeze())).toBe(commits[2]);
+  put('packages/core/index.ts', "export const core: string = 'core-3';"); put('packages/core/extra.ts', ''); rmSync(join(repo, 'packages/cli/test/x.test.ts'));
+  try {
+    const info = await freeze(), version = frozenId(info);
+    expect(version).toBe(`${commits[2]}+${info.changes}`);
+    put('packages/core/index.ts', "export const core: string = 'core-4';");
+    const { mcp } = await (await post('launch', { ...request, agent: 'other', version })).json() as LaunchInfo;
+    expect(execFileSync(mcp.command, mcp.args, { encoding: 'utf8' })).toMatch(/^core-3 mcp --port \d+ --draft trial_1\n$/);
+    expect(scriptOf(mcp.args[0]!)).toBe('core-3 dep-ok');
+    const later = await freeze();
+    expect(later.changes).not.toBe(info.changes);
+    rmSync(join(repo, '.opencut/versions', version), { recursive: true });
+    expect((await post('launch', { ...request, version })).status).toBe(400);
+  } finally { git('checkout', '-q', '.'); rmSync(join(repo, 'packages/core/extra.ts')); }
 });
 
 it('不是 Git 仓库时只有当前代码', async () => {
@@ -101,14 +145,15 @@ it('旧版本取出后用自己那一版的 core，同时请求只留一份', as
   const old = { ...request, agent: 'other', version: commits[1] };
   const [a] = await Promise.all([1, 2, 3].map(async () => await (await post('launch', old)).json() as LaunchInfo));
   expect(a!.command).toBeNull();
-  // 不支持 --draft 的版本改由 lock.ts 锁定
+  // 旧版本自己锁不住草稿，由 lock.ts 锁定
   expect(a!.mcp.args[0]).toBe('--import'); expect(a!.mcp.args[1]).toMatch(/lock\.ts\?draft=trial_1$/); expect(a!.mcp.args).not.toContain('--draft');
   expect(execFileSync(a!.mcp.command, a!.mcp.args, { encoding: 'utf8' })).toMatch(/^core-1 mcp --port \d+\n$/);
   const versions = join(repo, '.opencut/versions');
-  expect(readdirSync(versions)).toEqual([commits[1]]); expect(existsSync(join(versions, commits[1]!, 'packages/cli/test'))).toBe(false);
+  expect(readdirSync(versions)).toContain(commits[1]); expect(existsSync(join(versions, commits[1]!, 'packages/cli/test'))).toBe(false);
   expect(git('status', '--porcelain')).toBe('');
   const newer = await (await post('launch', { ...old, version: commits[2], edit: 'tools' })).json() as LaunchInfo;
-  expect(execFileSync(newer.mcp.command, newer.mcp.args, { encoding: 'utf8' })).toMatch(/^core-2 mcp --port \d+ --edit tools --draft trial_1\n$/);
+  expect(execFileSync(newer.mcp.command, newer.mcp.args, { encoding: 'utf8' })).toMatch(/^core-2 mcp --port \d+ --edit tools\n$/);
+  expect(newer.mcp.args[1]).toMatch(/lock\.ts\?draft=trial_1$/);
 });
 
 it('运行 claude：参数、提示词、事件与用量', async () => {
@@ -184,6 +229,7 @@ it('拒绝跨源、非本机和不是页面脚本发出的请求', async () => {
   expect((await post('run', 'x'.repeat(300_000))).status).toBe(413);
   const raw = (headers: Record<string, string>, method = 'POST', route = 'run') => new Promise<number>((ok, bad) => { const q = httpRequest(`${base}/api/arena/${route}`, { method, headers }, (r) => { r.resume(); ok(r.statusCode!); }); q.on('error', bad); q.end(method === 'POST' ? JSON.stringify(request) : undefined); });
   expect(await raw({ 'content-type': 'application/json' })).toBe(403);
+  expect(await raw({ 'content-type': 'application/json' }, 'POST', 'freeze')).toBe(403);
   expect(await raw({ host: 'evil.example', origin: 'http://evil.example', 'content-type': 'application/json' })).toBe(403);
   expect(await raw({ origin: 'https://evil.example' }, 'GET', 'versions')).toBe(403);
   expect(await raw({ 'sec-fetch-site': 'cross-site' }, 'GET', 'agents')).toBe(403);

@@ -12,6 +12,16 @@ export function heardLines(draft: Draft, talk: Talk): Heard[] {
     return { line, chars: found.filter((f) => f.length).length, twice: found.some((f) => f.length > 1), startMs: Math.round(Math.min(...times.map((t) => t.startMs))), endMs: Math.round(Math.max(...times.map((t) => t.endMs))) };
   });
 }
+/** 背景音乐在什么时候响、放到了哪里、多大声。接得上的几段算一段，所以切开不影响 */
+export function heardMusic(draft: Draft, talk: Talk): { startMs: number; endMs: number; fromMs: number; gain: number }[] {
+  const out: ReturnType<typeof heardMusic> = [];
+  for (const s of collectAudio(draft, ROOT).filter((x) => draft.assets[x.assetId]?.name !== talk.name).sort((a, b) => a.startMs - b.startMs)) {
+    const gain = s.gainAt((s.startMs + s.endMs) / 2), last = out.at(-1), fromMs = s.sourceAt(s.startMs);
+    if (gain <= 0.001) continue;
+    if (last && Math.abs(last.endMs - s.startMs) < 2 && Math.abs(last.fromMs + s.startMs - last.startMs - fromMs) < 40 && Math.abs(last.gain - gain) < 0.01) last.endMs = s.endMs; else out.push({ startMs: s.startMs, endMs: s.endMs, fromMs, gain });
+  }
+  return out;
+}
 export const whole = (h: Heard): boolean => h.chars === h.line.words.length;
 /** 切点压到一个字的边缘不算没删干净 */
 export const gone = (h: Heard): boolean => h.chars <= 1;

@@ -9,6 +9,8 @@ test('评测用的草稿不进草稿列表，素材仍算在用；评测页的�
   const id = await page.evaluate(async () => {
     const o = window.opencut, d = o.draft();
     await o.services().projects.save({ ...d, id: 'trial_test', name: '成绩' });
+    // 当作有一轮正在准备：没有成绩记录的草稿此时不会被清理
+    void navigator.locks.request('opencut-arena:test', () => new Promise(() => undefined));
     return d.id;
   });
   expect(await page.evaluate(async () => (await window.opencut.services().projects.list()).map((p) => p.name))).toEqual(['普通草稿']);

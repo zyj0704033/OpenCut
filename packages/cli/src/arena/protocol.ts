@@ -18,6 +18,10 @@ export interface VersionInfo {
   changes: string;
   /** 指向它的标签与分支，如 before-code-editing */
   names: string[];
+  /** 有标签指向它 */
+  tagged: boolean;
+  /** 列表里属于它的历史的版本，新的在前。不在其中的是另外的分支，不能算「上一版」 */
+  before: string[];
   /** 提交说明第一行 */
   title: string;
   dateMs: number;
@@ -25,10 +29,17 @@ export interface VersionInfo {
   editChoices: EditChoice[];
 }
 
+/** POST freeze，内容为 {}：开始一轮时把此刻的代码存成固定的一份，返回它的 VersionInfo。整轮都用它，边跑边改代码也不会混在一起 */
+export const frozenId = ({ commit, changes }: Pick<VersionInfo, 'commit' | 'changes'>): string => (!commit ? 'current' : changes ? `${commit}+${changes}` : commit);
+
+/** 评测用的草稿：选手的（trial_）与题目的（case_） */
+export const isArenaDraft = (id: string): boolean => /^(trial|case)_/.test(id);
+
 export interface RunRequest {
   agent: Exclude<AgentKind, 'other'>;
   /** 空字符串为该 Agent 的默认模型 */
   model: string;
+  /** 提交号；带有未提交修改的代码为 frozenId；不是 Git 仓库时为 'current'，直接用此刻的代码 */
   version: string;
   edit: EditChoice;
   /** 只操作这份草稿 */

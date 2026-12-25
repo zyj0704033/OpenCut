@@ -43,10 +43,9 @@ function park(): HTMLElement {
   if (!parking) { parking = document.createElement('div'); parking.inert = true; parking.style.cssText = 'position:fixed;left:-10000px;top:0;width:800px;height:600px;overflow:hidden'; document.body.append(parking); }
   return parking;
 }
-/** 挪动而不重新加载。旧版 Chrome 没有 moveBefore，会重新加载并接着编辑：每次操作后草稿都已保存 */
-function move(el: HTMLElement, to: HTMLElement): void {
-  if ('moveBefore' in to && el.isConnected && to.isConnected) (to as HTMLElement & { moveBefore(node: Node, before: Node | null): void }).moveBefore(el, null); else to.append(el);
-}
+/** 能不能挪动而不重新加载。旧版 Chrome 不能：重新加载期间 Agent 的操作会失败，所以比赛中的一直停在屏幕外 */
+export const movable = typeof Element !== 'undefined' && 'moveBefore' in Element.prototype;
+const move = (el: HTMLElement, to: HTMLElement): void => { if (movable && el.isConnected && to.isConnected) (to as HTMLElement & { moveBefore(node: Node, before: Node | null): void }).moveBefore(el, null); else to.append(el); };
 export function placeFrame(el: HTMLIFrameElement, host: HTMLElement): () => void {
   move(el, host);
   return () => { if (el.parentElement === host) move(el, park()); };

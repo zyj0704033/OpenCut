@@ -75,7 +75,7 @@ export function createArenaService(options: { /** 仓库目录 */ root: string; 
   }
   async function setup(r: Pick<RunRequest, 'version' | 'edit' | 'draftId' | 'model'>): Promise<Setup> {
     const server = await versions.open(r.version).catch((e: Error) => { throw new BadRequest(`取不出这个版本：${e.message.split('\n')[0]}`, 500); });
-    if (!server) throw new BadRequest('没有这个版本，或它太旧、还不能操作网页');
+    if (!server) throw new BadRequest(r.version.includes('+') ? '开始时的那份代码已经清理掉了，请重跑' : '没有这个版本，或它太旧、还不能操作网页');
     if (!server.editChoices.includes(r.edit)) throw new BadRequest('这个版本不支持所选的编辑方式');
     const home = process.env.OPENCUT_HOME;
     return { mcp: mcpFor(server, r), model: r.model, env: home ? { OPENCUT_HOME: home } : {} };
@@ -141,6 +141,7 @@ export function createArenaService(options: { /** 仓库目录 */ root: string; 
   }
 
   async function post(route: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
+    if (route === 'freeze') { await readBody(request); json(response, 200, await versions.freeze()); return; }
     const r = parseRequest(await readBody(request));
     if (route === 'launch') { json(response, 200, await launch(r)); return; }
     if (r.agent === 'other') throw new BadRequest('这个 Agent 只能手动运行');
@@ -161,7 +162,7 @@ export function createArenaService(options: { /** 仓库目录 */ root: string; 
       void (route === 'agents' ? agents() : versions.list()).then((v) => json(response, 200, v)).catch(fail);
       return true;
     }
-    if (route !== 'launch' && route !== 'run') return refuse(404, '没有这个接口');
+    if (route !== 'launch' && route !== 'run' && route !== 'freeze') return refuse(404, '没有这个接口');
     if (request.method !== 'POST') return refuse(405, '不支持的请求方法');
     // 会启动程序：必须是页面里的脚本发出的，表单和别的程序都不行
     if (!request.headers.origin) return refuse(403, '只接受 OpenCut 页面的请求');

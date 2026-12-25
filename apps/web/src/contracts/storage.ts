@@ -20,6 +20,8 @@ export interface ProjectMeta {
 }
 export interface ProjectStore {
   list(): Promise<ProjectMeta[]>;
+  /** 全部草稿的编号，包括 list 不列出的评测草稿 */
+  ids(): Promise<string[]>;
   /** 读取并升级草稿；不存在返回 null，损坏时抛 DraftLoadError */
   load(id: string): Promise<Draft | null>;
   save(draft: Draft): Promise<void>;
