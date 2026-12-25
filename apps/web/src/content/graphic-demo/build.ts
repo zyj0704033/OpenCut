@@ -73,7 +73,7 @@ export function graphicDemoCalls(keys: Readonly<Record<string, string>>, sizes: 
 
   // ---------- 导览标记 ----------
   const notes: [string, string, string, string][] = [
-    ['title', '片头', '选中这段动效，在右侧改标题、颜色，再重新渲染', '#7cffc4'],
+    ['title', '片头', '选中这段动效，在右侧改标题、颜色，画面会自动更新', '#7cffc4'],
     ['spot', '跟随标注', '圈和地球跟着镜头里的黑子走，大小按真实比例', '#9be8ff'],
     ['growth', '数据图表', '说到「涨」字时柱子开始往上摞，数据可以在右侧改', '#ffb52e'],
     ['south', '关键词', '每个字在说出口的那一刻印出来，一个比一个低', '#ff3e78'],

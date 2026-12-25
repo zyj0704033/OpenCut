@@ -27,16 +27,18 @@ const sceneClips = (draft: Draft, sequenceId: string) => (getSequence(draft, seq
 interface Request { graphic: Partial<Graphic> & Pick<Graphic, 'files'>; explicit?: string[]; name: string; atMs?: number; clipId?: string; trackId?: string; previewMs?: number[] }
 
 type Values = Pick<Graphic, 'props' | 'durationMs'>;
-/** 智能体手里各片段的参数。它的 graphic.json 不知道用户之后在面板里改了什么 */
-const handed = new Map<string, Values>();
+/** 各片段交给过智能体、或由它渲染过的参数。它的 graphic.json 不知道用户之后在面板里改了什么 */
+const known = new Map<string, Values[]>();
+/** 片段编号只在一份草稿里唯一 */
+const keyOf = (clipId: string): string => `${editor.draft.id}/${clipId}`;
+const learn = (clipId: string, { props, durationMs }: Values): void => { known.set(keyOf(clipId), [...known.get(keyOf(clipId)) ?? [], { props, durationMs }].slice(-20)); };
 /** 最近一次看现场的位置 */
 let visited: { draftId: string; fromMs: number } | null = null;
 const equal = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-/** 用户在面板里改过、而智能体这次没有动的参数，沿用用户的值 */
+/** 现在的值智能体没见过，就是用户在面板里改的；它这次给的仍是见过的旧值，说明没打算动它：沿用用户的值 */
 function keepUserEdits(clipId: string, old: Graphic, next: Values, explicit: readonly string[]): { values: Values; kept: string[] } {
-  const base = handed.get(clipId), theirs = (key: string, was: unknown, now: unknown, asked: unknown) => !explicit.includes(key) && now !== undefined && !equal(was, now) && equal(was, asked);
-  if (!base) return { values: next, kept: [] };
-  const props = Object.fromEntries(Object.keys(next.props).filter((k) => theirs(k, base.props[k], old.props[k], next.props[k])).map((k) => [k, old.props[k]!])), long = theirs('durationMs', base.durationMs, old.durationMs, next.durationMs);
+  const versions = known.get(keyOf(clipId)) ?? [], theirs = (key: string, now: unknown, asked: unknown, seen: (v: Values) => unknown) => now !== undefined && !explicit.includes(key) && versions.length > 0 && !versions.some((v) => equal(seen(v), now)) && versions.some((v) => equal(seen(v), asked));
+  const props = Object.fromEntries(Object.keys(next.props).filter((k) => theirs(k, old.props[k], next.props[k], (v) => v.props[k])).map((k) => [k, old.props[k]!])), long = theirs('durationMs', old.durationMs, next.durationMs, (v) => v.durationMs);
   return { values: { props: { ...next.props, ...props }, durationMs: long ? old.durationMs : next.durationMs }, kept: [...Object.entries(props).map(([k, v]) => `${old.params.find((p) => p.key === k)?.label ?? k}（${k}）为 ${JSON.stringify(v).slice(0, 80)}`), ...(long ? [`时长（durationMs）为 ${old.durationMs}`] : [])] };
 }
 
@@ -97,7 +99,7 @@ export async function renderForAgent(args: Record<string, unknown>, run: RunCall
     const began = performance.now(), { file, graphic } = (await runJob('渲染动效', (job) => renderGraphic(source, { signal: job.signal, onProgress: ({ detail, ratio }) => job.update(detail, ratio) }), { signal, silent: true }))!;
     const spent = performance.now() - began, frames = Math.round(durationMs * source.fps / 1000);
     const placed = await addGraphic({ file, graphic, name: p.name, ...(clip ? { clipId: clip.id } : { atMs: startMs }), ...(p.trackId && !clip ? { trackId: p.trackId } : {}) }, { run });
-    handed.set(placed.clipId, wanted);
+    learn(placed.clipId, wanted);
     const now = editor.draft, times = [0.12, 0.5, 0.88].map((k) => Math.round(placed.startMs + placed.durationMs * k)), timed = graphic.params.filter((x) => x.anchor);
     const images = await captureFrames(now, times, { sequenceId, height: 480 }).then((b) => Promise.all(b.map(jpeg)), () => [] as Images);
     return reply({
@@ -120,7 +122,7 @@ const seconds = (ms: number | undefined) => (ms === undefined ? undefined : Math
 export function sourceForAgent(clipId: string): LiveReply {
   const { draft } = editor, found = findClip(draft, clipId), graphic = found && graphicOf(draft, found.clip);
   if (!graphic) return refuse(found ? `${clipId} 不是动效片段` : `片段 ${clipId} 不存在`, '用 get_timeline 查看，动效片段会标明参数');
-  handed.set(clipId, graphic);
+  learn(clipId, graphic);
   return reply({ graphic, name: draft.assets[(found.clip as VideoClip).assetId]!.name, startMs: found.clip.startMs });
 }
 

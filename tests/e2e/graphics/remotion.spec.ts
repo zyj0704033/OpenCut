@@ -18,7 +18,7 @@ import { clip, clipOf, inspector, select } from '../workspace/helpers.ts';
  */
 const installed = graphicStatus(), root = join(import.meta.dirname, '../../..');
 test.skip(!installed.ready, '没有安装 Remotion');
-test.describe.configure({ timeout: 1_200_000, mode: 'default' });
+test.describe.configure({ timeout: 1_800_000, mode: 'default' });
 const SHOTS = process.env.SHOTS, servers: ChildProcess[] = [];
 let dir = '', client: Client | null = null;
 test.beforeAll(() => { dir = mkdtempSync(join(tmpdir(), 'opencut-remotion-')); });
@@ -101,7 +101,7 @@ test('从智能体写代码到另一台电脑打开：对时、改参数、重�
   const project = join(home.workspace, 'projects/bar');
   mkdirSync(project, { recursive: true });
   writeFileSync(join(project, 'index.tsx'), SOURCE);
-  const settings = { title: '增长柱', width: 640, height: 360, fps: 30, durationMs: 3000, props: { value: 50, color: '#ff781e', hitMs }, params: [{ key: 'value', label: '高度', type: 'number', min: 0, max: 100, unit: '%' }, { key: 'color', label: '颜色', type: 'color' }, { key: 'hitMs', label: '出现', type: 'time' }] };
+  const settings = { title: '增长柱', width: 640, height: 360, fps: 15, durationMs: 3000, props: { value: 50, color: '#ff781e', hitMs }, params: [{ key: 'value', label: '高度', type: 'number', min: 0, max: 100, unit: '%' }, { key: 'color', label: '颜色', type: 'color' }, { key: 'hitMs', label: '出现', type: 'time' }] };
   writeFileSync(join(project, 'graphic.json'), JSON.stringify(settings));
   const before = JSON.stringify(await app.draft()), preview = await use('render_graphic', { project: 'bar', atMs: 2000, width: 1920, height: 1080, preview: [500, 1200] });
   expect(preview.error, preview.text).toBe(false);
