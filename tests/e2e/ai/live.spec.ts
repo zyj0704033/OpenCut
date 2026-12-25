@@ -107,6 +107,11 @@ test('智能工具、换草稿保护与导出到本机', async ({ app, page, bas
   const color = await mcp('run_smart_tool', { name: 'enhance_voice', params: {} });
   expect(color.error, color.text).toBe(false);
   expect((await history(page)).at(-1)).toMatch(/^ai:/);
+  // 只要建议：说明打算怎么做，时间线不变
+  const steps = await history(page), advice = await mcp('run_smart_tool', { name: 'enhance_voice', params: {}, suggest: true });
+  expect(advice.json, advice.text).toMatchObject({ ok: true, suggestion: true });
+  expect(advice.json.commands.length).toBeGreaterThan(0);
+  expect(await history(page)).toEqual(steps);
   expect((await mcp('run_smart_tool', { name: 'nope' })).text).toContain('auto_captions');
 
   // 页面切到后台时照常工作
