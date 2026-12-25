@@ -2,17 +2,17 @@ import { diffDrafts, findClip, formatSeconds, sequenceDuration, type Canvas, typ
 import { FREE_TOOLS, taskIdOf, type LiveCall, type LiveReply } from '../../../../../packages/cli/src/live/protocol.ts';
 import { importFiles } from '@/app/import.ts';
 import { openDrafts } from '@/app/ownership.ts';
-import { createProject, openProject } from '@/app/projects.ts';
+import { createProject, openProject, saveNow } from '@/app/projects.ts';
 import { seekTimeline } from '@/app/seek.ts';
 import { services } from '@/app/services.ts';
-import { cancelPreview, editor, editorStore, selectClips } from '@/store';
+import { cancelPreview, editor, editorStore, headTime, selectClips } from '@/store';
 import { DEFAULT_EXPORT, formatBytes, planExport } from '@/workspace/lib/export-plan.ts';
 import { situation } from '../assistant/store.ts';
 import { runTool, smartToolSpecs, toolTitle } from '../assistant/tools.ts';
 import { Notice } from '../features/common.ts';
 import { getSmartTool } from '../features/index.ts';
 import { isAbort, jobStore, runJob } from '../jobs.ts';
-import { beginActivity, patchActivity } from './store.ts';
+import { beginActivity, dropActivity, patchActivity } from './store.ts';
 
 type Outcome = LiveReply;
 const ok = (value: unknown): Outcome => ({ content: typeof value === 'string' ? value : JSON.stringify(value), isError: false });
@@ -22,7 +22,10 @@ const fail = (message: string, hint?: string): Outcome => ({ content: JSON.strin
 const seen = new Map<string, Draft>();
 /** 智能体自己提交、可由它撤销的历史步骤 */
 const mine = new Map<string, Set<number>>();
-const TITLES: Record<string, string> = { get_editor_state: '查看时间线', list_smart_tools: '查阅智能工具', import_media: '导入素材', export_video: '导出成片', show_in_editor: '定位到画面', list_browser_drafts: '查看草稿列表', open_draft: '打开草稿', create_draft: '新建草稿', undo: '撤销自己的修改' };
+/** 脚本运行所依据的草稿；提交时必须仍是它 */
+const snapshots = new Map<string, { token: string; draft: Draft }>();
+let tokens = 0;
+const TITLES: Record<string, string> = { script_begin: '准备脚本', script_commit: '运行脚本', get_editor_state: '查看时间线', list_smart_tools: '查阅智能工具', import_media: '导入素材', export_video: '导出成片', show_in_editor: '定位到画面', list_browser_drafts: '查看草稿列表', open_draft: '打开草稿', create_draft: '新建草稿', undo: '撤销自己的修改' };
 
 const lastEntry = (): HistoryEntry | undefined => { const { entries, position } = editor.history; return entries[position - 1]; };
 /** 直接作用于打开着的草稿，与界面走同一条命令通道，进入同一份撤销记录 */
@@ -60,6 +63,8 @@ async function execute({ session, tool, args, files, draft: locked }: LiveCall, 
     case 'list_browser_drafts': return ok((await services().projects.list()).map((p) => ({ draftId: p.id, name: p.name, duration: formatSeconds(p.durationMs), size: `${p.width}x${p.height}`, updatedAt: new Date(p.updatedAtMs).toLocaleString(), ...(p.id === projectId ? { open: true } : {}) })));
     case 'open_draft': {
       const id = String(args.draftId ?? '');
+      // 刚关掉的窗口要过一会儿才释放草稿
+      for (let i = 0; i < 8 && id !== projectId && (await openDrafts()).has(id); i++) await new Promise((r) => { setTimeout(r, 300); });
       if (id !== projectId && (await openDrafts()).has(id)) return fail('这份草稿正在另一个窗口里编辑', '请用户切到那个窗口后再试');
       if (id !== projectId && !(await openProject(id))) return fail('没能打开这份草稿', '用 list_browser_drafts 查看可用的 draftId');
       break;
@@ -106,6 +111,22 @@ async function execute({ session, tool, args, files, draft: locked }: LiveCall, 
       await seekTimeline(typeof args.timeMs === 'number' ? args.timeMs : first?.clip.startMs ?? 0);
       return ok({ ok: true });
     }
+  }
+  if (tool === 'script_begin') {
+    // 脚本里可能写着先前看到的时间，内容变了要先让它核对；之后运行期间的改动由重跑解决
+    const changed = args.dryRun === true ? null : stale(session);
+    if (changed) return changed;
+    seen.set(session, editor.draft);
+    const token = `${++tokens}`, { selectedClipIds } = editorStore.getState();
+    snapshots.set(session, { token, draft: editor.draft });
+    return ok({ token, draft: editor.draft, scene: { playheadMs: Math.round(headTime()), selectedClipIds, sequenceId } });
+  }
+  if (tool === 'script_commit') {
+    const from = snapshots.get(session);
+    if (from?.token !== args.token || from?.draft !== editor.draft) { seen.set(session, editor.draft); return { content: JSON.stringify({ ok: false, conflict: true, error: { message: '用户一直在修改时间线，脚本没能提交', hint: '稍等一下再试' } }), isError: true }; }
+    const r = run(args.calls as RawCall[], typeof args.label === 'string' ? { label: args.label } : { label: '运行脚本' });
+    patchActivity(activity, { note: typeof args.label === 'string' ? args.label : '' });
+    return r.ok ? ok({ ok: true }) : { content: JSON.stringify(r), isError: true };
   }
   if (tool === 'apply_edits' && args.dryRun !== true) { const changed = stale(session); if (changed) return changed; }
   const smart = tool === 'run_smart_tool';
@@ -157,12 +178,17 @@ export async function handleCall(call: LiveCall): Promise<Outcome> {
     const title = call.tool === 'run_smart_tool' ? toolTitle(String(call.args.name)) : TITLES[call.tool] ?? toolTitle(call.tool), activity = beginActivity(call.agent, title);
     // 开始时打开着哪份，智能体之后就锁定哪份
     const bind = FREE_TOOLS.includes(call.tool) ? null : editorStore.getState().projectId;
-    const done = execute(call, activity, new AbortController().signal).then((r) => (bind && !call.draft ? { bind, ...r } : r)).catch((e: unknown): Outcome => {
+    const before = editor.draft;
+    const done = execute(call, activity, new AbortController().signal).then(async (r) => {
+      // 用户多半在看终端，这个页面在后台：浏览器会放慢后台页面的计时器，等自动保存可能要一分钟，因此改完立即保存
+      if (editor.draft !== before) await saveNow();
+      return bind && !call.draft ? { bind, ...r } : r;
+    }).catch((e: unknown): Outcome => {
       if (!isAbort(e) && !(e instanceof Notice)) console.warn(call.tool, e);
       return fail(isAbort(e) ? '用户取消了这一步' : e instanceof Error ? e.message : String(e));
     });
     task = { title, done, result: null };
-    void done.then((r) => { task.result = r; patchActivity(activity, { state: r.isError ? 'error' : 'ok', ...(r.isError ? { note: reason(r.content) } : {}) }); });
+    void done.then((r) => { task.result = r; if (call.tool === 'script_begin' && !r.isError) { dropActivity(activity); return; } patchActivity(activity, { state: r.isError ? 'error' : 'ok', ...(r.isError ? { note: reason(r.content) } : {}) }); });
   }
   const waited = await Promise.race([task.done, new Promise<null>((resolve) => { overdue.set(call.id, () => resolve(null)); })]);
   overdue.delete(call.id);

@@ -31,6 +31,7 @@ export * from './migrate.ts';
 export * from './summary.ts';
 export * from './queries.ts';
 export * from './tools.ts';
+export { signature } from './signature.ts';
 export { commandList, commandNames, getCommand, call, type CommandCall, type CommandInput, type CommandName, type CommandResult } from './commands/registry.ts';
 export { ClipboardSchema, copyClips, type Clipboard } from './commands/clips.ts';
 export { usesAsset } from './commands/project.ts';

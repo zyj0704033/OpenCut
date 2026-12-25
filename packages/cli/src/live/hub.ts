@@ -23,6 +23,10 @@ interface Handout { path: string; mode: 'read' | 'write'; page: Page }
 
 const failure = (message: string, hint?: string): LiveReply => ({ content: JSON.stringify({ ok: false, error: { message, ...(hint ? { hint } : {}) } }), isError: true });
 
+const GONE = failure('OpenCut 页面在操作途中关闭或刷新了', '重新打开后先用 get_timeline 确认当前内容');
+/** 重复执行没有副作用：遇上刚好关掉的窗口，可以换到还开着的窗口再来 */
+const REPEATABLE: readonly string[] = ['open_draft', 'list_browser_drafts', 'list_smart_tools'];
+
 export interface LiveHub {
   /** 处理了请求返回 true；与自己无关的路径返回 false */
   handle(request: IncomingMessage, response: ServerResponse): boolean;
@@ -86,6 +90,7 @@ export function createLiveHub(options: { /** 仓库目录 */ root: string; overd
       waiting.set(id, { page, settle });
       send(page, { type: 'call', call: { id, session: request.session, agent: request.agent, tool: request.tool, args: request.args, draft: request.draft ?? null, files: handed } });
     });
+    if (reply === GONE && REPEATABLE.includes(request.tool) && pages.size) return call(request);
     // 用户可能同时在看另一份：说明一下，由智能体判断指的是哪份
     const viewing = recent()[0];
     if (request.tool === 'get_editor_state' && !reply.isError && request.draft && viewing && viewing !== page && viewing.state.projectId) return { ...reply, content: `${reply.content}\n（用户此刻在看另一份草稿${named(viewing)}。你锁定的仍是上面这份）` };
@@ -154,7 +159,7 @@ export function createLiveHub(options: { /** 仓库目录 */ root: string; overd
         pages.delete(page);
         for (const [id, f] of files) if (f.page === page) files.delete(id);
         for (const [id, p] of tasks) if (p === page) tasks.delete(id);
-        for (const w of [...waiting.values()]) if (w.page === page) w.settle(failure('OpenCut 页面在操作途中关闭或刷新了', '重新打开后先用 get_timeline 确认当前内容'));
+        for (const w of [...waiting.values()]) if (w.page === page) w.settle(GONE);
       });
     });
   }
