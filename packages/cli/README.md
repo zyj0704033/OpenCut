@@ -65,6 +65,38 @@ npx opencut api splitClips                          # 函数的参数和返回�
 
 MCP 默认提供 `run_script` 与 `script_api`；加 `--edit tools` 换回 JSON 命令方式，`--edit both` 两者都给。
 
+## 动效：用 Remotion 写代码做画面
+
+智能体可以用 [Remotion](https://www.remotion.dev) 为一条视频现写动效，渲染成透明片段放上时间线；源码和参数一起存进草稿，之后能在面板里改，也能取回源码继续写。设计见 [0003](../../docs/decisions/0003-graphics-as-code.md)。
+
+OpenCut 不包含 Remotion，需要时由用户安装一次（约 230MB，macOS、Linux、Windows 通用）：
+
+```bash
+npm install --prefix ~/.opencut/graphics --ignore-scripts remotion@4 @remotion/bundler@4 @remotion/renderer@4 react@19 react-dom@19
+```
+
+**授权**：Remotion 不是 MIT 之类的开源许可。官方说明中，个人、3 人及以下的公司和多数非营利组织可以免费使用（含商用），其他公司需要购买许可，通过程序渲染的用法另有计价方式。是否适用请自行确认：[授权与价格](https://www.remotion.dev/docs/license)、[常见问题](https://www.remotion.dev/docs/license/faq)、[LICENSE.md](https://github.com/remotion-dev/remotion/blob/main/LICENSE.md)。有许可证密钥时，启动 OpenCut 前设置环境变量 `REMOTION_LICENSE_KEY`，渲染会按 Remotion 的方式上报用量；不设置则不上报。
+
+| 操作 | 用途 |
+| --- | --- |
+| `graphic_status` | 能否渲染、工作区位置、已有项目；没装时给出安装命令 |
+| `graphic_guide` | 准则、`@opencut/kit` 用法、范例源码 |
+| `graphic_context` | 某段时间的逐词时间、节拍、人脸与文字的位置、跟踪轨迹、配色和带标尺的截图 |
+| `render_graphic` | 渲染工作区里的项目，或用 `files` 直接传源码。`preview` 只出静图并叠在成片上；`atMs` 新放一段，`clipId` 原位替换 |
+| `open_graphic` | 把草稿里某段动效的源码写回工作区 |
+
+工作区在 `~/.opencut/graphics/`（可用环境变量 `OPENCUT_GRAPHICS` 更改）：
+
+```
+projects/<名字>/index.tsx      默认导出 React 组件，直接接收 props；背景留空即透明
+projects/<名字>/graphic.json   durationMs、props、params；width、height、fps 缺省与画布相同
+kit/                           @opencut/kit 的副本，供查阅，会随版本更新，改它没有作用
+```
+
+- 渲染在单独的进程里进行，使用本机已有的 Chrome（可用 `CHROME_PATH` 指定），没有时 Remotion 会下载一个。打包结果和浏览器会沿用一会儿，连续修改时更快。`OPENCUT_GRAPHIC_CONCURRENCY` 可调整同时绘制的帧数。
+- 自带字体用 `staticFile('fonts/…')` 引用，或用 kit 的 `font()`。只能引用自己文件夹里的文件、kit 和工作区里装好的包。
+- 打开、播放和导出从不运行动效代码。代码只在这台电脑上写过或经用户同意后才能渲染，按内容指纹记在 `trusted.txt`；来自别处的代码，请先读过再同意，它运行时能访问网络。
+
 ## MCP
 
 ```bash
@@ -80,7 +112,7 @@ codex mcp add opencut -- node "<仓库目录>/packages/cli/src/main.ts" mcp
 
 `--root` 限定可访问的草稿文件目录，缺省为启动时所在的目录；导入素材和导出成片的路径不受它限制，但只接受媒体文件，导出不会覆盖已有文件。
 
-工具：`get_editor_state`、`get_timeline`、`get_transcript`、`get_clip`、`search_resources`、`describe_commands`、`apply_edits`、`undo`、`view_frames`、`list_smart_tools`、`run_smart_tool`、`wait_task`、`import_media`、`export_video` 等。前面几个读写草稿的工具不给 `file` 时操作网页，给出时操作文件。
+工具：`get_editor_state`、`get_timeline`、`get_transcript`、`get_clip`、`search_resources`、`describe_commands`、`apply_edits`、`undo`、`view_frames`、`list_smart_tools`、`run_smart_tool`、`wait_task`、`import_media`、`export_video`、`render_graphic` 等。前面几个读写草稿的工具不给 `file` 时操作网页，给出时操作文件。
 
 编辑草稿文件的典型过程，以「把访谈.opencut 剪成只讲价格的部分，加个标题」为例：
 

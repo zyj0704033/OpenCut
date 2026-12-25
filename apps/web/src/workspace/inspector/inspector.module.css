@@ -10,7 +10,7 @@
 
 .row { display: flex; align-items: center; gap: 5px; min-height: 28px; }
 .row[data-tall] { align-items: flex-start; }
-.label { width: 66px; flex: none; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.label { width: var(--label-w, 66px); flex: none; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .body { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
 .body > :global(.ui-segmented) { flex: 1; }
 /* 位置的两格平分宽度，窄面板里不挤到关键帧按钮 */

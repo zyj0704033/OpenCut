@@ -19,7 +19,13 @@ export interface VideoTrack extends TrackBase {
   width: number; height: number;
   rotation: 0 | 90 | 180 | 270;
   fps: number;
+  /** 透明通道：与画面逐包对应的另一路码流 */
+  alpha?: AlphaPackets;
+  /** 容器写明的颜色信息；码流里没有时靠它 */
+  color?: VideoColorSpaceInit;
 }
+/** 透明通道的数据包，下标与画面的数据包相同。size 为 0 表示该帧没有透明信息；关键帧的位置可能与画面不同 */
+export interface AlphaPackets { codec: string; offset: Float64Array<ArrayBuffer>; size: Uint32Array<ArrayBuffer>; key: Uint8Array<ArrayBuffer> }
 export interface AudioTrack extends TrackBase {
   kind: 'audio'; sampleRate: number; channels: number;
   /** 未压缩音频自行解析，不经解码器 */

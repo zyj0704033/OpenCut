@@ -29,7 +29,8 @@ export class ProxyBuilder {
   reversed(asset: Asset): void { void this.library.video(asset).then((index) => { if (index && index.longestGop > LONG_GOP) this.request(asset, index); }); }
   private request(asset: Asset, index: VideoIndex): void {
     const key = sourceKey(asset);
-    if (asset.source.kind !== 'file' || this.requested.has(key) || this.library.proxy(asset)) return;
+    // 代理的编码不带透明通道，透明素材始终用原片
+    if (index.track.alpha || asset.source.kind !== 'file' || this.requested.has(key) || this.library.proxy(asset)) return;
     this.requested.add(key); this.outstanding.add(key);
     this.start().postMessage({ key, blob: index.blob });
     this.update();

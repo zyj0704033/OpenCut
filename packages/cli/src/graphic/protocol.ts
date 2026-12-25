@@ -15,11 +15,21 @@ export interface GraphicStatus {
 }
 /** 渲染的内容。engineVersion 由服务填写 */
 export type GraphicSource = Omit<Graphic, 'engineVersion'>;
-/** POST render，正文为 { graphic: GraphicSource; trust?: boolean }。返回 NDJSON；页面断开即取消 */
+export interface GraphicRequest {
+  graphic: GraphicSource;
+  /** 用户同意运行这份代码 */
+  trust?: boolean;
+  /** 只渲染这些时刻的静图（相对动效开头的毫秒，最多 12 个），用于检查，返回 stills */
+  stillsMs?: number[];
+}
+/** POST render，正文为 GraphicRequest。返回 NDJSON；页面断开即取消 */
 export type GraphicEvent =
   | { type: 'progress'; stage: 'prepare' | 'bundle' | 'render' | 'encode'; ratio: number }
   /** 代码没有在这台电脑上确认过；用户同意后带 trust: true 重发 */
   | { type: 'untrusted' }
-  /** 用 GET /api/graphic/file/<id> 取回一次 */
-  | { type: 'done'; file: string; graphic: Graphic }
+  /** 用 GET /api/graphic/file/<id> 取回一次。stats 为实际耗时，logs 为代码里 console 的输出 */
+  | { type: 'done'; file: string; graphic: Graphic; stats?: GraphicStats; logs?: string[] }
+  /** 透明背景的 PNG，base64，与 stillsMs 一一对应 */
+  | { type: 'stills'; images: string[]; stats?: GraphicStats; logs?: string[] }
   | { type: 'failed'; message: string; hint?: string; /** 源码里的位置，如 index.tsx:12 */ at?: string };
+export interface GraphicStats { totalMs: number; bundleMs: number; renderMs: number; frames: number; /** 沿用了上次的打包结果 */ reused: boolean }

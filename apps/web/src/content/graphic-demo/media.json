@@ -1,0 +1,15 @@
+{
+  "engineVersion": "4.0.551",
+  "voices": [
+    {"id": "g1", "text": "这几年，极光为什么变多了？", "atMs": 500, "durationMs": 2698, "words": [{"text": "这", "startMs": 137, "endMs": 312}, {"text": "几", "startMs": 362, "endMs": 562}, {"text": "年", "startMs": 562, "endMs": 862}, {"text": "极", "startMs": 937, "endMs": 1162}, {"text": "光", "startMs": 1162, "endMs": 1437}, {"text": "为", "startMs": 1512, "endMs": 1712}, {"text": "什", "startMs": 1712, "endMs": 1837}, {"text": "么", "startMs": 1837, "endMs": 1937}, {"text": "变", "startMs": 1987, "endMs": 2187}, {"text": "多", "startMs": 2237, "endMs": 2437}, {"text": "了", "startMs": 2487, "endMs": 3187}]},
+    {"id": "g2", "text": "答案在太阳上。这一颗黑子，就装得下整个地球。", "atMs": 4500, "durationMs": 4625, "words": [{"text": "答", "startMs": 104, "endMs": 354}, {"text": "案", "startMs": 354, "endMs": 479}, {"text": "在", "startMs": 503, "endMs": 654}, {"text": "太", "startMs": 704, "endMs": 1004}, {"text": "阳", "startMs": 1004, "endMs": 1154}, {"text": "上", "startMs": 1204, "endMs": 1679}, {"text": "这", "startMs": 1779, "endMs": 1929}, {"text": "一", "startMs": 1979, "endMs": 2104}, {"text": "颗", "startMs": 2104, "endMs": 2279}, {"text": "黑", "startMs": 2329, "endMs": 2579}, {"text": "子", "startMs": 2579, "endMs": 2854}, {"text": "就", "startMs": 2929, "endMs": 3079}, {"text": "装", "startMs": 3129, "endMs": 3329}, {"text": "得", "startMs": 3329, "endMs": 3479}, {"text": "下", "startMs": 3529, "endMs": 3729}, {"text": "整", "startMs": 3779, "endMs": 3979}, {"text": "个", "startMs": 3979, "endMs": 4079}, {"text": "地", "startMs": 4104, "endMs": 4329}, {"text": "球", "startMs": 4329, "endMs": 5104}]},
+    {"id": "g3", "text": "从 2021 到 2023，黑子数涨了三倍。", "atMs": 9950, "durationMs": 4034, "words": [{"text": "从", "startMs": 170, "endMs": 395}, {"text": "2021", "startMs": 470, "endMs": 1120}, {"text": "到", "startMs": 1145, "endMs": 1345}, {"text": "2023", "startMs": 1445, "endMs": 2445}, {"text": "黑", "startMs": 2545, "endMs": 2745}, {"text": "子", "startMs": 2745, "endMs": 2895}, {"text": "数", "startMs": 2945, "endMs": 3170}, {"text": "涨", "startMs": 3245, "endMs": 3420}, {"text": "了", "startMs": 3420, "endMs": 3495}, {"text": "三", "startMs": 3545, "endMs": 3770}, {"text": "倍", "startMs": 3770, "endMs": 4520}]},
+    {"id": "g4", "text": "太阳越活跃，极光就越往南走。", "atMs": 15500, "durationMs": 3312, "words": [{"text": "太", "startMs": 144, "endMs": 494}, {"text": "阳", "startMs": 494, "endMs": 669}, {"text": "越", "startMs": 744, "endMs": 869}, {"text": "活", "startMs": 919, "endMs": 1219}, {"text": "跃", "startMs": 1219, "endMs": 1594}, {"text": "极", "startMs": 1719, "endMs": 1919}, {"text": "光", "startMs": 1919, "endMs": 2144}, {"text": "就", "startMs": 2194, "endMs": 2344}, {"text": "越", "startMs": 2419, "endMs": 2544}, {"text": "往", "startMs": 2619, "endMs": 2769}, {"text": "南", "startMs": 2769, "endMs": 2969}, {"text": "走", "startMs": 3019, "endMs": 3794}]}
+  ],
+  "graphics": [
+    {"id": "title", "atMs": 300},
+    {"id": "spot", "atMs": 6100},
+    {"id": "growth", "atMs": 10100},
+    {"id": "south", "atMs": 16900}
+  ]
+}

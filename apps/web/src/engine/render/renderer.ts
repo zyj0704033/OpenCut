@@ -52,8 +52,11 @@ export class WebglRenderer implements Renderer {
       const full = settle(buildScene(draft, sequenceId, timeMs), options), inputs = emptyInputs();
       // 打开草稿的第一帧只编译它自己用到的着色器，其余的排在其后，画面因此更早出现
       if (this.warmed) this.warm(draft);
-      let scene = visibleScene(full, options.hiddenClipIds);
+      const solid = (l: SceneLayer) => !this.seeThrough(l), known = this.translucent.size;
+      let scene = visibleScene(full, options.hiddenClipIds, solid);
       await this.gather(draft, scene, options, inputs);
+      // 旧草稿没有记下素材带透明：解出画面才知道，补画它下面的内容
+      if (scene !== full && this.translucent.size > known) { scene = visibleScene(full, options.hiddenClipIds, solid); await this.gather(draft, scene, options, inputs); }
       // 盖住画面的素材丢失或损坏时，改画它下面的内容
       if (scene !== full && this.jobs(scene).some((j) => !inputs.frames.get(j.layer))) { scene = visibleScene(full, options.hiddenClipIds, () => false); await this.gather(draft, scene, options, inputs); }
       if (!this.disposed) { this.draw(draft, scene, options, inputs); this.warm(draft); }
@@ -88,7 +91,7 @@ export class WebglRenderer implements Renderer {
 
   renderNow(draft: Draft, sequenceId: string, timeMs: number, options: RenderOptions = {}): boolean {
     if (this.disposed || this.device.lost) return false;
-    const full = settle(buildScene(draft, sequenceId, timeMs), options), uploaded = (l: SceneLayer) => l.asset !== null && this.device.latest(`frame:${l.clip.id}`, owner(l.asset)) !== null;
+    const full = settle(buildScene(draft, sequenceId, timeMs), options), uploaded = (l: SceneLayer) => l.asset !== null && !this.seeThrough(l) && this.device.latest(`frame:${l.clip.id}`, owner(l.asset)) !== null;
     const scene = visibleScene(full, options.hiddenClipIds, uploaded), inputs = emptyInputs(), content: ContentLayer[] = [];
     if (scene !== full) {
       const cover = full.items[coverIndex(full, options.hiddenClipIds, uploaded)];
@@ -99,9 +102,11 @@ export class WebglRenderer implements Renderer {
     visit(scene, (l) => { if (isContent(l)) content.push(l); });
     if (content.length) void this.deps.content.prepare(draft, content).catch(() => undefined);
     for (const { layer, request, matte, faces } of this.jobs(scene, options)) {
-      const frame = this.deps.frames.peekFrame(request);
+      const known = this.seeThrough(layer), frame = this.deps.frames.peekFrame(request);
       const surface = frame ? this.uploadFrame(request, frame) : this.previous(request);
       if (!frame || !surface) ready = false;
+      // 刚发现它带透明，下面的内容这一次没画
+      if (!known && this.seeThrough(layer)) ready = false;
       inputs.frames.set(layer, surface);
       if (faces && frame) { const found = this.deps.faces.peekFaces({ ...faces, frame }); if (found) inputs.faces.set(layer, found); else ready = false; }
       if (!matte || !frame) continue;
@@ -145,7 +150,11 @@ export class WebglRenderer implements Renderer {
       return asset ? [{ asset, sourceMs: 0, stream: `background:${asset.id}` }] : [];
     });
   }
+  /** 解码后才发现带透明通道的视频 */
+  private readonly translucent = new Set<string>();
+  private seeThrough({ asset }: SceneLayer): boolean { return asset?.type === 'video' && (asset.hasAlpha === true || (this.translucent.size > 0 && this.translucent.has(owner(asset)))); }
   private uploadFrame(request: FrameRequest, f: MediaFrame): Surface | null {
+    if (request.asset.type === 'video' && !request.asset.hasAlpha && typeof VideoFrame !== 'undefined' && f.source instanceof VideoFrame && /A/.test(f.source.format ?? '')) this.translucent.add(owner(request.asset));
     const texture = this.device.upload(`frame:${request.stream}`, `${owner(request.asset)}|${f.key}`, f.source, sourceSize(f), owner(request.asset));
     if (texture) this.shapes.set(request.stream, { width: f.width, height: f.height, rotation: f.rotation });
     return texture && { texture, width: f.width, height: f.height, rotation: f.rotation };

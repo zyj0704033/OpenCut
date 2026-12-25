@@ -1,0 +1,23 @@
+{
+  "title": "跟随标注",
+  "width": 1920, "height": 1080, "fps": 30, "durationMs": 4200,
+  "props": {
+    "track": [{ "ms": 0, "x": 0.3, "y": 0.62, "w": 0.1, "h": 0.17 }, { "ms": 1400, "x": 0.35, "y": 0.58, "w": 0.105, "h": 0.18 }, { "ms": 2800, "x": 0.41, "y": 0.56, "w": 0.11, "h": 0.19 }, { "ms": 4200, "x": 0.46, "y": 0.55, "w": 0.115, "h": 0.2 }],
+    "title": "目标名称", "note": "一句话说明它为什么值得看",
+    "showAtMs": 200, "noteAtMs": 1200, "side": "auto", "reach": 14, "ring": 1.25,
+    "accent": "#FF5A36", "ink": "#FFFFFF", "shade": 0.35
+  },
+  "params": [
+    { "key": "title", "label": "名称", "type": "text" },
+    { "key": "note", "label": "说明", "type": "text" },
+    { "key": "showAtMs", "label": "圈住目标", "type": "time" },
+    { "key": "noteAtMs", "label": "说明出现", "type": "time" },
+    { "key": "side", "label": "文字在哪边", "type": "select", "options": [{ "value": "auto", "label": "自动" }, { "value": "left", "label": "左边" }, { "value": "right", "label": "右边" }] },
+    { "key": "reach", "label": "文字离目标多远", "type": "number", "min": 4, "max": 60, "step": 1 },
+    { "key": "ring", "label": "圈的大小", "type": "number", "min": 0.8, "max": 3, "step": 0.05, "unit": "倍" },
+    { "key": "accent", "label": "圈的颜色", "type": "color" },
+    { "key": "ink", "label": "文字颜色", "type": "color" },
+    { "key": "shade", "label": "压暗背景", "type": "number", "min": 0, "max": 0.9, "step": 0.05 },
+    { "key": "track", "label": "目标轨迹", "type": "table", "columns": [{ "key": "ms", "label": "毫秒", "type": "number" }, { "key": "x", "label": "横", "type": "number" }, { "key": "y", "label": "纵", "type": "number" }, { "key": "w", "label": "宽", "type": "number" }, { "key": "h", "label": "高", "type": "number" }] }
+  ]
+}

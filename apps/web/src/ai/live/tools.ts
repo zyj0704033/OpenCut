@@ -12,6 +12,7 @@ import { runTool, smartToolSpecs, toolTitle } from '../assistant/tools.ts';
 import { Notice } from '../features/common.ts';
 import { getSmartTool } from '../features/index.ts';
 import { isAbort, jobStore, runJob } from '../jobs.ts';
+import { contextForAgent, renderForAgent, sourceForAgent } from './graphic.ts';
 import { beginActivity, dropActivity, patchActivity } from './store.ts';
 
 type Outcome = LiveReply;
@@ -25,7 +26,7 @@ const mine = new Map<string, Set<number>>();
 /** 脚本运行所依据的草稿；提交时必须仍是它 */
 const snapshots = new Map<string, { token: string; draft: Draft }>();
 let tokens = 0;
-const TITLES: Record<string, string> = { script_begin: '准备脚本', script_commit: '运行脚本', get_editor_state: '查看时间线', list_smart_tools: '查阅智能工具', import_media: '导入素材', export_video: '导出成片', show_in_editor: '定位到画面', list_browser_drafts: '查看草稿列表', open_draft: '打开草稿', create_draft: '新建草稿', undo: '撤销自己的修改' };
+const TITLES: Record<string, string> = { script_begin: '准备脚本', script_commit: '运行脚本', get_editor_state: '查看时间线', list_smart_tools: '查阅智能工具', import_media: '导入素材', export_video: '导出成片', render_graphic: '渲染动效', graphic_context: '查看现场', open_graphic: '取回动效源码', show_in_editor: '定位到画面', list_browser_drafts: '查看草稿列表', open_draft: '打开草稿', create_draft: '新建草稿', undo: '撤销自己的修改' };
 
 const lastEntry = (): HistoryEntry | undefined => { const { entries, position } = editor.history; return entries[position - 1]; };
 /** 直接作用于打开着的草稿，与界面走同一条命令通道，进入同一份撤销记录 */
@@ -102,6 +103,16 @@ async function execute({ session, tool, args, files, draft: locked }: LiveCall, 
       const ids = await importFiles(loaded, { run: (calls, label) => run(calls, { label }), onFailures: (r) => reasons.push(...r) });
       if (!ids.length) return fail(`没有导入素材：${reasons.join('；') || '草稿已经切换'}`);
       return ok({ ok: true, assets: ids.map((id) => { const a = editor.draft.assets[id]!; return { assetId: id, name: a.name, type: a.type, durationMs: a.durationMs, width: a.width, height: a.height, hasAudio: a.hasAudio }; }), ...(reasons.length ? { failed: reasons } : {}) });
+    }
+    case 'graphic_context': seen.set(session, editor.draft); return contextForAgent(args, signal);
+    case 'open_graphic': return sourceForAgent(String(args.clipId));
+    case 'render_graphic': {
+      const changed = args.previewMs ? null : stale(session);
+      if (changed) return changed;
+      if (!seen.has(session)) seen.set(session, editor.draft);
+      const r = await renderForAgent(args, (calls, options) => run(calls, options), signal);
+      patchActivity(activity, { note: typeof args.name === 'string' ? args.name : '' });
+      return r;
     }
     case 'export_video': return exportVideo(args, files[0]!.id, signal);
     case 'show_in_editor': {

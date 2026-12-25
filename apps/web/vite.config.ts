@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Connect, type Plugin } from 'vite';
+import { createGraphicService } from '../../packages/cli/src/graphic/service.ts';
 import { createLiveHub } from '../../packages/cli/src/live/hub.ts';
 import { createAiProxy } from '../../packages/cli/src/proxy.ts';
 import type { Server } from 'node:http';
@@ -26,8 +27,18 @@ function liveHub(): Plugin {
   return { name: 'opencut-live', configureServer: install, configurePreviewServer: install };
 }
 
+/** 用用户自己安装的 Remotion 渲染动效片段 */
+function graphics(): Plugin {
+  const install = (server: { middlewares: Connect.Server; httpServer: unknown }) => {
+    const service = createGraphicService();
+    (server.httpServer as Server | null)?.once('close', () => service.close());
+    server.middlewares.use((req, res, next) => { if (!service.handle(req, res)) next(); });
+  };
+  return { name: 'opencut-graphics', configureServer: install, configurePreviewServer: install };
+}
+
 export default defineConfig({
-  plugins: [react(), aiProxy(), liveHub()],
+  plugins: [react(), aiProxy(), liveHub(), graphics()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   server: { host: '127.0.0.1', port, strictPort: true, headers, ...(process.env.POLL ? { watch: { usePolling: true, interval: 500 } } : {}) },
   preview: { host: '127.0.0.1', port, strictPort: true, headers },

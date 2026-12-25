@@ -1,8 +1,8 @@
 import type { RenderOptions } from '@/contracts';
 import { boxCorners, clipBox, isPictureClip, toBoxSpace, type Asset, type Scene, type SceneItem, type SceneLayer } from '@opencut/core';
 
-/** 素材本身没有透明像素：视频（透明通道不支持）和 JPEG */
-const isSolid = (asset: Asset | null): boolean => asset !== null && (asset.type === 'video' || (asset.type === 'image' && asset.mimeType === 'image/jpeg'));
+/** 素材本身没有透明像素：不带透明通道的视频和 JPEG */
+const isSolid = (asset: Asset | null): boolean => asset !== null && ((asset.type === 'video' && !asset.hasAlpha) || (asset.type === 'image' && asset.mimeType === 'image/jpeg'));
 
 /** 该图层完整盖住画布且处处不透明，其下的一切都看不见 */
 export function hidesBelow(layer: SceneLayer, scene: Scene, hidden?: ReadonlySet<string>): boolean {

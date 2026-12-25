@@ -4,6 +4,7 @@ import { projectTemplateDuration } from './project-template.ts';
 import { RESOURCE_KINDS } from './catalog/types.ts';
 import { CommandError } from './errors.ts';
 import { resolveClip, targetOnCanvas } from './follow.ts';
+import { graphicOf, graphicTimings, withoutSource } from './graphic.ts';
 import { motionEnd, motionOverlap } from './motion.ts';
 import { listProperties, readProperty } from './properties.ts';
 import { ANIMATION_SLOTS, Id, Ms, ROOT, type Draft } from './schema/index.ts';
@@ -31,13 +32,14 @@ export const queryList = [
     run({ draft }, p) {
       const found = findClip(draft, p.clipId);
       if (!found) throw new CommandError('NOT_FOUND', `片段 ${p.clipId} 不存在`, 'clipId');
-      return { trackId: found.track.id, sequenceId: found.sequenceId, clip: p.atMs === undefined ? found.clip : resolveClip(draft, found.sequenceId, found.clip, p.atMs) };
+      const graphic = graphicOf(draft, found.clip);
+      return { ...(graphic ? { graphic: { ...withoutSource(graphic), timings: graphicTimings(draft, found.sequenceId, found.clip) } } : {}), trackId: found.track.id, sequenceId: found.sequenceId, clip: p.atMs === undefined ? found.clip : resolveClip(draft, found.sequenceId, found.clip, p.atMs) };
     },
   }),
   defineQuery({
     name: 'get_asset', title: '查看素材', description: '返回素材的完整信息，含描述、逐字稿、镜头、节拍、静音段等分析结果。',
     params: z.object({ assetId: Id }),
-    run({ draft }, p) { return draft.assets[p.assetId] ?? (() => { throw new CommandError('NOT_FOUND', `素材 ${p.assetId} 不存在`, 'assetId', `现有：${Object.keys(draft.assets).join(', ')}`); })(); },
+    run({ draft }, p) { const a = draft.assets[p.assetId]; if (a) return a.graphic ? { ...a, graphic: withoutSource(a.graphic) } : a; return (() => { throw new CommandError('NOT_FOUND', `素材 ${p.assetId} 不存在`, 'assetId', `现有：${Object.keys(draft.assets).join(', ')}`); })(); },
   }),
   defineQuery({
     name: 'get_transcript', title: '查看文稿', description: '按时间线顺序列出说了什么，每行为「起-止毫秒 片段ID 文字」，时间可直接用于 delete_ranges、split_clips、add_captions；停顿较长处会注明。剪掉的内容不会出现。words=true 附上逐词时间，用于精确到词的剪辑。素材需已有逐字稿。',

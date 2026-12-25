@@ -70,7 +70,7 @@ npm start
 
 **3. 用 Chrome 打开 <http://localhost:8700>**
 
-第一次用，建议先点首页的示例工程《一日》。终端窗口要保持打开；以后再用，只需要运行 `npm start`。
+第一次用，建议先点首页的示例工程《一日》；旁边的「动效示例」里，柱状图、标注和标题都是用代码写的，跟着口播出现。终端窗口要保持打开；以后再用，只需要运行 `npm start`。
 
 ## 功能
 
@@ -115,6 +115,18 @@ npm start
 claude mcp add --scope user opencut -- node "<OpenCut 目录>/packages/cli/src/main.ts" mcp   # Claude Code
 codex mcp add opencut -- node "<OpenCut 目录>/packages/cli/src/main.ts" mcp                 # Codex
 ```
+
+### 让 Agent 写代码做动效
+
+内置素材做不出来的画面，可以让你的 Agent 为这一条视频现写：会数给你看涨了几倍的柱状图、跟着东西走的标注、说到哪个字就出现哪个字的标题。
+
+<img src="docs/images/graphics.jpg" width="100%" alt="动效示例里的四段动效：片头标题、跟随标注、柱状图、逐字关键词">
+
+- **先看看效果**：首页的「动效示例」不用装任何东西，打开就能播放和导出。
+- **怎么用**：接好 Agent 后，直接说“讲到销量那句，加一个柱状图”。它会读口播里每个字的时间、看画面里哪里有空位，写好后放上时间线。
+- **之后还能改**：选中动效，在右侧改文字、数据、颜色和出现的时刻，画面会自动更新；想换样子，就再跟 Agent 说。前面的口播剪短了，点一下「重新对齐」就能对上。
+
+制作和修改动效要用到第三方软件 [Remotion](https://www.remotion.dev)，需要你自己装一次（约 230 MB），Agent 会给出命令并先问你。个人和 3 人以内的公司可以免费用，更大的公司需要购买授权，请以它的[授权说明](https://www.remotion.dev/docs/license)为准。
 
 **不打开网页**：命令行也能直接编辑草稿文件，适合写脚本批量处理。改完把 `tips.json` 拖进首页就能播放、修改和导出：
 

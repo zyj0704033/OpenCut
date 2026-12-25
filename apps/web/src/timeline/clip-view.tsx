@@ -1,5 +1,5 @@
-import { CLIP_LABELS, averageRate, catalog, isPictureClip, isTimedClip, isVisualClip, type Asset, type AudioClip, type Clip, type Draft } from '@opencut/core';
-import { Blend, EyeOff, Layers, Link2, Rewind, Rotate3d, SlidersHorizontal, Smile, Snowflake, Sparkles, SunMedium, Type, VolumeX, type LucideIcon } from 'lucide-react';
+import { CLIP_LABELS, averageRate, catalog, graphicOf, isPictureClip, isTimedClip, isVisualClip, realignGraphic, type Asset, type AudioClip, type Clip, type Draft } from '@opencut/core';
+import { Blend, CircleAlert, EyeOff, Layers, Link2, Rewind, Rotate3d, Shapes, SlidersHorizontal, Smile, Snowflake, Sparkles, SunMedium, Type, VolumeX, type LucideIcon } from 'lucide-react';
 import { memo, useCallback, useLayoutEffect, useRef } from 'react';
 import { editorStore, useEditor } from '@/store';
 import { LABEL_H, PAD, shortDuration } from './geometry.ts';
@@ -37,8 +37,9 @@ export interface ClipViewProps {
 /** 一个片段。只负责显示，指针操作由时间线统一处理（data-clip / data-part） */
 export const ClipView = memo(function ClipView({ clip, px, height, selected, from, to, state, floating, locked }: ClipViewProps) {
   const left = floating ? 0 : PAD + clip.startMs * px, width = Math.max(2, clip.durationMs * px - 1);
+  const graphic = useEditor((s) => graphicOf(s.draft, clip) !== null);
   const common = {
-    className: css.clip, style: { left, width, height }, 'data-type': clip.type, 'data-selected': selected || undefined, 'data-state': state,
+    className: css.clip, 'data-graphic': graphic || undefined, title: graphic ? `动效：${clipTitle(clip)}` : undefined, style: { left, width, height }, 'data-type': clip.type, 'data-selected': selected || undefined, 'data-state': state,
     'data-disabled': clip.disabled || undefined, 'data-floating': floating || undefined, ...(floating ? {} : { 'data-clip': clip.id }),
   };
   // 缩得很小时只画色块，成千上万片段也不卡
@@ -76,8 +77,10 @@ function Media({ clip, px, height, from, to }: Pick<ClipViewProps, 'clip' | 'px'
 
 function Label({ clip, width }: { clip: Clip; width: number }) {
   const name = useEditor((s) => clipTitle(clip, s.draft));
+  const graphic = useEditor((s) => (graphicOf(s.draft, clip) ? (!s.previewing && realignGraphic(s.draft, s.sequenceId, clip) ? 'off' : 'on') : null));
   if (width < 22) return null;
-  const Icon = ICONS[clip.type], badges: { icon?: LucideIcon; text?: string; title: string }[] = [];
+  const Icon = graphic ? Shapes : ICONS[clip.type], badges: { icon?: LucideIcon; text?: string; title: string }[] = [];
+  if (graphic === 'off') badges.push({ icon: CircleAlert, title: '时刻与口播对不上' });
   if (clip.type === 'video' && clip.freezeMs !== null) badges.push({ icon: Snowflake, title: '定格' });
   else if (isTimedClip(clip)) {
     if (clip.speed.mode === 'curve') badges.push({ text: `曲线 ${averageRate(clip).toFixed(1)}x`, title: '曲线变速' });
@@ -95,7 +98,7 @@ function Label({ clip, width }: { clip: Clip; width: number }) {
   return (
     <div className={css.label} data-block={clip.type === 'video' || clip.type === 'image' || clip.type === 'compound' || clip.type === 'audio' || undefined}>
       <div className={css.labelText}>
-        {badges.map((b) => <span key={b.title} className={css.badge} data-text={b.text ? true : undefined} title={b.title}>{b.icon ? <b.icon size={10} /> : b.text}</span>)}
+        {badges.map((b) => <span key={b.title} className={css.badge} data-text={b.text ? true : undefined} data-warn={b.icon === CircleAlert || undefined} title={b.title}>{b.icon ? <b.icon size={10} /> : b.text}</span>)}
         {Icon && <Icon size={12} />}
         <span className={css.name}>{name}</span>
         {width > 110 && <span className={css.duration}>{shortDuration(clip.durationMs)}</span>}

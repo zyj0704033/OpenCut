@@ -28,6 +28,10 @@ beforeAll(() => {
   ff('-i', source, '-t', '2', '-c:v', 'copy', '-c:a', 'libmp3lame', at('mp3.mp4'));
   ff('-i', source, '-t', '1', '-c:v', 'libvpx', '-deadline', 'realtime', '-c:a', 'libvorbis', '-live', '1', at('live.webm'));
   ff('-ss', '1.5', '-i', source, '-c', 'copy', at('trimmed.mp4'));
+  const fading = ['-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=30:d=1,format=yuva420p,fade=t=in:d=1:alpha=1'];
+  ff(...fading, '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-g', '10', at('alpha9.webm'));
+  ff(...fading, '-c:v', 'libvpx', '-auto-alt-ref', '0', '-deadline', 'realtime', '-cpu-used', '8', '-g', '10', '-color_range', 'pc', '-colorspace', 'bt709', at('alpha8.webm'));
+  ff('-i', at('alpha9.webm'), '-c', 'copy', '-metadata:s:v:0', 'alpha_mode=0', at('plain9.webm'));
 }, 60_000);
 afterAll(() => rmSync(dir, { recursive: true }));
 
@@ -51,6 +55,30 @@ describe('解封装与 ffprobe 逐包一致', () => {
       }
     });
   }
+  test('透明 WebM：逐包取出另一路码流，内容与 ffmpeg 写入的一致', async () => {
+    for (const name of ['alpha9.webm', 'alpha8.webm']) {
+      const blob = await openAsBlob(at(name)), video = (await openMedia(blob))!.video!, alpha = video.alpha!;
+      expect(alpha.codec).toBe(name === 'alpha9.webm' ? 'vp09.00.51.08' : 'vp8');
+      expect(alpha.size).toHaveLength(30); expect(alpha.key[0]).toBe(1);
+      expect([...alpha.size].every((s) => s > 0)).toBe(true);
+      // 把透明通道单独封装成 IVF 交给 ffmpeg 解码：亮度应随淡入逐帧升高
+      const ivf: Buffer[] = [], head = Buffer.alloc(32);
+      head.write('DKIF'); head.writeUInt16LE(32, 6); head.write(name === 'alpha9.webm' ? 'VP90' : 'VP80', 8); head.writeUInt16LE(160, 12); head.writeUInt16LE(90, 14); head.writeUInt32LE(30, 16); head.writeUInt32LE(1, 20); head.writeUInt32LE(30, 24);
+      ivf.push(head);
+      for (let i = 0; i < 30; i++) { const h = Buffer.alloc(12), d = Buffer.from(await blob.slice(alpha.offset[i]!, alpha.offset[i]! + alpha.size[i]!).arrayBuffer()); h.writeUInt32LE(d.length, 0); h.writeUInt32LE(i, 4); ivf.push(h, d); }
+      const gray = execFileSync(ffmpeg, ['-v', 'error', '-f', 'ivf', '-i', '-', '-vf', 'extractplanes=y,crop=1:1:80:45', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { input: Buffer.concat(ivf) });
+      expect(gray).toHaveLength(30);
+      gray.forEach((v, i) => expect(Math.abs(v - (255 * i) / 30), `${name} 第 ${i} 帧`).toBeLessThan(12));
+    }
+  });
+  test('透明 WebM：颜色信息与未声明透明的文件', async () => {
+    const color = async (name: string) => (await openMedia(await openAsBlob(at(name))))!.video!;
+    expect((await color('alpha8.webm')).color).toMatchObject({ matrix: 'bt709', fullRange: true });
+    expect((await color('alpha9.webm')).color).toMatchObject({ matrix: 'smpte170m', fullRange: false });
+    expect((await color('plain9.webm')).alpha).toBeUndefined();
+    const plain = (await openMedia(await openAsBlob(join(fixtures, 'vp9.webm'))))!.video!;
+    expect(plain.alpha).toBeUndefined(); expect(plain.color).toBeUndefined();
+  });
   test('PCM 按块合并，总采样数不变', async () => {
     const { audio } = (await openMedia(await openAsBlob(at('pcm.mov'))))!;
     expect(audio).toMatchObject({ codec: 'pcm', pcm: { bits: 24, bigEndian: true }, durationMs: 2000 });

@@ -127,11 +127,25 @@ onUp:   commitPreview();        // 或 cancelPreview()
 
 界面组件用 `@/ui`（按钮、滑杆、数值框、下拉、取色、菜单、对话框、提示、`ResourceBrowser` 等），颜色尺寸只用 `styles/tokens.css` 中的变量，图标用 `lucide-react`。区域样式用 CSS Modules（`*.module.css`），避免互相影响。
 
+### 动效片段：`@/graphics`
+
+设计见 [0003](decisions/0003-graphics-as-code.md)。渲染好的透明视频是普通素材，另带 `graphic`（源码与参数）。
+
+- `service.ts` 请求本机渲染（`renderGraphic` 出视频，`renderStills` 出检查用的静图）；`place.ts` 的 `addGraphic` 放上时间线或换掉片段，`realign` 重新对齐；`edits.ts` 管理还没体现在画面上的改动。
+- 面板里的改动先留在 `graphicStore`，停手 1.2 秒后渲染，成功才用 `replace_graphic` 写入草稿，因此草稿里的参数与画面总是一致。
+- `replace_graphic` 只改一个片段，旧版本没人用时一并移除；同一画面、参数不同的素材各存一份。
+- `delete_ranges` 跨过动效时缩短结尾，不切成两段。core 的 `realignGraphic` 算出对齐所需改动，`refitGraphic` 算出按现在长度重做所需改动。
+- 本机一侧在 `packages/cli/src/graphic/`：`protocol.ts` 是与网页的约定；`service.ts` 处理请求，`workspace.ts` 管工作区、源码校验和信任记录，`renderer.ts` 在单独的进程 `worker.ts` 里渲染，`agent.ts` 是给智能体的五个操作。它们在网页里的那一半是 `ai/live/graphic.ts`。
+- 智能体带 `clipId` 重新渲染时，用户在面板里改过、它这次没有明说要改的参数沿用用户的值。
+- `packages/cli/graphic-kit/`：`kit/` 是动效里可引用的 `@opencut/kit`，`guide/` 是准则，`examples/` 是范例。改动 kit 不影响已渲染的片段，但会影响它们下次渲染，因此只增加、不改变已有函数的含义。
+- 首页的「动效示例」在 `content/graphic-demo/`，由 `scripts/graphic-demo/` 生成；改了其中的源码要重新渲染。
+- 查询和摘要不带源码；新代码输出素材给模型前用 `withoutSource`。
+
 ### 登记分工
 
 | 左侧面板（order） | 区域 | | 右侧属性页（order） | 区域 |
 |---|---|---|---|---|
-| 媒体 10 | D | | 文本 0 | E |
+| 媒体 10 | D | | 动效 -10（`graphics`）、文本 0 | E |
 | 音频 20 | E | | 字幕 5 | F |
 | 文本 30、贴纸 40 | E | | 画面 10（含抠像、蒙版、背景） | D |
 | 特效 50、转场 60 | E | | 音频 20、变速 30、动画 40、调节 50 | D |
@@ -160,6 +174,8 @@ onUp:   commitPreview();        // 或 cancelPreview()
 **画面片段处理顺序**（A）：取帧并转正 → 防抖 → 裁剪与旋转 → 翻转 → 色度抠图 → 智能抠像 → 美颜（先形变后磨皮美白） → 调节 → LUT → 滤镜 → 片段特效 → 蒙版 → 动画与变换 → 不透明度 → 混合模式。特效、滤镜、调节轨作用于其下方已合成的整幅画面。`bypassLooks` 跳过美颜、调节、LUT、滤镜和所有特效。
 
 **裁剪旋转**：`crop.angle` 绕裁剪框中心旋转，仅在四角会露空时放大（`cropZoom`，在 core）。贴纸的翻转由 A 处理。
+
+**透明视频**（B）：带透明通道的 WebM（VP8/VP9，`AlphaMode=1`）导入时标记 `asset.hasAlpha`。浏览器解码器不输出透明通道，`engine/media/video/alpha.ts` 用第二个解码器解它，与画面合成一帧带透明的 `VideoFrame`（未预乘），因此预览、导出、缩略图、分析都不必另作处理；上传到显卡时预乘。两路的关键帧位置可能不同，各自记录。透明视频不生成代理，也不遮挡下层；旧草稿没有标记时，渲染器解出画面后自行识别。
 
 **省去看不见的工作**（A）：被不透明画面完整盖住的图层与背景不解码、不上传、不绘制；最后一个需要读回画面的步骤之后，内容直接画到画布。新增步骤时保持这一点，`apps/web/test/render/engine.test.ts` 中的性能预算会检查。渲染中需要告诉用户的问题用 `reportProblem`，每个只提示一次。
 

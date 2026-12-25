@@ -1,5 +1,6 @@
 import { BeautySchema, CropSchema, FACE_PARTS, FACE_POINT_COUNT, buildScene, sourceToPicture, type CommandInput, type CommandName, type Draft, type Face } from '@opencut/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { MediaFrame } from '@/contracts';
 import { facePulls, placeFaces, regionTriangles } from '@/engine/render/beauty.ts';
 import { sourceMatrix } from '@/engine/render/geometry.ts';
 import { WebglRenderer } from '@/engine/render/renderer.ts';
@@ -38,6 +39,24 @@ describe('看不见的内容不画', () => {
     expect(layers(set({ opacity: 0.9 }))).toBe(2); expect(layers(set({ 'transform.scale': 0.99 }))).toBe(2); expect(layers(set({ 'transform.rotation': 1 }))).toBe(2); expect(layers(set({ blendMode: 'screen' }))).toBe(2); expect(layers(set({ 'transform.scale': 1.3, 'transform.rotation': 5 }))).toBe(1);
     expect(layers(build((run, id) => run('set_mask', { clipIds: [id], mask: { resourceId: 'mask_circle' } })))).toBe(2);
     expect(layers(set({ opacity: 0 }))).toBe(1);
+  });
+  it('带透明通道的视频不遮挡下面；旧草稿没有标记时，解出画面后补画', async () => {
+    const marked = build(), top = marked.assets[Object.keys(marked.assets)[1]!]!;
+    expect(layers({ ...marked, assets: { ...marked.assets, [top.id]: { ...top, hasAlpha: true } } })).toBe(2);
+    class Frame { readonly format: string; constructor(format: string) { this.format = format; } }
+    vi.stubGlobal('VideoFrame', Frame);
+    try {
+      for (const [format, uploads] of [['I420A', 2], ['I420', 1]] as const) {
+        const { canvas, take } = fakeCanvas(), deps = fakeDeps(), with_ = (f: MediaFrame | null, name: string) => f && { ...f, source: new Frame(name === 'b' ? format : 'I420') as unknown as VideoFrame }, { getFrame, peekFrame } = deps.frames;
+        deps.frames.getFrame = async (r) => with_(await getFrame(r), r.asset.name); deps.frames.peekFrame = (r) => with_(peekFrame(r), r.asset.name);
+        const draft = build(), r = new WebglRenderer(canvas, deps); r.resize(960, 540);
+        await r.render(draft, 'root', 500); expect(take(), format).toMatchObject({ draws: uploads, uploads });
+        // 播放：第一次发现透明时要求重画，之后两层都画
+        const live = new WebglRenderer(canvas, deps); live.resize(960, 540); take();
+        live.renderNow(draft, 'root', 500); live.renderNow(draft, 'root', 540); take();
+        live.renderNow(draft, 'root', 580); expect(take().draws, format).toBe(uploads);
+      }
+    } finally { vi.unstubAllGlobals(); }
   });
   it('盖住画面的素材丢失时改画下面的内容', async () => {
     const { canvas, take } = fakeCanvas(), deps = fakeDeps(), get = deps.frames.getFrame, asked: string[] = [];

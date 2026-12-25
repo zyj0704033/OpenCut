@@ -49,6 +49,20 @@ export function vp9FromFrame(d: Uint8Array): string {
   const at = profile === 3 ? 33 : 32;
   return vp9Codec(profile, (d[at >> 3]! >> (7 - (at & 7))) & 1 ? 12 : 10);
 }
+/** 从 VP9 关键帧头读出颜色信息。未注明时按 BT.601 有限范围，与浏览器播放、ffmpeg 转换的默认一致 */
+export function vpxColor(vp8: boolean, d: Uint8Array): VideoColorSpaceInit {
+  const profile = (((d[0] ?? 0) >> 5) & 1) | ((((d[0] ?? 0) >> 4) & 1) << 1), at = 32 + (profile >= 2 ? 1 : 0) + (profile === 3 ? 1 : 0), bit = (i: number) => ((d[i >> 3] ?? 0) >> (7 - (i & 7))) & 1;
+  const space = vp8 ? 0 : (bit(at) << 2) | (bit(at + 1) << 1) | bit(at + 2), wide = space === 5;
+  return { matrix: (wide ? 'bt2020-ncl' : space === 7 ? 'rgb' : space === 2 ? 'bt709' : 'smpte170m') as VideoMatrixCoefficients, primaries: (wide ? 'bt2020' : 'bt709') as VideoColorPrimaries, transfer: 'bt709', fullRange: !vp8 && (space === 7 || bit(at + 3) === 1) };
+}
+/** VP8 / VP9 码流的一帧是否为关键帧 */
+export function isVpxKey(vp8: boolean, d: Uint8Array): boolean {
+  const b = d[0] ?? 0xff;
+  if (vp8) return (b & 1) === 0;
+  // 帧标志 2 位、profile 2 位（profile 3 多 1 位保留），之后是「重复显示已有帧」与「非关键帧」
+  const at = (b & 0x30) === 0x30 ? 2 : 3;
+  return ((b >> at) & 1) === 0 && ((b >> (at - 1)) & 1) === 0;
+}
 /** AudioSpecificConfig → 编码字符串、真实采样率与声道数（容器里的字段常不准） */
 export function parseAac(asc: Uint8Array): { codec: string; sampleRate: number; channels: number } {
   let bit = 0;

@@ -1,6 +1,7 @@
 import { FRAME_TOLERANCE_MS } from '@opencut/core';
 import { BlobReader } from '../io/reader.ts';
 import type { VideoTrack } from '../io/types.ts';
+import { AlphaChannel } from './alpha.ts';
 
 /** 一个视频文件的帧索引，所有取帧器共享。帧以「显示序号」标识。 */
 export class VideoIndex {
@@ -55,13 +56,15 @@ export class VideoIndex {
   /** 关键帧间隔的最大帧数 */
   get longestGop(): number { let m = 0; for (let i = 0; i < this.keys.length; i++) m = Math.max(m, (this.keys[i + 1] ?? this.count) - this.keys[i]!); return m; }
   get config(): VideoDecoderConfig {
-    const { codec, description, codedWidth, codedHeight } = this.track;
-    return { codec, codedWidth, codedHeight, ...(description ? { description } : {}) };
+    const { codec, description, codedWidth, codedHeight, color } = this.track;
+    return { codec, codedWidth, codedHeight, ...(description ? { description } : {}), ...(color ? { colorSpace: color } : {}) };
   }
 }
 
 /** 倒放时成段解码的内存上限 */
 const REVERSE_BYTES = 160 << 20;
+/** 每像素占用的字节：4:2:0 画面，带透明时多一个平面 */
+const pixelBytes = (track: VideoTrack): number => (track.alpha ? 2.5 : 1.5);
 /** 解码器这么久没有任何进展，说明输出缓冲被占满 */
 const STALL_MS = 500;
 
@@ -86,16 +89,25 @@ export class VideoStream {
   private waiters: { rank: number; resolve: () => void }[] = [];
   private pumping = false; private closed = false; private failures = 0;
   private wake: (() => void) | null = null;
-  private progress = 0; private software = false; private stumbled = -1000;
+  private progress = 0; private software = false; private switched = false; private stumbled = -1000;
+  /** 带透明通道的素材另有一路解码 */
+  private readonly alpha: AlphaChannel | null;
   constructor(index: VideoIndex, options: { ahead: number }) {
     this.index = index; this.ahead = options.ahead;
     this.reader = new BlobReader(index.blob, 1 << 21);
     this.burst = index.track.codedWidth * index.track.codedHeight > 1920 * 1088 ? 8 : 24;
-    this.reverseSpan = Math.max(8, Math.min(48, Math.floor(REVERSE_BYTES / (index.track.codedWidth * index.track.codedHeight * 1.5))));
+    this.reverseSpan = Math.max(8, Math.min(48, Math.floor(REVERSE_BYTES / (index.track.codedWidth * index.track.codedHeight * pixelBytes(index.track)))));
+    // 合成要读取像素，软件解码的画面本就在内存里，比从显卡取回快
+    this.software = Boolean(index.track.alpha);
+    this.alpha = index.track.alpha ? new AlphaChannel(index, {
+      skip: (rank, more) => { const { wanted, catching } = this.judge(rank); return !wanted || (catching && more); },
+      deliver: (frame, wanted) => this.receive(frame, wanted),
+      restart: () => { this.running = false; this.pending.clear(); this.signal(); void this.pump(); },
+    }) : null;
   }
 
   /** 已解出的画面占用的内存 */
-  get bytes(): number { return this.frames.size * this.index.track.codedWidth * this.index.track.codedHeight * 1.5; }
+  get bytes(): number { return this.frames.size * this.index.track.codedWidth * this.index.track.codedHeight * pixelBytes(this.index.track); }
   /** 以现有最接近的帧结束等待，之后仍继续解码 */
   hurry(): void { if (!this.frames.size) return; const { waiters } = this; this.waiters = []; for (const w of waiters) w.resolve(); }
   /** 想要的帧是否已经无法得到（文件损坏） */
@@ -109,7 +121,9 @@ export class VideoStream {
     this.want = rank;
     if (this.backward) {
       this.high = rank + 1;
-      if (!this.frames.has(rank) && !this.pending.has(rank)) this.low = this.snap(rank - this.reverseSpan);
+      // 正在解的这一段马上就会到它时继续等，不要另起一段从关键帧重来
+      const coming = this.pending.has(rank) || (this.running && rank >= this.low && this.index.order[rank]! >= this.cursor);
+      if (!this.frames.has(rank) && !coming) this.low = this.snap(rank - this.reverseSpan);
       else {
         // 剩余不足一半时提前解更早的一段
         let lowest = rank;
@@ -183,13 +197,13 @@ export class VideoStream {
   private start(key: number): void {
     if (!this.decoder || this.decoder.state === 'closed') {
       const decoder: VideoDecoder = new VideoDecoder({
-        output: (frame) => { if (decoder === this.decoder) this.receive(frame); else frame.close(); },
+        output: (frame) => { if (decoder !== this.decoder) frame.close(); else if (this.alpha) this.alpha.push(frame); else this.receive(frame); },
         error: (e) => {
           if (decoder !== this.decoder) return;
           this.decoder = null; this.running = false;
           // 长时间闲置的解码器会被浏览器收回，重建即可；硬件解码器打不开则改用软件解码
           if (e.name === 'QuotaExceededError') this.pending.clear();
-          else if (!this.progress && !this.software) { this.software = true; this.pending.clear(); }
+          else if (!this.progress && !this.switched) { this.switched = true; this.software = !this.software; this.pending.clear(); }
           else this.stumble(e);
           this.settle(); this.signal(); void this.pump();
         },
@@ -199,6 +213,7 @@ export class VideoStream {
     } else this.decoder.reset();
     this.pending.clear();
     this.decoder.configure(this.software ? { ...this.index.config, hardwareAcceleration: 'prefer-software' } : this.index.config);
+    this.alpha?.start(key, this.software ? 'prefer-software' : 'no-preference');
     this.cursor = this.origin = key; this.running = true;
   }
   /** 解码出错：偶发错误从关键帧重试；两次停在同一处才认定数据损坏 */
@@ -215,20 +230,24 @@ export class VideoStream {
     for (let i = Math.max(0, this.cursor - 1); i < count && (i === this.cursor - 1 || !key[i]); i++) this.lost.add(this.index.rank[i]!);
     this.pending.clear();
   }
-  private receive(frame: VideoFrame): void {
+  /** 解出的这一帧用不用得上 */
+  private judge(rank: number): { wanted: boolean; catching: boolean } {
+    const farthest = this.backward ? this.high : this.high + 24;
+    // 解码跟不上播放时，追赶途中的帧虽已过时，仍比停在旧画面好
+    // 定位后从关键帧解起的途中同理：越来越接近目标的帧可供界面先行显示
+    const nearest = this.best(this.want), waited = this.waiters.some((w) => w.rank === rank), catching = rank < this.low && !this.backward && (nearest === null || this.want - rank < Math.abs(nearest - this.want));
+    return { wanted: catching || (rank >= this.low && rank <= farthest) || waited, catching: catching && !waited };
+  }
+  private receive(frame: VideoFrame, usable = true): void {
     const rank = Math.round(frame.timestamp / 1000);
     this.progress++; this.failures = 0;
     this.pending.delete(rank);
     const first = this.index.rank[this.origin]!;
     // 输出按显示顺序：更早的还没出来就是解码器丢弃了
     for (const p of this.pending) if (p < rank) { this.pending.delete(p); if (p >= first) this.lost.add(p); }
-    const farthest = this.backward ? this.high : this.high + 24;
-    // 解码跟不上播放时，追赶途中的帧虽已过时，仍比停在旧画面好
-    // 定位后从关键帧解起的途中同理：越来越接近目标的帧可供界面先行显示
-    const nearest = this.best(this.want), catching = rank < this.low && !this.backward && (nearest === null || this.want - rank < Math.abs(nearest - this.want));
-    const wanted = catching || (rank >= this.low && rank <= farthest) || this.waiters.some((w) => w.rank === rank);
+    const { wanted, catching } = this.judge(rank);
     // 开放式 GOP 中早于关键帧的前导帧缺少参考，画面不可用
-    if (rank < first || !wanted || this.frames.has(rank) || this.closed) frame.close();
+    if (rank < first || !usable || !wanted || this.frames.has(rank) || this.closed) frame.close();
     else { this.frames.set(rank, frame); if (catching) this.evict(); }
     this.settle(); this.signal();
   }
@@ -241,18 +260,24 @@ export class VideoStream {
         if (need === null) break;
         const { index } = this, decode = index.order[need]!, key = index.keyFor(need);
         if (!this.running || (!this.pending.has(need) && (decode < this.cursor || need < index.rank[this.origin]!))) this.start(key);
-        else if (key > this.cursor) this.cursor = this.origin = key;
+        else if (key > this.cursor) { this.cursor = this.origin = key; this.alpha?.jump(key); }
         const decoder = this.decoder!;
         if (this.cursor >= index.count) {
           // 文件末尾：排空解码器。排空后必须从关键帧重新开始
           this.running = false;
           await decoder.flush().catch(() => undefined);
+          await this.alpha?.finish();
           for (const p of this.pending) this.lost.add(p);
           this.pending.clear(); this.settle();
           continue;
         }
         // 离目标还远时多排一些，减少往返等待；中途的帧一出来就释放，不占内存
-        if (decoder.decodeQueueSize >= (decode - this.cursor > this.burst ? this.burst : 4)) { await this.pause(); continue; }
+        const most = decode - this.cursor > this.burst ? this.burst : 4;
+        if (decoder.decodeQueueSize >= most || (this.alpha && this.alpha.backlog > most + 4)) { await this.pause(); continue; }
+        if (this.alpha) {
+          try { await this.alpha.feed(this.cursor, this.reader); } catch (e) { console.warn('读取素材失败', e); this.unreadable = true; break; }
+          if (this.closed || !this.running || decoder !== this.decoder) continue;
+        }
         const i = this.cursor++, { offset, size, key: isKey, duration } = index.track.packets;
         let data = this.reader.peek(offset[i]!, size[i]!);
         try { data ??= await this.reader.read(offset[i]!, size[i]!); } catch (e) { console.warn('读取素材失败', e); this.unreadable = true; break; }
@@ -272,17 +297,19 @@ export class VideoStream {
   /** 等解码器推进；长时间没有进展就释放部分预读帧，避免硬件解码器的输出缓冲耗尽 */
   private async pause(): Promise<void> {
     const before = this.progress;
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => { if (this.wake === done) this.wake = null; resolve(); }, STALL_MS);
-      const done = () => { clearTimeout(timer); resolve(); };
+    // 被唤醒说明仍在推进，只有等满时间才算停住
+    const stalled = await new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => { if (this.wake === done) this.wake = null; resolve(true); }, STALL_MS);
+      const done = () => { clearTimeout(timer); resolve(false); };
       this.wake = done;
     });
-    if (this.progress !== before || this.decoder?.decodeQueueSize === 0) return;
+    if (!stalled || this.progress !== before || this.decoder?.decodeQueueSize === 0) return;
     const spare = [...this.frames.keys()].filter((r) => r !== this.want && r !== this.current).sort((a, b) => Math.abs(b - this.want) - Math.abs(a - this.want));
     for (const r of spare.slice(0, Math.max(0, spare.length - 2))) { this.frames.get(r)!.close(); this.frames.delete(r); if (this.backward) this.low = Math.max(this.low, r + 1); else this.high = Math.min(this.high, Math.max(this.want, r - 1)); }
   }
   close(): void {
     this.closed = true;
+    this.alpha?.close();
     if (this.decoder && this.decoder.state !== 'closed') this.decoder.close();
     this.decoder = null;
     for (const f of this.frames.values()) f.close();

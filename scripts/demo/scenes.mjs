@@ -1,4 +1,4 @@
-// 示例工程的画面素材：六段全部由着色器计算生成的镜头，不含任何实拍或第三方内容
+// 示例工程的画面素材：七段全部由着色器计算生成的镜头，不含任何实拍或第三方内容
 const COMMON = /* glsl */ `#version 300 es
 precision highp float; precision highp int;
 #define BLUR __BLUR__
@@ -165,9 +165,51 @@ vec3 scene(vec2 uv,float t){
 }`;
 
 /** 时长、每像素采样数、运动模糊跨度（秒） */
+/** 太阳黑子：先贴近看一颗大黑子，再拉远露出整片日面。平行投影，黑子与地球的大小按真实比例 */
+const SUN_POSE = { axis: 0.12, spin: 0.012, spot: [0.745, 0.225, 0.628], spotRadius: 0.052 };
+const sun = /* glsl */ `
+vec4 pose(float t){ float k=smoothstep(5.0,7.4,t); float R=exp(mix(log(3.7+t*.05),log(1.52-(t-5.)*.012),k)); return vec4(mix(-3.42-t*.045,-1.74+t*.010,k),mix(-.86-t*.012,-.36,k),R,k); }
+vec3 turn(vec3 n,float t){ float a=${SUN_POSE.axis},b=t*${SUN_POSE.spin}; n.xy=vec2(n.x*cos(a)+n.y*sin(a),-n.x*sin(a)+n.y*cos(a)); n.xz=vec2(n.x*cos(b)-n.z*sin(b),n.x*sin(b)+n.z*cos(b)); return n; }
+// 本影全黑，半影是向外散开的细丝。返回 x 本影 y 半影
+vec2 spot(vec3 q,vec3 c,float r,float seed){ vec3 u=normalize(cross(c,vec3(0,1,0))),v=cross(u,c),d=q-c; vec2 p=vec2(dot(d,u),dot(d,v))/r; float l=length(p); if(l>1.6||dot(q,c)<0.) return vec2(0); float a=atan(p.y,p.x); vec2 g=vec2(cos(a),sin(a)); float w=fbm(g*1.7+seed,3)-.5,f=n2(vec2(a*26.+seed*9.,l*2.2+seed)); f=mix(f,n2(vec2(a*61.,l*3.+seed)),.45); float e=l+w*.5; return vec2(smoothstep(.50,.36,e+(f-.5)*.10),smoothstep(1.08,.80,e+(f-.5)*.24)*(.30+.95*f)*(.55+.55*smoothstep(.35,1.,l))); }
+vec3 scene(vec2 uv,float t){
+  vec4 P=pose(t); vec2 p=(uv-P.xy)/P.z; float r=length(p); vec3 c=vec3(0);
+  if(r<1.){
+    float z=sqrt(1.-r*r); vec3 q=turn(vec3(p,z),t); vec3 warp=vec3(fbm3(q*7.,3),fbm3(q*7.+9.,3),fbm3(q*7.+21.,3))-.45; float big=fbm3(q*5.+warp*1.6,5),net=1.-abs(2.*fbm3(q*17.+warp*4.,4)-1.),grain=fbm3(q*150.+warp*8.+vec3(0,t*.25,0),3),cell=fbm3(q*52.+warp*6.+vec3(t*.08),4);
+    float h=.30+.52*big+.30*(cell-.45)+.34*(grain-.45)*smoothstep(1.2,3.,P.z)+.16*(grain-.45); h+=.30*pow(net,5.)*smoothstep(.35,.7,big);
+    // 暗条：蜿蜒的细长暗纹
+    float fil=1.-abs(2.*fbm3(q*3.1+warp*.9+4.,4)-1.); h-=.22*smoothstep(.93,.99,fil)*smoothstep(.4,.6,fbm3(q*4.+31.,2));
+    float um=0.,pe=0.,fa=0.; vec3 m=normalize(vec3(${SUN_POSE.spot}));
+    #define S(C,A,N) { vec3 k=normalize(C); vec2 s=spot(q,k,A,N); um=max(um,s.x); pe=max(pe,s.y); fa=max(fa,exp(-pow(length(q-k)/(A*3.2),2.))); }
+    S(m,${SUN_POSE.spotRadius.toFixed(3)},1.) S(m+vec3(-.075,-.045,.08),.018,2.) S(m+vec3(-.105,-.03,.10),.012,3.) S(m+vec3(-.05,-.075,.06),.009,4.) S(m+vec3(.05,.055,-.07),.010,5.)
+    S(vec3(.33,-.30,.90),.034,6.) S(vec3(.26,-.31,.92),.017,7.) S(vec3(.29,-.26,.93),.011,8.) S(vec3(.10,.34,.93),.030,9.) S(vec3(.17,.36,.92),.016,10.) S(vec3(.60,-.42,.68),.024,11.) S(vec3(.55,-.44,.70),.013,12.) S(vec3(.42,.42,.80),.020,13.) S(vec3(.88,-.12,.45),.026,14.) S(vec3(-.12,-.24,.96),.026,15.)
+    h+=fa*(.16+.55*pow(net,3.)*.6); float mu=pow(z,.55); h*=mix(.42,1.,mu);
+    c=mix(vec3(.42,.045,.004),vec3(1.02,.215,.016),smoothstep(.12,.66,h)); c=mix(c,vec3(1.95,.80,.13),smoothstep(.60,1.12,h));
+    c=mix(c,vec3(.62,.15,.016)*(.12+1.15*pe),smoothstep(0.,.16,pe)*.94); c=mix(c,vec3(.030,.008,.004),um); c*=mix(.62,1.12,mu);
+  }
+  // 日冕与日珥
+  if(r<.99) return c*1.05;
+  float a=atan(p.y,p.x),o=max(r-1.,0.); vec2 g=vec2(cos(a),sin(a)); float ray=fbm(g*5.+3.,5),fine=fbm(g*26.+o*3.,4);
+  vec3 glow=vec3(1.5,.42,.07)*(exp(-o*P.z*26.)*.8+exp(-o*P.z*4.2)*.17*(.45+1.1*ray)+exp(-o*P.z*1.3)*.035*(.3+1.6*ray*fine*2.));
+  float pr=fbm(vec2(a*20.,o*22.-t*.05)+fbm(vec2(a*30.,o*30.+t*.06),3)*1.4,5); float hgt=.075*smoothstep(.56,.80,n2(vec2(a*5.3+2.,1.))); glow+=vec3(1.1,.17,.03)*smoothstep(.42,.80,pr)*smoothstep(hgt,hgt*.25,o)*step(.001,hgt);
+  float outside=smoothstep(1.-.7/(360.*P.z),1.+.7/(360.*P.z),r); c=mix(c,glow+stars(normalize(vec3(uv,2.4)),70.,.14)*.35*smoothstep(.05,.5,o),outside); return c*1.05;
+}`;
+/** 大黑子在画面里的位置与大小（0..1，左上角为原点），与着色器同一套算式 */
+export function sunspotAt(t) {
+  const smooth = (a, b, x) => { const v = Math.min(1, Math.max(0, (x - a) / (b - a))); return v * v * (3 - 2 * v); }, mix = (a, b, k) => a + (b - a) * k;
+  const k = smooth(5, 7.4, t), R = Math.exp(mix(Math.log(3.7 + t * 0.05), Math.log(1.52 - (t - 5) * 0.012), k)), cx = mix(-3.42 - t * 0.045, -1.74 + t * 0.01, k), cy = mix(-0.86 - t * 0.012, -0.36, k);
+  const { axis, spin, spot, spotRadius } = SUN_POSE, len = Math.hypot(...spot), [X, Y, Z] = spot.map((v) => v / len), b = t * spin;
+  // turn 的逆：先绕 y 转回，再绕 z 转回
+  const x1 = X * Math.cos(b) + Z * Math.sin(b), z = -X * Math.sin(b) + Z * Math.cos(b), x = x1 * Math.cos(axis) - Y * Math.sin(axis), y = x1 * Math.sin(axis) + Y * Math.cos(axis);
+  // 靠近日面边缘时，沿半径方向被压扁
+  const flat = Math.hypot(x, y), px = (cx + x * R) / (16 / 9) / 2 + 0.5, py = 0.5 - (cy + y * R) / 2, size = spotRadius * R, w = size * Math.hypot((x / flat) * z, y / flat), h = size * Math.hypot((y / flat) * z, x / flat);
+  return { x: px, y: py, w: (w * 2) / (16 / 9) / 2, h, /** 同一比例下地球的直径，占画面高 */ earth: R / 109 };
+}
+
 export const SCENES = {
   clouds: { source: clouds, seconds: 6, samples: 1 }, ocean: { source: ocean, seconds: 6, samples: 1 }, city: { source: city, seconds: 6.5, samples: 3, blur: 0.022 },
   aurora: { source: aurora, seconds: 6, samples: 1 }, planet: { source: planet, seconds: 7, samples: 3 }, crane: { source: crane, seconds: 6, samples: 5, blur: 0.012 },
+  sun: { source: sun, seconds: 11.6, samples: 1, crf: 24 },
 };
 
 export const fragment = (name) => COMMON.replace('__BLUR__', (SCENES[name].blur ?? 0).toFixed(3)) + SCENES[name].source;

@@ -28,11 +28,12 @@
 .thumbInner { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; color: var(--text-3); min-height: 0; }
 .thumbInner > canvas { max-width: 100%; max-height: 100%; min-height: 0; min-width: 0; }
 .thumbInner[data-kind='audio'] > canvas { width: 100%; height: 100%; }
-.thumbInner[data-kind='image'] > canvas { background: repeating-conic-gradient(#2a2c31 0 25%, #24262a 0 50%) 50% / 12px 12px; }
+.thumbInner[data-kind='image'] > canvas, .thumbInner[data-alpha] > canvas { background: repeating-conic-gradient(#2a2c31 0 25%, #24262a 0 50%) 50% / 12px 12px; }
 .thumbInner[data-kind='audio'] { background: linear-gradient(160deg, #1d3f5e, #1a2b3d); color: #6fb6ee; }
 .duration, .used, .lost { position: absolute; font-size: 10px; line-height: 15px; padding: 0 4px; border-radius: 3px; background: rgb(0 0 0 / 0.65); color: #fff; font-variant-numeric: tabular-nums; pointer-events: none; }
 .duration { right: 4px; top: 4px; }
 .used { left: 4px; top: 4px; display: inline-flex; align-items: center; gap: 2px; color: var(--accent); }
+.graphic { position: absolute; left: 4px; bottom: 4px; display: inline-flex; align-items: center; gap: 3px; font-size: 10px; line-height: 15px; padding: 0 4px; border-radius: 3px; background: var(--clip-graphic); color: #fff; pointer-events: none; }
 .lost { right: 4px; top: 4px; background: var(--danger); }
 .scrub { position: absolute; top: 0; bottom: 0; width: 1.5px; background: var(--accent); pointer-events: none; }
 .watching { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent); }

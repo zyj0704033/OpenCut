@@ -43,6 +43,8 @@ self.onmessage = ({ data }: MessageEvent<MotionIn>) => {
     if (data.type === 'camera' || data.type === 'track') {
       canvas = new OffscreenCanvas(data.width, data.height);
       g = canvas.getContext('2d', { willReadFrequently: true })!;
+      // 每帧整幅替换，透明素材不叠出上一帧的残影
+      g.globalCompositeOperation = 'copy';
       g.imageSmoothingQuality = 'medium';
       if (data.type === 'camera') camera = new CameraEstimator(); else start = { frame: null as unknown as Frame, pose: data.pose };
     } else if (data.type === 'frame') {

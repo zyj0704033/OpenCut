@@ -18,6 +18,7 @@ export * from './masks.ts';
 export * from './faces.ts';
 export * from './scene.ts';
 export * from './transcript.ts';
+export * from './graphic.ts';
 export * from './catalog/types.ts';
 export * from './catalog/catalog.ts';
 export * from './catalog/builtin/index.ts';

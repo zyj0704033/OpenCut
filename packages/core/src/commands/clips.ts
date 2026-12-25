@@ -2,7 +2,7 @@ import { z } from 'zod';
 import {
   AssetSchema, ClipSchema, CompoundSchema, Id, MAX_RATE, MIN_RATE, MotionSchema, Ms, ParamsSchema, ROOT, TRACK_TYPES,
   isPictureClip, isTimedClip, isVisualClip, trackTypeForClip,
-  type AudioClip, type Clip, type Compound, type Draft, type Follow, type Speed, type TimedClip, type Track,
+  type Asset, type AudioClip, type Clip, type Compound, type Draft, type Follow, type GraphicParam, type Speed, type TimedClip, type Track,
 } from '../schema/index.ts';
 import { defaultParams } from '../catalog/types.ts';
 import { DEFAULT_DURATION_MS, makeClip } from '../factory.ts';
@@ -13,10 +13,10 @@ import type { CommandContext } from './context.ts';
 import { defineCommand } from './define.ts';
 import { allSequences } from './normalize.ts';
 import {
-  assertAccepts, clone, cloneClip, cloneSet, createTrack, detachAll, expandSelection, frameMs, isFree, isMagnetic, magneticIndex, moveTo, placeClip, plain, pushRight,
+  assertAccepts, clone, cloneClip, cloneSet, createTrack, detach, detachAll, expandSelection, frameMs, isFree, isMagnetic, magneticIndex, moveTo, placeClip, plain, pushRight,
   setWindow, shortenAcross, sourceLimit, splitAt, timelineDuration, trimBounds, clearRange, type PlaceOptions,
 } from './ops.ts';
-import { fitCanvasToAsset } from './project.ts';
+import { fitCanvasToAsset, usesAsset } from './project.ts';
 import { TextInput, applyTextInput, textBody } from './text-input.ts';
 
 const SequenceId = Id.default(ROOT).describe('时间线：root 为主时间线，或复合片段内容 ID');
@@ -70,6 +70,8 @@ export const ClipboardSchema = z.object({
   compounds: z.record(z.string(), CompoundSchema),
   /** 所带素材的运动数据，防抖与跟随粘贴到别的草稿后仍有效 */
   motions: z.record(z.string(), MotionSchema).default({}),
+  /** 动效的时刻所对应的口播素材，粘贴到别的草稿时据此找到同一份 */
+  anchors: z.record(z.string(), AssetSchema.shape.source).default({}),
 });
 export type Clipboard = z.infer<typeof ClipboardSchema>;
 
@@ -103,8 +105,10 @@ export function copyClips(draft: Draft, clipIds: readonly string[]): Clipboard |
   const uses = (clip: Clip) => { forEachFollow(clip, (f) => used.add(f.motionId)); if (clip.type === 'compound') compounds[clip.compoundId]?.tracks.forEach((t) => t.clips.forEach(uses)); };
   found.forEach((f) => uses(f.clip));
   const motions = Object.fromEntries(Object.entries(draft.motions).filter(([id, m]) => assets[m.assetId] && (m.kind === 'camera' || used.has(id))));
+  const anchors: Clipboard['anchors'] = {};
+  for (const a of Object.values(assets)) for (const p of a.graphic?.params ?? []) { const host = p.anchor && draft.assets[p.anchor.assetId]; if (host) anchors[host.id] = host.source; }
   return {
-    assets, compounds, motions,
+    assets, compounds, motions, anchors,
     items: found.sort((a, b) => a.trackIndex - b.trackIndex || a.clip.startMs - b.clip.startMs)
       .map((f) => ({ clip: { ...f.clip, startMs: f.clip.startMs - origin }, main: f.track.main, trackType: f.track.type, trackOrder: f.trackIndex })),
   };
@@ -113,13 +117,18 @@ export function copyClips(draft: Draft, clipIds: readonly string[]): Clipboard |
 function paste(ctx: CommandContext, board: Clipboard, atMs: number, sequenceId: string, toMain: boolean): string[] {
   const sequence = ctx.sequence(sequenceId);
   const assetIds = new Map<string, string>();
+  // 时刻所对应的口播素材在这份草稿里可能是另一个编号，也可能没有
+  const rebase = (p: GraphicParam): GraphicParam => {
+    if (!p.anchor) return p;
+    const { anchor, ...rest } = p, source = JSON.stringify(board.anchors?.[anchor.assetId]), host = Object.values(ctx.draft.assets).find((a) => JSON.stringify(a.source) === source);
+    return host ? { ...rest, anchor: { ...anchor, assetId: host.id } } : rest;
+  };
   for (const asset of Object.values(board.assets)) {
-    const key = JSON.stringify(asset.source);
-    const same = ctx.draft.assets[asset.id] && JSON.stringify(ctx.draft.assets[asset.id]!.source) === key
-      ? ctx.draft.assets[asset.id]! : Object.values(ctx.draft.assets).find((a) => JSON.stringify(a.source) === key);
+    const key = JSON.stringify(asset.source), graphic = JSON.stringify(asset.graphic), equal = (a: Asset | undefined) => a !== undefined && JSON.stringify(a.source) === key && JSON.stringify(a.graphic) === graphic;
+    const own = ctx.draft.assets[asset.id], same = equal(own) ? own : Object.values(ctx.draft.assets).find(equal);
     if (same) { assetIds.set(asset.id, same.id); continue; }
     const id = ctx.newId('asset');
-    ctx.draft.assets[id] = { ...asset, id };
+    ctx.draft.assets[id] = { ...asset, id, ...(asset.graphic ? { graphic: { ...asset.graphic, params: asset.graphic.params.map(rebase) } } : {}) };
     assetIds.set(asset.id, id);
   }
   // 同一草稿内粘贴时数据已在，跨草稿时一并带入
@@ -441,7 +450,7 @@ export const clipCommands = [
   }),
   defineCommand({
     name: 'delete_ranges', title: '删除时间段',
-    description: '剪掉时间线上的一段或多段时间并让后面内容左移，适合去静音、去口误、删废镜头。跨过剪口的文字、贴纸、图片、滤镜和特效会缩短而不切断。所有时间以执行前的时间线为准。未与视频联动的音频（如背景音乐）默认保持不动，audio=all 时一起剪。ripple=false 只清空不补位。',
+    description: '剪掉时间线上的一段或多段时间并让后面内容左移，适合去静音、去口误、删废镜头。跨过剪口的文字、贴纸、图片、动效、滤镜和特效会缩短而不切断。所有时间以执行前的时间线为准。未与视频联动的音频（如背景音乐）默认保持不动，audio=all 时一起剪。ripple=false 只清空不补位。',
     params: z.object({
       ranges: z.array(z.object({ startMs: Ms, endMs: Ms })).min(1).max(2000),
       ripple: z.boolean().default(true), audio: z.enum(['linked', 'all']).default('linked'),
@@ -539,6 +548,36 @@ export const clipCommands = [
       }
       track.clips[index] = ClipSchema.parse(next);
       return { durationMs: next.durationMs as number };
+    },
+  }),
+  defineCommand({
+    name: 'replace_graphic', title: '更新动效', ai: false,
+    description: '把一个动效片段换成它重新渲染后的版本（assetId 为新画面的素材，须带 graphic）。位置、大小、动画、关键帧、变速都保留；画面变长或变短时，没剪过结尾的片段随之伸缩，剪过的保持选区。变长后放不下时换到上方的空轨，不推动别的片段。whole 为 true 时显示全部画面。旧画面不再被使用时一并移除。只影响这一个片段。',
+    params: z.object({ clipId: Id, assetId: Id, whole: z.boolean().default(false) }),
+    execute(ctx, p) {
+      const location = ctx.edit(p.clipId), { clip, track } = location, asset = ctx.asset(p.assetId), old = 'assetId' in clip ? ctx.draft.assets[clip.assetId] : undefined;
+      if (clip.type !== 'video' || !old?.graphic) return ctx.fail('TYPE_MISMATCH', `${clip.id} 不是动效片段`, 'clipId', '换成别的素材用 replace_clip_asset');
+      if (asset.type !== 'video' || !asset.graphic) ctx.fail('TYPE_MISMATCH', `素材 ${asset.id} 不是渲染好的动效`, 'assetId');
+      const { startMs, durationMs } = clip.source, end = startMs + durationMs, limit = asset.durationMs, open = end >= old.durationMs - frameMs(ctx);
+      clip.assetId = asset.id;
+      if (clip.freezeMs !== null) clip.freezeMs = Math.min(clip.freezeMs, Math.max(0, limit - 1));
+      else {
+        const from = p.whole ? 0 : Math.min(startMs, limit - 1), to = p.whole || (open && limit !== old.durationMs) ? limit : Math.max(from + 1, Math.min(end, limit));
+        if (from !== startMs || to !== end) {
+          clip.source = { startMs: from, durationMs: to - from };
+          clip.durationMs = timelineDuration(ctx, plain(clip) as TimedClip);
+          const next = track.clips[track.clips.findIndex((c) => c.id === clip.id) + 1];
+          if (next && next.startMs < clipEnd(clip) && !isMagnetic(ctx.draft, track)) {
+            // 上方轨道的内容多半对着口播，不能为它挪动
+            if (track.main) pushRight(ctx, track, clip.id);
+            else { const sequence = ctx.sequence(location.sequenceId), trackId = track.id, taken = clone(detach(location)); placeClip(ctx, sequence, taken, taken.startMs, { trackId }); }
+          }
+        }
+      }
+      const kept = allSequences(ctx.draft).some(([, s]) => s.tracks.some((t) => t.clips.some((c) => usesAsset(c, old.id)))) || Object.values(ctx.draft.motions).some((m) => m.assetId === old.id);
+      if (!kept) delete ctx.draft.assets[old.id];
+      const now = ctx.find(p.clipId);
+      return { durationMs: now.clip.durationMs, trackId: now.track.id };
     },
   }),
   defineCommand({

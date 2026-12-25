@@ -113,7 +113,8 @@ export const projectCommands = [
     description: '登记一个素材（文件须已存入素材库，或是内置资源/URL）。返回 assetId。同一文件重复导入会返回已有素材。',
     params: AssetSchema.omit({ id: true }),
     execute(ctx, p) {
-      const same = Object.values(ctx.draft.assets).find((a) => JSON.stringify(a.source) === JSON.stringify(p.source) && a.type === p.type);
+      // 参数不同的两段动效，画面可能碰巧一样，仍各是各的
+      const same = Object.values(ctx.draft.assets).find((a) => JSON.stringify(a.source) === JSON.stringify(p.source) && a.type === p.type && (!p.graphic || JSON.stringify(a.graphic) === JSON.stringify(p.graphic)));
       if (same) return { assetId: same.id, existed: true };
       if (p.source.kind === 'resource') return { assetId: ctx.audioResource(p.source.resourceId, 'source.resourceId').id, existed: false };
       const id = ctx.newId('asset');
@@ -126,7 +127,7 @@ export const projectCommands = [
     description: '重命名素材、移动文件夹，或重新链接丢失的文件（source）。',
     params: z.object({
       assetId: Id, name: z.string().min(1).optional(), folder: z.string().optional(), source: AssetSchema.shape.source.optional(),
-      info: z.object({ mimeType: z.string(), sizeBytes: z.number().int().min(0), width: z.number().int().min(0), height: z.number().int().min(0), fps: z.number().min(0), hasAudio: z.boolean(), codec: z.string() }).optional().describe('换成另一个文件时它的参数，由导入程序填写'),
+      info: z.object({ mimeType: z.string(), sizeBytes: z.number().int().min(0), width: z.number().int().min(0), height: z.number().int().min(0), fps: z.number().min(0), hasAudio: z.boolean(), codec: z.string(), hasAlpha: z.boolean().optional() }).optional().describe('换成另一个文件时它的参数，由导入程序填写'),
     }),
     execute(ctx, { assetId, info, ...patch }) {
       const asset = ctx.asset(assetId);

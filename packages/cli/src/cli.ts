@@ -5,6 +5,7 @@ import { text } from 'node:stream/consumers';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import { CommandError, RESOURCE_KINDS, catalog, diffDrafts, getToolDefinitions, type ResourceKind } from '@opencut/core';
 import { FileError, applyToFile, newDraft, parseCalls, query, readDraft, summary, undoFile } from './draft-file.ts';
+import { GRAPHIC_TOOLS, OFFLINE_GRAPHIC_TOOLS, callGraphic, isGraphicTool } from './graphic/agent.ts';
 import type { EditMode } from './mcp.ts';
 import { LiveError, callerName, createLiveClient, filesFor, liveStatus } from './live/client.ts';
 import { FREE_TOOLS } from './live/protocol.ts';
@@ -24,7 +25,7 @@ const HELP = `opencut：用与界面相同的命令编辑 OpenCut 草稿
                                                                   用一段 TypeScript 修改，适合批量和需要计算的修改
   opencut api [函数名…]                                            脚本里可用的函数及参数
   opencut live undo --draft 编号                                   撤销自己最近一次修改
-  opencut live <操作名> [参数 JSON] --draft 编号                     其他操作，如 view_frames、run_smart_tool
+  opencut live <操作名> [参数 JSON] --draft 编号                     其他操作，如 view_frames、run_smart_tool、render_graphic
 
 操作草稿文件：JSON，或界面导出的 .opencut 工程文件（素材原样保留）
   opencut new <草稿.json> [--name 名称] [--ratio 9:16] [--fps 30]   新建草稿
@@ -143,7 +144,7 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         ...status.pages.map((p) => `  ${p.projectId ? `正在编辑「${p.name}」（${p.projectId}）` : '停在首页'}${p.enabled ? '' : '，用户暂停了本地 Agent 编辑'}`),
         '\n操作（参数为 JSON，时间为毫秒）', '  state、apply、undo 见 opencut --help',
         '  create_draft  新建草稿并在网页里打开。参数：name、ratio（如 9:16）、fps',
-        ...LIVE_TOOLS.map((t) => `  ${t.name}  ${t.description}参数：${Object.keys(t.inputSchema.properties ?? {}).join('、') || '无'}`),
+        ...[...LIVE_TOOLS, ...GRAPHIC_TOOLS].map((t) => `  ${t.name}  ${t.description}参数：${Object.keys(t.inputSchema.properties ?? {}).join('、') || '无'}`),
         ...queries.map((t) => `  ${t.name}  ${t.description}`),
         '\n剪辑命令与参数用 opencut tools [命令名] 查看，资源 ID 用 opencut search 查找',
       ].join('\n'));
@@ -152,7 +153,7 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
     const agent = callerName();
     let tool = action === 'state' ? 'get_editor_state' : action === 'apply' ? 'apply_edits' : action, args: Record<string, unknown> = {};
     // 每条命令都是新的进程，记不住先前操作的是哪份草稿，因此要求写明，免得用户切换后改错
-    if (!v.draft && tool !== 'get_editor_state' && !FREE_TOOLS.includes(tool)) {
+    if (!v.draft && tool !== 'get_editor_state' && !FREE_TOOLS.includes(tool) && !OFFLINE_GRAPHIC_TOOLS.includes(tool)) {
       const open = (await liveStatus(port))?.pages.filter((p) => p.projectId).map((p) => `「${p.name}」（${p.projectId}）`) ?? [];
       throw new LiveError(`请用 --draft 写明要操作的草稿编号${open.length ? `。现在打开着：${open.join('、')}` : ''}。用户没有给出编号时，先用 opencut live state 查看他正在看的草稿`);
     }
@@ -163,7 +164,7 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
       const { calls, label } = parseCalls(source === '-' ? await io.stdin() : await readFile(source, 'utf8').catch(() => { throw new FileError(`文件不存在：${source}`); })), title = v.label ?? label;
       args = { commands: calls, ...(title ? { label: title } : {}), ...(v['dry-run'] ? { dryRun: true } : {}) };
     } else if (input) args = JSON.parse(input === '-' ? await io.stdin() : input) as Record<string, unknown>;
-    const r = await client.call(tool, args, filesFor(tool, args, process.cwd()));
+    const r = isGraphicTool(tool) ? await callGraphic(client, tool, args, { inline: false }) : await client.call(tool, args, filesFor(tool, args, process.cwd()));
     // 图片存成文件，智能体用自己的看图工具打开
     const dir = r.images?.length ? await mkdtemp(join(tmpdir(), 'opencut-')) : '';
     const images = await Promise.all((r.images ?? []).map(async (x, i) => { const path = join(dir, `${i + 1}.${x.mediaType === 'image/png' ? 'png' : 'jpg'}`); await writeFile(path, Buffer.from(x.base64, 'base64')); return path; }));

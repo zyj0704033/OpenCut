@@ -1,0 +1,23 @@
+{
+  "title": "片头：极光为什么变多了",
+  "width": 1920, "height": 1080, "fps": 30, "durationMs": 3800,
+  "props": {
+    "title": "极光为什么/变多了",
+    "sub": "看懂太阳的脾气",
+    "mark": "",
+    "showAtMs": 500,
+    "accent": "#7CFFC4",
+    "ink": "#F6FFFB",
+    "shade": 0.45,
+    "align": "left"
+  },
+  "params": [
+    {"key": "title", "label": "标题（用 / 分行）", "type": "text"},
+    {"key": "sub", "label": "副标题", "type": "text"},
+    {"key": "showAtMs", "label": "出现", "type": "time"},
+    {"key": "align", "label": "位置", "type": "select", "options": [{"value": "left", "label": "左下"}, {"value": "center", "label": "居中"}]},
+    {"key": "accent", "label": "光的颜色", "type": "color"},
+    {"key": "ink", "label": "文字颜色", "type": "color"},
+    {"key": "shade", "label": "压暗背景", "type": "number", "min": 0, "max": 0.9, "step": 0.05}
+  ]
+}

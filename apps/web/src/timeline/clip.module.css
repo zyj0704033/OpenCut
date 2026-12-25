@@ -1,6 +1,7 @@
 /* 片段数量可达上千：不用伪元素画边框，也不用 contain: style，两者都会让样式计算随数量急剧变慢 */
 .clip { position: absolute; top: 0; border-radius: 5px; overflow: clip; color: #fff; font-size: 11px; line-height: 1; cursor: default; background: var(--clip-video); outline: 1px solid rgb(255 255 255 / 0.1); outline-offset: -1px; contain: layout; }
 .clip:hover { outline-color: rgb(255 255 255 / 0.32); }
+.clip[data-graphic] { background: var(--clip-graphic); }
 .clip[data-type='image'] { background: var(--clip-image); }
 .clip[data-type='compound'] { background: var(--clip-compound); }
 .clip[data-type='audio'] { background: var(--clip-audio); }
@@ -27,6 +28,7 @@
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 15px; }
 .duration { flex: none; opacity: 0.6; font-variant-numeric: tabular-nums; }
 .badge { flex: none; display: inline-flex; align-items: center; justify-content: center; height: 13px; min-width: 13px; border-radius: 3px; background: rgb(0 0 0 / 0.38); font-size: 10px; }
+.badge[data-warn] { color: var(--warning); }
 .badge[data-text] { padding: 0 4px; color: var(--warning); font-variant-numeric: tabular-nums; }
 
 .edge { position: absolute; top: 0; bottom: 0; cursor: ew-resize; z-index: 3; }

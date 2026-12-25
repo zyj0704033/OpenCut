@@ -61,7 +61,7 @@ export class MediaLibrary {
       if (!blob || !info?.video) return null;
       this.ready.delete(key);
       const index = new VideoIndex(blob, info.video);
-      if (asset.source.kind === 'file') { const stored = await diskCache.get('proxy', key); if (stored) await this.addProxy(key, stored); }
+      if (asset.source.kind === 'file' && !info.video.alpha) { const stored = await diskCache.get('proxy', key); if (stored) await this.addProxy(key, stored); }
       this.onVideo?.(asset, index);
       return index;
     });

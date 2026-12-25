@@ -21,19 +21,20 @@
 .import:hover { background: var(--bg-control); }
 .import > svg { color: var(--accent); flex: none; }
 .import > small { margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
-.starters { display: grid; grid-template-columns: minmax(0, 396px) minmax(0, 1fr); gap: 22px; margin-bottom: 26px; }
+.starters { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 22px; margin-bottom: 26px; }
+.demos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .demo { position: relative; height: 212px; border-radius: 14px; overflow: hidden; text-align: left; background: var(--bg-raised); isolation: isolate; }
 .demo > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: scale 0.6s var(--ease); z-index: -1; }
 .demo::after { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, transparent 22%, rgb(6 8 14 / 0.62) 62%, rgb(6 8 14 / 0.9)); }
 .demo:hover > img { scale: 1.045; }
 .demo:hover { box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.22); }
-.demoText { position: absolute; left: 16px; right: 76px; bottom: 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; color: #fff; }
+.demoText { position: absolute; left: 16px; right: 64px; bottom: 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; color: #fff; }
 .demoText em { font-style: normal; font-size: var(--font-xs); padding: 2px 7px; border-radius: 4px; background: rgb(255 255 255 / 0.18); backdrop-filter: blur(6px); }
-.demoText b { font-size: 19px; font-weight: 700; letter-spacing: 0.06em; }
+.demoText b { font-size: 18px; font-weight: 700; letter-spacing: 0.03em; line-height: 1.3; }
 .demoText small { color: rgb(255 255 255 / 0.74); font-size: var(--font-xs); line-height: 1.5; }
-.demoPlay { position: absolute; right: 16px; bottom: 16px; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: #fff; color: #0c0d0f; padding-left: 2px; transition: scale 0.2s var(--ease); }
+.demoPlay { position: absolute; right: 14px; bottom: 14px; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: #fff; color: #0c0d0f; padding-left: 2px; transition: scale 0.2s var(--ease); }
 .demo:hover .demoPlay { scale: 1.08; }
-.demoLoad { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: 12px; padding: 0 64px; text-align: center; color: #fff; background: rgb(8 10 14 / 0.78); }
+.demoLoad { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: 12px; padding: 0 40px; text-align: center; color: #fff; background: rgb(8 10 14 / 0.78); }
 .templates { min-width: 0; display: flex; flex-direction: column; }
 .templates > header { display: flex; align-items: center; gap: 4px; height: 24px; margin-bottom: 12px; }
 .templates h2 { margin: 0; font-size: 15px; font-weight: 600; }

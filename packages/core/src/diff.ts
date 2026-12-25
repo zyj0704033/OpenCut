@@ -1,4 +1,5 @@
 import { ROOT, type Clip, type Draft, type Motion, type Sequence, type Track } from './schema/index.ts';
+import { graphicOf } from './graphic.ts';
 import { clipEnd, formatSeconds } from './time.ts';
 import { getPropertyMeta } from './properties.ts';
 import { CLIP_LABELS, TRACK_LABELS } from './commands/context.ts';
@@ -60,7 +61,15 @@ function summarize(before: Clip, after: Clip, fields: readonly string[]): string
   return [...new Set(out)].map((x) => (/[→开关]/.test(x) ? x : `修改${x}`)).join('，');
 }
 
-function diffSequence(sequenceId: string, before: Sequence, after: Sequence, out: DraftChange[]): void {
+/** 动效重新渲染后，说清改了哪些参数 */
+function graphicChange(before: Pick<Draft, 'assets'>, after: Pick<Draft, 'assets'>, a: Clip, b: Clip): string | null {
+  const x = graphicOf(before, a), y = graphicOf(after, b);
+  if (!x || !y || x === y) return null;
+  const short = (v: unknown) => { const s = v === undefined ? '无' : JSON.stringify(v); return s.length > 60 ? `${s.slice(0, 57)}…` : s; };
+  const changed = y.params.filter((p) => JSON.stringify(x.props[p.key]) !== JSON.stringify(y.props[p.key])).map((p) => `${p.label} ${short(x.props[p.key])} → ${short(y.props[p.key])}`);
+  return `更新动效${changed.length ? `（${changed.join('，')}）` : JSON.stringify(x.files) === JSON.stringify(y.files) ? '' : '的代码'}`;
+}
+function diffSequence(sequenceId: string, before: Sequence, after: Sequence, out: DraftChange[], drafts: readonly [Draft, Draft]): void {
   if (before.tracks === after.tracks && before.markers === after.markers) return;
   const index = (tracks: Track[]) => new Map(tracks.flatMap((t) => t.clips.map((c) => [c.id, { clip: c, track: t }] as const)));
   const oldTracks = new Map(before.tracks.map((t) => [t.id, t])), newTracks = new Map(after.tracks.map((t) => [t.id, t]));
@@ -85,7 +94,9 @@ function diffSequence(sequenceId: string, before: Sequence, after: Sequence, out
     const parts: string[] = [];
     if (fields.includes('trackId')) parts.push(`移到轨道 ${track.id}`);
     if (fields.includes('startMs') || fields.includes('durationMs')) parts.push(`${span(old.clip)} → ${span(clip)}`);
-    const rest = fields.filter((f) => !['trackId', 'startMs', 'durationMs', 'source.startMs', 'source.durationMs'].includes(f));
+    const graphic = graphicChange(...drafts, old.clip, clip);
+    if (graphic) parts.push(graphic);
+    const rest = fields.filter((f) => !(graphic && f === 'assetId') && !['trackId', 'startMs', 'durationMs', 'source.startMs', 'source.durationMs'].includes(f));
     if (rest.length) parts.push(describe(old.clip, clip, rest));
     if (!parts.length) parts.push(describe(old.clip, clip, fields));
     const text = `${label}：${parts.join('；')}`, plain = rest.length ? `${label}：${[...parts.slice(0, -1), summarize(old.clip, clip, rest)].join('；')}` : text;
@@ -130,13 +141,13 @@ export function diffDrafts(before: Draft, after: Draft): DraftChange[] {
   }
   byId('asset', '素材', Object.values(before.assets), Object.values(after.assets), out);
   diffMotions(before.motions, after.motions, out);
-  diffSequence(ROOT, before, after, out);
+  diffSequence(ROOT, before, after, out, [before, after]);
   for (const c of Object.values(after.compounds)) {
     const old = before.compounds[c.id];
     if (!old) out.push({ kind: 'added', entity: 'compound', id: c.id, fields: [], text: `新建复合内容 ${c.id}（${c.tracks.reduce((n, t) => n + t.clips.length, 0)} 个片段）` });
     else if (old !== c) {
       if (old.name !== c.name) out.push({ kind: 'changed', entity: 'compound', id: c.id, fields: ['name'], text: `复合内容 ${c.id} 改名为「${c.name}」` });
-      diffSequence(c.id, old, c, out);
+      diffSequence(c.id, old, c, out, [before, after]);
     }
   }
   for (const id of Object.keys(before.compounds)) if (!after.compounds[id]) out.push({ kind: 'removed', entity: 'compound', id, fields: [], text: `删除复合内容 ${id}` });

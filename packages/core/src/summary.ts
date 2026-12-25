@@ -1,5 +1,6 @@
 import type { ResourceCatalog } from './catalog/catalog.ts';
 import { ROOT, isPictureClip, isTimedClip, isVisualClip, type Clip, type Draft } from './schema/index.ts';
+import { describeGraphic, graphicOf, graphicTimings, realignGraphic } from './graphic.ts';
 import { motionEnd } from './motion.ts';
 import { BEAUTY_LABELS } from './properties.ts';
 import { getSequence } from './scene.ts';
@@ -72,7 +73,7 @@ function traits(clip: Clip, label: (id: string) => string): string[] {
 
 function headline(clip: Clip, draft: Draft, label: (id: string) => string): string {
   switch (clip.type) {
-    case 'video': case 'image': case 'audio': return `${clip.type} ${clip.assetId} ${quote(clip.name || (draft.assets[clip.assetId]?.name ?? '丢失素材'), 24)}`;
+    case 'video': case 'image': case 'audio': return `${clip.type}${graphicOf(draft, clip) ? '(动效)' : ''} ${clip.assetId} ${quote(clip.name || (draft.assets[clip.assetId]?.name ?? '丢失素材'), 24)}`;
     case 'compound': return `compound ${clip.compoundId} ${quote(clip.name, 24)}`;
     case 'text': return `${clip.caption ? `caption(${clip.caption.groupId})` : 'text'} ${quote(clip.text.template ? clip.text.template.slots.join(' / ') : clip.text.content)}`;
     case 'sticker': case 'effect': return `${clip.type} ${label(clip.resourceId)}`;
@@ -103,6 +104,11 @@ export function summarizeDraft(draft: Draft, options: SummaryOptions = {}): stri
       const extra = traits(clip, label);
       lines.push(`  ${clip.id} ${clip.startMs}-${clipEnd(clip)} ${headline(clip, draft, label)}${extra.length ? ` | ${extra.join(' ')}` : ''}`);
       if (isPictureClip(clip) && clip.transition) lines.push(`  ↳ 转场 ${label(clip.transition.resourceId)} ${clip.transition.durationMs}ms${clip.transition.audioCrossfade ? '' : ' 原声直切'}`);
+      const graphic = graphicOf(draft, clip);
+      if (graphic) {
+        const spoken = graphicTimings(draft, sequenceId, clip).filter((t) => t.spokenMs !== undefined).map((t) => `${t.key} 对应「${t.text}」${t.spokenMs === null ? '（已剪掉）' : `，在 ${t.spokenMs}`}`);
+        lines.push(`  ↳ 动效参数 ${describeGraphic(graphic)}${spoken.length ? ` | ${spoken.join('；')}` : ''}${realignGraphic(draft, sequenceId, clip) ? ' | 与口播已错位，需重新对齐' : ''}`);
+      }
       previousEnd = clipEnd(clip);
     });
     if (clips.length > maxClipsPerTrack) lines.push(`  … 另有 ${clips.length - maxClipsPerTrack} 个片段，用 fromMs/toMs 查看`);
@@ -116,7 +122,7 @@ export function summarizeDraft(draft: Draft, options: SummaryOptions = {}): stri
     const assets = Object.values(draft.assets);
     if (!assets.length) lines.push('  （无）');
     for (const a of assets) {
-      const facts = [a.type, a.durationMs ? `${a.durationMs}ms` : '', a.width ? `${a.width}x${a.height}` : '', a.type === 'video' ? (a.hasAudio ? '有声' : '无声') : '', a.analysis?.bpm ? `${round(a.analysis.bpm)}BPM ${a.analysis.beatsMs?.length ?? 0}拍` : ''].filter(Boolean).join(' ');
+      const facts = [a.graphic ? 'video(动效)' : a.type, a.durationMs ? `${a.durationMs}ms` : '', a.width ? `${a.width}x${a.height}` : '', a.type === 'video' && !a.graphic ? (a.hasAudio ? '有声' : '无声') : '', a.analysis?.bpm ? `${round(a.analysis.bpm)}BPM ${a.analysis.beatsMs?.length ?? 0}拍` : ''].filter(Boolean).join(' ');
       lines.push(`  ${a.id} ${quote(a.name, 40)} ${facts}${a.analysis?.description ? ` — ${a.analysis.description}` : ''}`);
       if (includeTranscript && a.analysis?.transcript) for (const s of a.analysis.transcript) lines.push(`    ${s.startMs}-${s.endMs} ${s.text}`);
       if (includeTranscript && a.analysis?.shots) for (const s of a.analysis.shots) if (s.description) lines.push(`    镜头 ${s.startMs}-${s.endMs} ${s.description}`);

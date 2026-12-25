@@ -3,6 +3,7 @@ import { register as registerContent, createContentRenderer, resolveResource } f
 import { createMediaEngine } from '@/engine/media';
 import { createRenderEngine, onRenderProblem } from '@/engine/render';
 import { toast } from '@/ui/toast.tsx';
+import { register as registerGraphics } from '@/graphics';
 import { IdbProjectStore } from '@/storage/projects.ts';
 import { OpfsAssetFiles } from '@/storage/files.ts';
 import { register as registerTimeline } from '@/timeline';
@@ -30,7 +31,7 @@ export async function bootstrap(): Promise<void> {
   setServices(services);
 
   registry.actions(appActions);
-  for (const register of [registerWorkspace, registerContent, registerTimeline, registerAi]) register(registry);
+  for (const register of [registerWorkspace, registerContent, registerTimeline, registerAi, registerGraphics]) register(registry);
 
   window.opencut = automation;
   installShortcuts();

@@ -1,4 +1,5 @@
 import { catalog, getBatchTool, getToolDefinitions, runQuery, summarizeDraft, type RawCall } from '@opencut/core';
+import { addGraphic } from '@/graphics/place.ts';
 import { dispatchAll, editor, editorStore, playbackStore, uiStore } from '@/store';
 import { appStore } from './app-store.ts';
 import { captureFrame } from './capture.ts';
@@ -24,7 +25,7 @@ export const automation = {
   summary: () => summarizeDraft(editor.draft, { catalog }),
   /** 渲染某一刻画面，返回图片 */
   capture: (timeMs: number, height = 360) => captureFrame(editor.draft, { timeMs, height, sequenceId: editorStore.getState().sequenceId }),
-  importFiles, insertItems, createProject, openProject, closeProject, saveNow, runAction, actions: () => allActions().map(({ id, title, keys }) => ({ id, title, keys })),
+  importFiles, insertItems, addGraphic, createProject, openProject, closeProject, saveNow, runAction, actions: () => allActions().map(({ id, title, keys }) => ({ id, title, keys })),
   services, editor, stores: { app: appStore, editor: editorStore, playback: playbackStore, ui: uiStore },
 };
 export type Automation = typeof automation;

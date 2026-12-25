@@ -1,5 +1,5 @@
 import { call, usesAsset, type Asset } from '@opencut/core';
-import { ArrowDownUp, Check, CloudUpload, Folder, FolderPlus, LayoutGrid, Link2, List, Pencil, Plus, Replace, Trash2 } from 'lucide-react';
+import { ArrowDownUp, Check, CloudUpload, Folder, FolderPlus, LayoutGrid, Link2, List, Pencil, Plus, Replace, Shapes, Trash2 } from 'lucide-react';
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { beginDrag, insertItems } from '@/app/insert.ts';
 import { importFiles, importStore, pickFiles } from '@/app/import.ts';
@@ -15,6 +15,7 @@ import css from './media.module.css';
 
 const SORTS: Record<MediaSort, string> = { added: '导入时间', name: '名称', duration: '时长', type: '类型' };
 const TYPES = [{ id: 'all', label: '全部' }, { id: 'video', label: '视频' }, { id: 'image', label: '图片' }, { id: 'audio', label: '音频' }] as const;
+const GRAPHIC = { id: 'graphic', label: '动效' } as const;
 const ORDER: Asset['type'][] = ['video', 'image', 'audio', 'lut', 'font'];
 
 const add = (ids: readonly string[]) => insertItems(ids.map((assetId) => ({ kind: 'asset', assetId })));
@@ -26,9 +27,9 @@ async function relink(asset: Asset): Promise<void> {
     const { media, files } = services(), info = await media.probe(file, file.name);
     if (info.type !== asset.type) { toast.error('文件类型与原素材不同'); return; }
     if (asset.durationMs && info.durationMs < asset.durationMs - 100) { toast.error('新文件比原素材短，无法替换'); return; }
-    const { mimeType, sizeBytes, width, height, fps, hasAudio, codec, warning } = info;
+    const { mimeType, sizeBytes, width, height, fps, hasAudio, codec, hasAlpha = false, warning } = info;
     // 换成另一个版本（如更高分辨率）时，尺寸等参数随之更新
-    if (dispatch('update_asset', { assetId: asset.id, source: { kind: 'file', key: await files.put(file) }, info: { mimeType, sizeBytes, width, height, fps, hasAudio, codec } }, { label: '重新链接素材' }).ok) toast.success(warning ?? `已重新链接「${asset.name}」`);
+    if (dispatch('update_asset', { assetId: asset.id, source: { kind: 'file', key: await files.put(file) }, info: { mimeType, sizeBytes, width, height, fps, hasAudio, codec, hasAlpha } }, { label: '重新链接素材' }).ok) toast.success(warning ?? `已重新链接「${asset.name}」`);
   } catch (error) { toast.error(error instanceof DOMException && error.name === 'QuotaExceededError' ? '磁盘空间不足，无法保存新文件' : error instanceof Error ? error.message : '无法读取该文件'); }
 }
 async function removeAssets(ids: readonly string[]): Promise<void> {
@@ -56,7 +57,7 @@ export function MediaPanel() {
 function LocalAssets() {
   const assets = useEditor((s) => s.draft.assets), tracks = useEditor((s) => s.draft.tracks), monitor = useEditor((s) => s.monitor), tasks = importStore((s) => s.tasks);
   const view = usePrefs((s) => s.mediaView), sort = usePrefs((s) => s.mediaSort);
-  const [text, setText] = useState(''), search = useDeferredValue(text.trim().toLowerCase()), [type, setType] = useState<(typeof TYPES)[number]['id']>('all'), [folder, setFolder] = useState<string | null>(null);
+  const [text, setText] = useState(''), search = useDeferredValue(text.trim().toLowerCase()), [type, setType] = useState<(typeof TYPES)[number]['id'] | 'graphic'>('all'), [folder, setFolder] = useState<string | null>(null);
   const [selected, setSelected] = useState<readonly string[]>([]), anchor = useRef<string | null>(null), [dropping, setDropping] = useState(false), body = useRef<HTMLDivElement>(null);
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   // 内置音乐音效由音频面板管理，不混入本地素材
@@ -65,7 +66,7 @@ function LocalAssets() {
   const used = useMemo(() => new Set(tracks.flatMap((t) => t.clips.flatMap((c) => ('assetId' in c ? [c.assetId] : [])))), [tracks]);
   const place = folder !== null && folders.includes(folder) ? folder : null;
   const list = useMemo(() => {
-    const shown = own.filter((a) => (place === null || a.folder === place) && (type === 'all' || a.type === type) && (!search || `${a.name} ${a.analysis?.description ?? ''} ${a.analysis?.tags?.join(' ') ?? ''}`.toLowerCase().includes(search)));
+    const shown = own.filter((a) => (place === null || a.folder === place) && (type === 'all' || (type === 'graphic' ? a.graphic !== undefined : a.type === type)) && (!search || `${a.name} ${a.analysis?.description ?? ''} ${a.analysis?.tags?.join(' ') ?? ''}`.toLowerCase().includes(search)));
     const by: Record<MediaSort, (a: Asset, b: Asset) => number> = { added: (a, b) => b.addedAtMs - a.addedAtMs, name: (a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }), duration: (a, b) => b.durationMs - a.durationMs, type: (a, b) => ORDER.indexOf(a.type) - ORDER.indexOf(b.type) };
     return shown.sort((a, b) => by[sort](a, b) || a.name.localeCompare(b.name, 'zh-CN', { numeric: true }));
   }, [own, place, type, search, sort]);
@@ -143,7 +144,7 @@ function LocalAssets() {
             <IconButton icon={view === 'grid' ? List : LayoutGrid} iconSize={14} label={view === 'grid' ? '列表显示' : '网格显示'} onClick={() => prefsStore.setState({ mediaView: view === 'grid' ? 'list' : 'grid' })} />
           </div>
           <div className={css.filters}>
-            {TYPES.map((t) => <button key={t.id} type="button" aria-pressed={type === t.id && place === null} onClick={() => { setType(t.id); setFolder(null); }}>{t.label}</button>)}
+            {[...TYPES, ...(own.some((a) => a.graphic) || type === 'graphic' ? [GRAPHIC] : [])].map((t) => <button key={t.id} type="button" aria-pressed={type === t.id && place === null} onClick={() => { setType(t.id); setFolder(null); }}>{t.label}</button>)}
             {folders.length > 0 && <i />}
             {folders.map((f) => <button key={f} type="button" aria-pressed={place === f} title={f} onClick={() => { setFolder(place === f ? null : f); setType('all'); }} onDragOver={(e) => e.preventDefault()}><Folder size={12} />{f}</button>)}
           </div>
@@ -166,11 +167,12 @@ interface CardProps { asset: Asset; used: boolean; selected: boolean; watching: 
 const AssetCard = memo(function AssetCard({ asset, used, selected, watching, onClick, onMenu, onDrag }: CardProps) {
   const [at, setAt] = useState<number | null>(null), lost = useMissing(asset), video = asset.type === 'video';
   return (
-    <div className={css.asset} data-asset={asset.id} data-selected={selected || undefined} role="option" aria-selected={selected} aria-label={asset.name} tabIndex={0} draggable title={asset.name}
+    <div className={css.asset} data-asset={asset.id} data-selected={selected || undefined} role="option" aria-selected={selected} aria-label={asset.name} tabIndex={0} draggable title={asset.graphic ? `动效：${asset.name}` : asset.name}
       onDragStart={onDrag} onClick={(e) => onClick(e, asset.id)} onDoubleClick={() => add([asset.id])} onContextMenu={(e) => onMenu(e, asset.id)}>
       <div className={css.thumb} data-lost={lost || undefined}
         onPointerMove={video ? (e) => { const b = e.currentTarget.getBoundingClientRect(); setAt(Math.round(Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)) * 16) / 16); } : undefined} onPointerLeave={video ? () => setAt(null) : undefined}>
         <AssetThumb asset={asset} at={at} />
+        {asset.graphic && <span className={css.graphic}><Shapes size={10} />动效</span>}
         {used && <span className={css.used}><Check size={10} strokeWidth={3.5} />已添加</span>}
         {lost ? <span className={css.lost}>文件丢失</span> : asset.durationMs > 0 && <span className={css.duration}>{formatDuration(at === null ? asset.durationMs : at * asset.durationMs)}</span>}
         {at !== null && <i className={css.scrub} style={{ left: `${at * 100}%` }} />}

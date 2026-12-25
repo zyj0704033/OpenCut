@@ -6,7 +6,7 @@ import { TemplatesPanel } from './panels/templates-panel.tsx';
 import { TextInspector } from './panels/text-inspector.tsx';
 
 export { audioFile as resolveResource } from './audio/library.ts';
-export { demoPoster, openDemo } from './demo/open.ts';
+export { demoPoster, graphicDemoPoster, openDemo, openGraphicDemo } from './demo/open.ts';
 export { Poster, openTemplate } from './panels/templates-panel.tsx';
 export { templateDurationMs } from './projects/build.ts';
 export { applyProjectTemplate } from './projects/apply.ts';

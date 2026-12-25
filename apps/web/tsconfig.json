@@ -6,5 +6,6 @@
     "skipLibCheck": true, "allowImportingTsExtensions": true, "noEmit": true,
     "types": ["vite/client"], "paths": { "@/*": ["./src/*"] }
   },
-  "include": ["src", "test"]
+  "include": ["src", "test"],
+  "exclude": ["src/content/graphic-demo/graphics"]
 }

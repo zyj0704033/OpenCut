@@ -291,11 +291,13 @@ export function relinkDetached(ctx: CommandContext): void {
 }
 
 /**
- * 剪掉若干时间段后，没有自身时间进程的片段（文字、贴纸、图片、滤镜、特效、调节）整体缩短，不切成两段：切开会重播出入场，滤镜特效也会闪一下。
+ * 剪掉若干时间段后，没有自身时间进程的片段（文字、贴纸、图片、滤镜、特效、调节）和动效整体缩短，不切成两段：切开会重播出入场，滤镜特效也会闪一下。
  * 字幕去掉剪口内的词，其余词随之提前。返回 false 表示已没有剩余；null 表示不适用，应照常切开。片段的开始时间由调用方处理。
  */
 export function shortenAcross(ctx: CommandContext, clip: Clip, ranges: readonly (readonly [number, number])[]): boolean | null {
-  if (isTimedClip(clip)) return null;
+  // 动效中间剪一刀画面会跳，同样只缩短结尾
+  const graphic = clip.type === 'video' && clip.freezeMs === null && Boolean(ctx.draft.assets[clip.assetId]?.graphic);
+  if (isTimedClip(clip) && !graphic) return null;
   const { startMs } = clip, before = (ms: number) => ranges.reduce((sum, [s, e]) => sum + Math.max(0, Math.min(ms, e) - s), 0), base = before(startMs);
   const left = clip.durationMs - (before(clipEnd(clip)) - base), map = (local: number) => Math.round(local - (before(startMs + local) - base));
   if (left === clip.durationMs) return true;
@@ -319,7 +321,7 @@ export function shortenAcross(ctx: CommandContext, clip: Clip, ranges: readonly 
     const frames = plain(clip.keyframes[path]!).map((k) => ({ ...k, timeMs: map(k.timeMs) }));
     clip.keyframes[path] = frames.filter((k, i) => frames[i + 1]?.timeMs !== k.timeMs);
   }
-  clip.durationMs = left;
+  if (graphic) setWindow(ctx, clip, 0, left); else clip.durationMs = left;
   return true;
 }
 

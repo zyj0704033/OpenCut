@@ -92,6 +92,7 @@ export async function sampleFrames(asset: Asset, timesMs: readonly number[], siz
       const frame = await source.getFrame({ asset, sourceMs: timeMs, stream: 'ai-analysis' });
       if (!frame) continue;
       g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, size.width, size.height);
       g.translate(size.width / 2, size.height / 2);
       g.rotate((frame.rotation * Math.PI) / 180);
       const [w, h] = frame.rotation % 180 ? [size.height, size.width] : [size.width, size.height];

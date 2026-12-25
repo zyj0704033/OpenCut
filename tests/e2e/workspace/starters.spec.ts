@@ -5,7 +5,7 @@ test.describe.configure({ timeout: 480_000 });
 
 test('示例工程：从首页打开，画面、声音与标记齐全，再次打开保留修改', async ({ app, page }, info) => {
   await page.goto('/');
-  await page.getByRole('button', { name: /打开示例工程/ }).click();
+  await page.getByRole('button', { name: /打开示例工程：一日/ }).click();
   await page.getByTestId('preview-canvas').waitFor();
   const draft = await app.draft();
   expect(draft.tracks.flatMap((t) => t.clips).length).toBeGreaterThan(60);
@@ -30,9 +30,31 @@ test('示例工程：从首页打开，画面、声音与标记齐全，再次�
   await app.run(call('rename_project', { name: '我的一日' }));
   await page.getByRole('button', { name: /返回首页|首页/ }).first().click();
   await expect(page.locator('[data-project]').filter({ hasText: '我的一日' })).toBeVisible();
-  await page.getByRole('button', { name: /打开示例工程/ }).click();
+  await page.getByRole('button', { name: /打开示例工程：一日/ }).click();
   await page.getByTestId('preview-canvas').waitFor();
   expect((await app.draft()).name).toBe('我的一日');
+});
+
+test('动效示例：没装 Remotion 也能打开和播放，柱子在说出「涨」字时长起来', async ({ app, page }, info) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: /打开示例工程：极光/ }).click();
+  await page.getByTestId('preview-canvas').waitFor();
+  const draft = await app.draft(), graphics = Object.values(draft.assets).filter((a) => a.graphic);
+  expect(graphics.length).toBe(4);
+  // 右侧空处原本是黑的；强调色出现的面积就是柱子的高度
+  const bright = await page.evaluate(async (times) => {
+    const out: number[] = [];
+    for (const t of times) {
+      const image = await createImageBitmap(await window.opencut.capture(t, 270)), c = new OffscreenCanvas(image.width, image.height), g = c.getContext('2d')!;
+      g.drawImage(image, 0, 0);
+      const { data, width } = g.getImageData(0, 0, c.width, c.height); let n = 0;
+      for (let i = 0; i < data.length; i += 4) if ((i / 4) % width > width * 0.7 && data[i]! > 220 && data[i + 1]! > 140 && data[i + 2]! < 110) n++;
+      out.push(n);
+    }
+    return out;
+  }, [13_100, 13_500, 14_200]);
+  expect(bright[0]!).toBeLessThan(200); expect(bright[1]!).toBeGreaterThan(bright[0]! + 300); expect(bright[2]!).toBeGreaterThan(bright[1]! * 1.3);
+  await app.screenshot(info.outputPath('graphic-demo.png'));
 });
 
 test('首页模板：新建草稿并套用；直接关闭标签页的草稿回到首页后补上封面', async ({ app, page }) => {

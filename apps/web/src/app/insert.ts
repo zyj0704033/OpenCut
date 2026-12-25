@@ -49,7 +49,8 @@ export function insertCalls(items: readonly InsertItem[], target: InsertTarget =
         calls.push(fontCall(asset.id, place, target));
       } else {
         const lane = asset.type === 'audio' ? 'audio' : 'picture';
-        calls.push(call('add_clip', { ...place, assetId: asset.id, atMs: cursor[lane] }));
+        // 动效是透明的，放在画面之上
+        calls.push(call('add_clip', { ...place, ...(asset.graphic && !target.trackId ? { trackId: 'overlay' } : {}), assetId: asset.id, atMs: cursor[lane] }));
         cursor[lane] += asset.durationMs || 5000;
       }
       continue;

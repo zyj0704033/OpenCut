@@ -39,7 +39,8 @@ function drawWave(canvas: HTMLCanvasElement, peaks: Float32Array): void {
 export function AssetThumb({ asset, at }: { asset: Asset; at?: number | null }) {
   const ref = useRef<HTMLCanvasElement>(null), [state, setState] = useState<'loading' | 'ready' | 'none'>('loading'), lost = useMissing(asset);
   const picture = asset.type === 'video' || asset.type === 'image', request = useRef(0);
-  const timeMs = at == null ? Math.min(1000, asset.durationMs / 3) : Math.round((at * asset.durationMs) / 100) * 100;
+  // 动效的开头多半还是空的，取内容已经出齐的一刻
+  const timeMs = at == null ? (asset.graphic ? Math.round(asset.durationMs * 0.65) : Math.min(1000, asset.durationMs / 3)) : Math.round((at * asset.durationMs) / 100) * 100;
   useEffect(() => {
     if (lost || (!picture && asset.type !== 'audio')) { setState('none'); return; }
     const id = ++request.current, canvas = ref.current!;
@@ -52,7 +53,7 @@ export function AssetThumb({ asset, at }: { asset: Asset; at?: number | null }) 
   }, [asset, timeMs, picture, lost]);
   const Icon = lost ? CircleAlert : asset.type === 'audio' ? AudioLines : asset.type === 'font' ? FileType2 : Blend;
   return (
-    <span className={css.thumbInner} data-kind={asset.type} data-state={state}>
+    <span className={css.thumbInner} data-kind={asset.type} data-alpha={asset.hasAlpha || undefined} data-state={state}>
       <canvas ref={ref} style={{ display: state === 'ready' ? undefined : 'none' }} />
       {state === 'none' && <Icon size={22} strokeWidth={1.4} color={lost ? 'var(--danger)' : undefined} />}
     </span>

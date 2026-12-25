@@ -69,7 +69,7 @@ export interface Waveform {
 }
 export interface PcmAudio { sampleRate: number; /** 每声道一段，长度相同 */ channels: Float32Array<ArrayBuffer>[] }
 
-export type ProbedAsset = Pick<Asset, 'type' | 'mimeType' | 'sizeBytes' | 'durationMs' | 'width' | 'height' | 'fps' | 'hasAudio' | 'codec'> & { /** 能导入但有缺失时的中文说明 */ warning?: string };
+export type ProbedAsset = Pick<Asset, 'type' | 'mimeType' | 'sizeBytes' | 'durationMs' | 'width' | 'height' | 'fps' | 'hasAudio' | 'codec' | 'hasAlpha'> & { /** 能导入但有缺失时的中文说明 */ warning?: string };
 /** message 为可直接展示的中文原因 */
 export class MediaError extends Error { override name = 'MediaError'; }
 

@@ -1,9 +1,9 @@
-import { BlobReader, av1Codec, avcCodec, hevcCodec, parseAac, vp9FromFrame } from './reader.ts';
+import { BlobReader, av1Codec, avcCodec, hevcCodec, isVpxKey, parseAac, vp9FromFrame, vpxColor } from './reader.ts';
 import { PacketList, estimateFps, packetsEnd, type AudioTrack, type MediaInfo, type PcmFormat, type VideoTrack } from './types.ts';
 
 const ID = {
   ebml: 0x1a45dfa3, segment: 0x18538067, info: 0x1549a966, scale: 0x2ad7b1, tracks: 0x1654ae6b, entry: 0xae, cluster: 0x1f43b675, clusterTime: 0xe7,
-  simple: 0xa3, group: 0xa0, block: 0xa1, blockDuration: 0x9b, reference: 0xfb,
+  simple: 0xa3, group: 0xa0, block: 0xa1, blockDuration: 0x9b, reference: 0xfb, additions: 0x75a1,
 } as const;
 const CONTAINERS = new Set<number>([ID.segment, ID.cluster, ID.group]);
 
@@ -33,9 +33,14 @@ interface RawTrack {
   number: number; type: number; codec: string; private: Uint8Array<ArrayBuffer> | null; defaultDuration: number; delay: number;
   width: number; height: number; displayWidth: number; displayHeight: number; roll: number;
   sampleRate: number; channels: number; bits: number; list: PacketList; first: number;
+  alpha: boolean; color: VideoColorSpaceInit;
 }
+/** 颜色信息的编号（ISO/IEC 23001-8）→ WebCodecs 的名称；没列出的当作未注明 */
+const MATRIX: Record<number, VideoMatrixCoefficients> = { 0: 'rgb', 1: 'bt709', 5: 'bt470bg', 6: 'smpte170m', 9: 'bt2020-ncl' as VideoMatrixCoefficients };
+const PRIMARIES: Record<number, VideoColorPrimaries> = { 1: 'bt709', 5: 'bt470bg', 6: 'smpte170m', 9: 'bt2020' as VideoColorPrimaries, 12: 'smpte432' as VideoColorPrimaries };
+const TRANSFER: Record<number, VideoTransferCharacteristics> = { 1: 'bt709', 6: 'smpte170m', 8: 'linear' as VideoTransferCharacteristics, 13: 'iec61966-2-1', 16: 'pq' as VideoTransferCharacteristics, 18: 'hlg' as VideoTransferCharacteristics };
 function parseTrack(d: Uint8Array<ArrayBuffer>): RawTrack {
-  const t: RawTrack = { number: 0, type: 0, codec: '', private: null, defaultDuration: 0, delay: 0, width: 0, height: 0, displayWidth: 0, displayHeight: 0, roll: 0, sampleRate: 8000, channels: 1, bits: 16, list: new PacketList(), first: -1 };
+  const t: RawTrack = { number: 0, type: 0, codec: '', private: null, defaultDuration: 0, delay: 0, width: 0, height: 0, displayWidth: 0, displayHeight: 0, roll: 0, sampleRate: 8000, channels: 1, bits: 16, list: new PacketList(), first: -1, alpha: false, color: {} };
   const visit = (data: Uint8Array<ArrayBuffer>) => {
     for (const e of children(data)) {
       const body = data.slice(e.start, e.start + e.size);
@@ -46,11 +51,16 @@ function parseTrack(d: Uint8Array<ArrayBuffer>): RawTrack {
         case 0x63a2: t.private = body; break;
         case 0x23e383: t.defaultDuration = uint(body) / 1000; break;
         case 0x56aa: t.delay = uint(body) / 1000; break;
-        case 0xe0: case 0xe1: case 0x7670: visit(body); break;
+        case 0xe0: case 0xe1: case 0x7670: case 0x55b0: visit(body); break;
         case 0xb0: t.width = uint(body); break;
         case 0xba: t.height = uint(body); break;
         case 0x54b0: t.displayWidth = uint(body); break;
         case 0x54ba: t.displayHeight = uint(body); break;
+        case 0x53c0: t.alpha = uint(body) === 1; break;
+        case 0x55b1: { const v = MATRIX[uint(body)]; if (v) t.color.matrix = v; break; }
+        case 0x55b9: { const v = uint(body); if (v === 1 || v === 2) t.color.fullRange = v === 2; break; }
+        case 0x55ba: { const v = TRANSFER[uint(body)]; if (v) t.color.transfer = v; break; }
+        case 0x55bb: { const v = PRIMARIES[uint(body)]; if (v) t.color.primaries = v; break; }
         case 0x7675: t.roll = float(body); break;
         case 0xb5: t.sampleRate = Math.max(t.sampleRate, float(body)); break;
         case 0x78b5: t.sampleRate = Math.max(t.sampleRate, float(body)); break;
@@ -124,6 +134,24 @@ export async function demuxMatroska(blob: Blob): Promise<MediaInfo | null> {
     group = simple ? null : { track: t, index: t.list.count - 1 };
   };
   const late: { track: RawTrack; index: number; duration?: number; delta?: boolean }[] = [];
+  /** 透明通道的数据，按画面数据包的序号记 */
+  const alphas = new Map<RawTrack, { index: number; offset: number; size: number; key: boolean; codec: string }[]>();
+  const addAlpha = async (at: number, size: number) => {
+    const g = group;
+    if (!g?.track.alpha || (g.track.codec !== 'V_VP8' && g.track.codec !== 'V_VP9')) return;
+    const d = await reader.read(at, size), vp8 = g.track.codec === 'V_VP8';
+    for (const more of children(d)) {
+      if (more.id !== 0xa6) continue;
+      let id = 1, data: Element | null = null;
+      const inner = d.subarray(more.start, more.start + more.size);
+      for (const e of children(inner)) { if (e.id === 0xee) id = uint(inner.subarray(e.start, e.start + e.size)); if (e.id === 0xa5) data = e; }
+      // 编号 1 才是透明通道，其余是 HDR 动态元数据等
+      if (id !== 1 || !data?.size) continue;
+      const head = inner.subarray(data.start, data.start + 16), list = alphas.get(g.track) ?? [];
+      list.push({ index: g.index, offset: at + more.start + data.start, size: data.size, key: isVpxKey(vp8, head), codec: list.length ? '' : vp8 ? 'vp8' : vp9FromFrame(head) });
+      alphas.set(g.track, list);
+    }
+  };
   let sawSegment = false;
   for (let at = 0; at + 2 <= blob.size;) {
     const head = await reader.read(at, 16), id = vint(head, 0, true), size = id && vint(head, id.length, false);
@@ -142,6 +170,7 @@ export async function demuxMatroska(blob: Blob): Promise<MediaInfo | null> {
       case ID.simple: await addBlock(start, size.value, true); break;
       case ID.block: await addBlock(start, size.value, false); break;
       case ID.blockDuration: { const g = group as { track: RawTrack; index: number } | null; if (g) late.push({ ...g, duration: uint(await body()) * scale }); break; }
+      case ID.additions: await addAlpha(start, size.value); break;
       case ID.reference: { const g = group as { track: RawTrack; index: number } | null; if (g) late.push({ ...g, delta: true }); break; }
     }
     at = start + size.value;
@@ -164,7 +193,13 @@ export async function demuxMatroska(blob: Blob): Promise<MediaInfo | null> {
       if (!codec) { unsupported.push(t.codec.replace(/^V_/, '')); continue; }
       const rotation = (((Math.round(-t.roll / 90) * 90) % 360) + 360) % 360 as VideoTrack['rotation'], turned = rotation % 180 !== 0;
       const ratio = t.displayWidth && t.displayHeight ? t.displayWidth / t.displayHeight : t.width / t.height, w = Math.round(t.height * ratio);
-      video = { kind: 'video', codec, description: codec.startsWith('avc') || codec.startsWith('hvc') ? p : null, packets, durationMs, codedWidth: t.width, codedHeight: t.height, width: turned ? t.height : w, height: turned ? w : t.height, rotation, fps: estimateFps(packets) };
+      video = { kind: 'video', codec, description: codec.startsWith('avc') || codec.startsWith('hvc') ? p : null, packets, durationMs, codedWidth: t.width, codedHeight: t.height, width: turned ? t.height : w, height: turned ? w : t.height, rotation, fps: estimateFps(packets), ...(t.color.matrix ? { color: t.color } : {}) };
+      const list = alphas.get(t);
+      if (list) {
+        if (!t.color.matrix) video.color = { ...vpxColor(codec === 'vp8', await first()), ...t.color };
+        const alpha = (video.alpha = { codec: list[0]!.codec, offset: new Float64Array(packets.count), size: new Uint32Array(packets.count), key: new Uint8Array(packets.count) });
+        for (const a of list) { alpha.offset[a.index] = a.offset; alpha.size[a.index] = a.size; alpha.key[a.index] = a.key ? 1 : 0; }
+      }
     }
     if (t.type === 2 && !audio) {
       const base = { kind: 'audio' as const, packets, durationMs, sampleRate: t.sampleRate || 8000, channels: t.channels, description: p, pcm: null as PcmFormat | null };

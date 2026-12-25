@@ -59,7 +59,7 @@ const TYPE_NAMES: Record<Asset['type'], string> = { video: '视频', image: '图
 export function AssetInspector({ asset }: { asset: Asset }) {
   const lost = useMissing(asset), used = useEditor((s) => s.draft.tracks.reduce((n, t) => n + t.clips.filter((c) => 'assetId' in c && c.assetId === asset.id).length, 0)), notes = asset.analysis;
   const facts: [string, string | null][] = [
-    ['类型', TYPE_NAMES[asset.type]], ['时长', asset.durationMs ? formatDuration(asset.durationMs) : null], ['尺寸', asset.width ? `${asset.width} × ${asset.height}` : null], ['帧率', asset.fps ? `${Math.round(asset.fps * 100) / 100} 帧/秒` : null],
+    ['类型', asset.graphic ? '动效' : TYPE_NAMES[asset.type]], ['时长', asset.durationMs ? formatDuration(asset.durationMs) : null], ['尺寸', asset.width ? `${asset.width} × ${asset.height}` : null], ['帧率', asset.fps ? `${Math.round(asset.fps * 100) / 100} 帧/秒` : null],
     ['声音', asset.type === 'video' ? (asset.hasAudio ? '有' : '无') : null], ['编码', asset.codec || null], ['大小', asset.sizeBytes ? formatBytes(asset.sizeBytes) : null], ['文件夹', asset.folder || null], ['使用次数', `${used} 次`],
     ['状态', lost ? '文件丢失，请重新链接' : null], ['内容描述', notes?.description ?? null], ['标签', notes?.tags?.join('、') ?? null], ['节奏', notes?.bpm ? `${Math.round(notes.bpm)} BPM` : null],
   ];

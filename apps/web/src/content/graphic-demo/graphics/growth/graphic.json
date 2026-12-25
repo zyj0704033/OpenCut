@@ -1,0 +1,33 @@
+{
+  "title": "柱状图：黑子数涨了三倍",
+  "width": 1920, "height": 1080, "fps": 30, "durationMs": 5200,
+  "props": {
+    "title": "太阳黑子数（年均）",
+    "rows": [{"label": "2021", "value": 29.6}, {"label": "2022", "value": 83.2}, {"label": "2023", "value": 125.5}],
+    "unit": "",
+    "source": "数据：SILSO，比利时皇家天文台",
+    "gain": "times",
+    "gainLabel": "两年涨了",
+    "showAtMs": 100,
+    "growAtMs": 3095,
+    "growMs": 700,
+    "accent": "#FFB52E",
+    "ink": "#FFF4E2",
+    "shade": 0,
+    "side": "right"
+  },
+  "params": [
+    {"key": "title", "label": "标题", "type": "text"},
+    {"key": "rows", "label": "数据", "type": "table", "columns": [{"key": "label", "label": "名称", "type": "text"}, {"key": "value", "label": "数值", "type": "number"}]},
+    {"key": "unit", "label": "单位", "type": "text"},
+    {"key": "gain", "label": "涨幅", "type": "select", "options": [{"value": "times", "label": "几倍"}, {"value": "percent", "label": "百分比"}, {"value": "none", "label": "不显示"}]},
+    {"key": "gainLabel", "label": "涨幅说明", "type": "text"},
+    {"key": "source", "label": "数据来源", "type": "text"},
+    {"key": "growAtMs", "label": "最后一根长起来", "type": "time"},
+    {"key": "growMs", "label": "长多久", "type": "number", "min": 300, "max": 3000, "step": 50, "unit": "毫秒"},
+    {"key": "side", "label": "位置", "type": "select", "options": [{"value": "left", "label": "靠左"}, {"value": "center", "label": "居中"}, {"value": "right", "label": "靠右"}]},
+    {"key": "accent", "label": "强调色", "type": "color"},
+    {"key": "ink", "label": "文字与底色柱", "type": "color"},
+    {"key": "shade", "label": "压暗背景", "type": "number", "min": 0, "max": 0.9, "step": 0.05}
+  ]
+}

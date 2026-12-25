@@ -70,5 +70,5 @@ function highestId(value: unknown): number {
   return highest;
 }
 /** 这些字段里没有草稿自己的 ID，且可能很大 */
-const SKIP = new Set(['keyframes', 'words', 'analysis', 'data', 'params', 'text']);
+const SKIP = new Set(['keyframes', 'words', 'analysis', 'data', 'params', 'text', 'graphic']);
 export const serializeDraft = (draft: Draft, pretty = false): string => JSON.stringify(draft, null, pretty ? 2 : undefined);
