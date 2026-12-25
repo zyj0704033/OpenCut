@@ -41,6 +41,7 @@ const HELP = `opencut：用与界面相同的命令编辑 OpenCut 草稿
   opencut validate <草稿.json>                                    检查草稿能否打开
   opencut mcp [--root 目录]                                       启动 MCP 服务（标准输入输出）
       [--edit code|tools|both]                                    修改方式：写脚本（默认）、JSON 命令或两者都给
+      [--draft 编号]                                               只操作网页里的这份草稿
   opencut proxy --target https://api.example.com [--port 8790]    为不允许浏览器直连的模型服务做本地转发
 
 选项
@@ -112,7 +113,7 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
       case 'live': return await live();
       case 'api': io.out(describeApi(rest)); return 0;
       case 'run': { const path = need(0, '草稿路径'), r = await scriptOnFile(path, await script(need(1, '脚本文件（或 - 表示标准输入）'))); (r.isError ? io.err : io.out)(r.content); return r.isError ? 1 : 0; }
-      case 'mcp': { const { EDIT_MODES, serveStdio } = await import('./mcp.ts'), port = number('port'), mode = v.edit as EditMode | undefined; if (mode && !EDIT_MODES.includes(mode)) throw new UsageError(`--edit 可选：${EDIT_MODES.join(', ')}`); await serveStdio(v.root ?? process.cwd(), { ...(port ? { port } : {}), ...(mode ? { mode } : {}) }); await new Promise<void>((done) => process.stdin.once('close', done)); return 0; }
+      case 'mcp': { const { EDIT_MODES, serveStdio } = await import('./mcp.ts'), port = number('port'), mode = v.edit as EditMode | undefined; if (mode && !EDIT_MODES.includes(mode)) throw new UsageError(`--edit 可选：${EDIT_MODES.join(', ')}`); await serveStdio(v.root ?? process.cwd(), { ...(port ? { port } : {}), ...(mode ? { mode } : {}), ...(v.draft ? { draft: v.draft } : {}) }); await new Promise<void>((done) => process.stdin.once('close', done)); return 0; }
       case 'proxy': {
         if (!v.target) throw new UsageError('缺少 --target');
         const port = number('port') ?? 8790, server = createProxy(v.target);

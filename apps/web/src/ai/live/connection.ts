@@ -1,4 +1,5 @@
 import type { FromPage, ToPage } from '../../../../../packages/cli/src/live/protocol.ts';
+import { embed } from '@/app/embed.ts';
 import { editor, editorStore } from '@/store';
 import { toast } from '@/ui/toast.tsx';
 import { openPanel } from '../ui/panel-store.ts';
@@ -6,7 +7,9 @@ import { agentName, liveStore } from './store.ts';
 import { handleCall, reportOverdue } from './tools.ts';
 
 const RETRY_MS = 1500, RETRY_MAX_MS = 15_000;
-let socket: WebSocket | null = null, attempts = 0, activeAtMs = Date.now();
+let socket: WebSocket | null = null, attempts = 0;
+/** 精简布局不算用户在看的窗口：没有指明草稿的操作不会落到它上面 */
+let activeAtMs = embed ? 1 : Date.now();
 const greeted = new Set<string>();
 
 const send = (message: FromPage): void => { if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); };
@@ -39,13 +42,14 @@ async function connect(): Promise<void> {
 /** 服务重启后自动接上 */
 function retry(): void { setTimeout(() => void connect(), Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** attempts++)); }
 function greet(agent: string): void {
-  if (greeted.has(agent)) return;
+  if (embed || greeted.has(agent)) return;
   greeted.add(agent);
   toast.info(`${agentName(agent)} 已连接，可以直接编辑这份草稿`, { action: { label: '查看', run: () => openPanel('live') } });
 }
 
 export function installLive(): void {
-  const active = () => { if (document.visibilityState === 'visible') { activeAtMs = Date.now(); report(); } };
+  if (embed === 'view') return;
+  const active = () => { if (!embed && document.visibilityState === 'visible') { activeAtMs = Date.now(); report(); } };
   window.addEventListener('focus', active);
   document.addEventListener('visibilitychange', active);
   editorStore.subscribe((s, before) => { if (s.projectId !== before.projectId || s.committed.name !== before.committed.name) report(); });

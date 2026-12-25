@@ -6,3 +6,4 @@ test-results/
 playwright-report/
 tests/fixtures/media/
 *.tsbuildinfo
+.opencut/

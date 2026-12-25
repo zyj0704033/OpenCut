@@ -1,5 +1,7 @@
 import { useRef, useState, useSyncExternalStore } from 'react';
 import { useUi } from '@/store';
+import { appStore } from './app-store.ts';
+import { embed } from './embed.ts';
 import { ErrorBoundary } from './error-boundary.tsx';
 import { LIMITS, clamp, layoutFor } from './layout.ts';
 import { getPanels, getSidePanels, region } from './registry.ts';
@@ -35,7 +37,21 @@ function LeftPanel() {
   );
 }
 
-export function EditorShell() {
+/** 精简布局：上面画面、下面时间线。不接受编辑，只能滚动时间线；播放由外层页面控制 */
+function EmbedShell() {
+  const Player = region('player'), Timeline = region('timeline'), pictureOnly = appStore((s) => s.pictureOnly);
+  return (
+    <div className="shell" data-embed onWheel={(e) => { if (!e.ctrlKey && !e.metaKey) e.currentTarget.querySelector('[data-testid=timeline]')?.scrollBy(e.deltaX, e.deltaY); }}>
+      <div className="shell-body" inert>
+        <section className="shell-panel" aria-label="播放器" style={{ flex: '1 1 0' }}><ErrorBoundary name="播放器"><Player /></ErrorBoundary></section>
+        {!pictureOnly && <section className="shell-panel" aria-label="时间线" style={{ flex: '0 0 40%', marginTop: 4 }}><ErrorBoundary name="时间线"><Timeline /></ErrorBoundary></section>}
+      </div>
+    </div>
+  );
+}
+
+export const EditorShell = embed ? EmbedShell : FullShell;
+function FullShell() {
   const ui = useUi();
   const TopBar = region('topBar'), Player = region('player'), Inspector = region('inspector'), Timeline = region('timeline');
   const side = getSidePanels().find((p) => p.id === ui.sidePanel);

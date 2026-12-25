@@ -1,9 +1,9 @@
 import type { Canvas } from '@opencut/core';
-import { ArrowDownUp, Check, Copy, Ellipsis, FileDown, Film, FolderInput, HardDrive, LayoutGrid, List, Pencil, Plus, Scissors, Trash2 } from 'lucide-react';
+import { ArrowDownUp, Check, Copy, Ellipsis, FileDown, Film, FolderInput, HardDrive, LayoutGrid, List, Pencil, Plus, Scissors, Swords, Trash2 } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { pickFiles } from '@/app/import.ts';
 import { openDrafts } from '@/app/ownership.ts';
-import { createProject, openProject, refreshCovers } from '@/app/projects.ts';
+import { createProject, openArena, openProject, refreshCovers } from '@/app/projects.ts';
 import { services } from '@/app/services.ts';
 import type { ProjectMeta } from '@/contracts';
 import { Button, IconButton, MenuButton, Progress, SearchInput, Spinner, confirmDialog, openContextMenu, promptDialog, toast, type MenuItem } from '@/ui';
@@ -71,6 +71,7 @@ export function Home() {
       <div className={css.inner}>
         <header className={css.top}>
           <img src="/icon.svg" alt="" width={26} height={26} /><h1>OpenCut</h1><span className={css.spacer} />
+          <Button size="s" variant="ghost" icon={Swords} onClick={() => void openArena()}>Agent 评测</Button>
           {usage && usage.quotaBytes > 0 && <span className={css.usage} title={`草稿与素材保存在本机浏览器中，可用 ${formatBytes(Math.max(0, usage.quotaBytes - usage.usedBytes))}`}><HardDrive size={13} />已用 {formatBytes(usage.usedBytes)}</span>}
         </header>
         <section className={css.hero}>

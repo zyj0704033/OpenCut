@@ -1,10 +1,10 @@
 import type { Draft } from '@opencut/core';
-import type { AgentKind, EditChoice, RunMetrics } from '../../../../packages/cli/src/arena/protocol.ts';
+import type { AgentKind, EditChoice, RunMetrics, VersionInfo } from '../../../../packages/cli/src/arena/protocol.ts';
 
 /** 选手。记录成绩时整份存下快照，之后改名或删除不影响历史 */
 export interface Contender { id: string; /** 用户起的名字；空则由各项拼出 */ name: string; agent: AgentKind; model: string; /** 'current' 或提交号 */ version: string; edit: EditChoice }
-/** 成绩里的选手快照：version 'current' 已换成具体提交 */
-export interface ContenderSnapshot extends Contender { commit: string; dirty: boolean; versionLabel: string }
+/** 成绩里的选手快照。version 保持原样（'current' 重跑时仍用当前代码），commit 与 changes 为当时实际的代码 */
+export interface ContenderSnapshot extends Contender { commit: string; changes: string; versionLabel: string }
 
 export type CaseGroup = 'basic' | 'caption' | 'speech' | 'rhythm' | 'package' | 'creative';
 export const CASE_GROUPS: Record<CaseGroup, string> = { basic: '基础修改', caption: '字幕', speech: '口播粗剪', rhythm: '节奏卡点', package: '包装', creative: '自由发挥' };
@@ -58,4 +58,6 @@ export interface Round { id: string; createdAtMs: number; caseIds: string[]; con
 /** 评选：winner 为更好的成绩编号，'tie' 差不多，'neither' 都不行 */
 export interface Vote { id: string; caseId: string; trialIds: [string, string]; winner: string; blind: boolean; note: string; createdAtMs: number }
 
+/** 版本的名字。主分支会一直往前走，用它称呼某个旧版本会误导 */
+export const versionNick = (v: Pick<VersionInfo, 'names'>): string | undefined => v.names.find((n) => !/^(.+\/)?(main|master)$/.test(n));
 export const isArenaDraft = (id: string): boolean => /^(trial|case)_/.test(id);

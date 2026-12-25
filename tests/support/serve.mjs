@@ -3,15 +3,16 @@
 import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
+import { createArenaService } from '../../packages/cli/src/arena/service.ts';
 import { createLiveHub } from '../../packages/cli/src/live/hub.ts';
 import { createAiProxy } from '../../packages/cli/src/proxy.ts';
 
 const [root, port] = [process.argv[2], Number(process.argv[3])];
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.json': 'application/json', '.woff2': 'font/woff2', '.opus': 'audio/ogg', '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.png': 'image/png' };
 
-const aiProxy = createAiProxy(), live = createLiveHub({ root: join(import.meta.dirname, '../..') });
+const repo = join(import.meta.dirname, '../..'), aiProxy = createAiProxy(), live = createLiveHub({ root: repo }), arena = createArenaService({ root: repo });
 const server = createServer((req, res) => {
-  if (aiProxy(req, res) || live.handle(req, res)) return;
+  if (aiProxy(req, res) || live.handle(req, res) || arena.handle(req, res)) return;
   const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname));
   const file = join(root, path.endsWith('/') ? `${path}index.html` : path);
   let size;
@@ -23,6 +24,6 @@ const server = createServer((req, res) => {
   if (req.method === 'HEAD' || size === 0) { res.end(); return; }
   createReadStream(file, { start, end }).pipe(res);
 });
-live.attach(server);
+live.attach(server); arena.attach(server);
 server.listen(port, '127.0.0.1');
 for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => process.exit());

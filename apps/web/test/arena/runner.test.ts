@@ -1,0 +1,140 @@
+import { createDraft, type Draft } from '@opencut/core';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RunEvent, RunRequest } from '../../../../packages/cli/src/arena/protocol.ts';
+import type { Activity } from '@/ai/live/store.ts';
+import type { AppServices } from '@/contracts';
+
+const metrics = { seconds: 5, calls: 1, errors: 0, inputTokens: null, outputTokens: null, cost: null, model: null, summary: '' };
+const h = vi.hoisted(() => ({ drafts: new Map<string, unknown>(), open: [] as string[], most: 0, runs: [] as { request: unknown; emit(e: unknown): void; end(): void; signal: AbortSignal }[], live: null as null | ((s: { items: unknown[] }) => void), tables: {} as Record<string, Map<string, unknown>> }));
+vi.mock('@/app/projects.ts', () => ({ saveNow: async () => true }));
+vi.mock('@/arena/cases/index.ts', () => ({ builtinCases: [
+  { id: 'good', title: '能核对', group: 'basic', prompt: '剪短', focus: [], builtin: true, checkable: true, createdAtMs: 0, prepare: async (id: string, name: string) => createDraft({ id, name }), check: (_: Draft, after: Draft) => (after.markers.length ? [] : ['没有标记']) },
+  { id: 'taste', title: '看审美', group: 'creative', prompt: '好看', focus: [], builtin: true, checkable: false, createdAtMs: 0, prepare: async (id: string, name: string) => createDraft({ id, name }) },
+] }));
+vi.mock('@/arena/db.ts', () => {
+  const table = (t: string) => (h.tables[t] ??= new Map());
+  return { put: async (t: string, r: { id: string }) => { table(t).set(r.id, structuredClone(r)); }, drop: async (t: string, ids: string[]) => { ids.forEach((i) => table(t).delete(i)); }, readAll: async () => Object.fromEntries(['cases', 'contenders', 'rounds', 'trials', 'votes'].map((t) => [t, [...table(t).values()]])) };
+});
+vi.mock('@/arena/pool.ts', () => ({
+  openFrame: async (id: string) => { h.open.push(id); h.most = Math.max(h.most, h.open.length); return { opencut: { draft: () => 0, saveNow: async () => true, stores: { live: { subscribe: (l: typeof h.live) => { h.live = l; return () => { h.live = null; }; } } } } }; },
+  closeFrame: (id: string) => { h.open = h.open.filter((x) => x !== id); },
+}));
+vi.mock('@/arena/service.ts', () => ({
+  fetchAgents: async () => [{ kind: 'claude', installed: true, version: '2' }, { kind: 'codex', installed: false, version: null }],
+  fetchVersions: async () => [{ id: 'current', commit: 'aaaaaaaaaa', changes: 'f00dcafe', names: ['main'], title: '', dateMs: 0, editChoices: ['default'] }, { id: 'bbbbbbbbbb', commit: 'bbbbbbbbbb', changes: '', names: ['before-code-editing'], title: '', dateMs: 0, editChoices: ['default'] }],
+  streamRun: (request: unknown, signal: AbortSignal, emit: (e: unknown) => void) => new Promise<void>((end, reject) => { signal.addEventListener('abort', () => reject(new Error('aborted'))); h.runs.push({ request, emit, end, signal }); }),
+}));
+
+/** 只实现用到的部分：同名排队，请求在前一个释放后得到 */
+const held = new Map<string, Promise<unknown>>();
+vi.stubGlobal('navigator', { ...globalThis.navigator, platform: '', userAgent: '', locks: { request: (name: string, run: () => Promise<unknown>) => { const p = (held.get(name) ?? Promise.resolve()).then(run); held.set(name, p.catch(() => undefined)); return p; } } });
+const storage = new Map<string, string>();
+vi.stubGlobal('localStorage', { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => { storage.set(k, v); }, removeItem: (k: string) => { storage.delete(k); } });
+
+const { setServices } = await import('@/app/services.ts');
+setServices({ projects: { save: async (d: Draft) => { h.drafts.set(d.id, d); }, load: async (id: string) => h.drafts.get(id) ?? null, remove: async (id: string) => { h.drafts.delete(id); }, collectGarbage: async () => 0 } } as unknown as AppServices);
+const S = await import('@/arena/store.ts'), R = await import('@/arena/runner.ts');
+const trials = () => S.arenaStore.getState().trials, state = () => trials().map((t) => t.state).join();
+const until = (test: () => void) => vi.waitFor(test, { interval: 1 });
+const finish = (i: number, ...events: RunEvent[]) => { events.forEach((e) => h.runs[i]!.emit(e)); h.runs[i]!.end(); };
+const CALL: RunEvent = { type: 'call', tool: 'run_script', detail: '写脚本' }, DONE: RunEvent = { type: 'done', metrics };
+const player = (id: string, over = {}) => ({ id, name: '', agent: 'claude' as const, model: '', version: 'current', edit: 'default' as const, ...over });
+const start = (o: Partial<Parameters<typeof R.startRound>[0]> = {}) => R.startRound({ caseIds: ['good'], contenderIds: ['p1', 'p2'], attempts: 1, mode: 'auto', ...o });
+
+beforeEach(async () => {
+  for (const r of S.arenaStore.getState().rounds) R.cancelRound(r.id);
+  await until(() => expect(S.running.size).toBe(0));
+  h.drafts.clear(); h.runs = []; h.most = 0; h.tables = {}; storage.clear();
+  S.arenaStore.setState({ trials: [], rounds: [], votes: [], contenders: [player('p1'), player('p2', { version: 'bbbbbbbbbb' })] });
+});
+
+describe('评测运行', () => {
+  it('同时最多两个，其余排队；按题核对并记下实际提交', async () => {
+    await start({ caseIds: ['good', 'taste'] });
+    await until(() => expect(h.runs).toHaveLength(2));
+    expect(state()).toBe('running,running,waiting,waiting');
+    const [a, b] = trials();
+    expect([a!.contender.commit, a!.contender.versionLabel, b!.contender.versionLabel]).toEqual(['aaaaaaaaaa', 'aaaaaaa 改动 f00d', 'before-code-editing']);
+    expect(a!.sourceDraftId).toBe(b!.sourceDraftId);
+    expect(h.runs[1]!.request as RunRequest).toMatchObject({ draftId: b!.id, version: 'bbbbbbbbbb', prompt: '剪短', draftName: '能核对' });
+    h.drafts.set(a!.id, { ...(h.drafts.get(a!.id) as Draft), markers: [{}] });
+    finish(0, CALL, DONE); finish(1, CALL, DONE);
+    await until(() => expect(h.runs).toHaveLength(4));
+    expect(trials().map((t) => t.problems)).toEqual([[], ['没有标记'], null, null]);
+    finish(2, CALL, DONE); finish(3, CALL, { type: 'failed', message: '超时', hint: '再试' });
+    await until(() => expect(state()).toBe('done,done,done,failed'));
+    expect(trials()[3]!.error).toBe('超时。再试');
+    expect([h.most, h.open.length]).toEqual([2, 0]);
+    await until(() => expect(S.running.size).toBe(0));
+  });
+  it('一步都没做就失败、连接中断的不计入成绩，可以重跑', async () => {
+    await start();
+    await until(() => expect(h.runs).toHaveLength(2));
+    finish(0, { type: 'started', atMs: 0 }, { type: 'failed', message: '没有登录' }); finish(1, CALL);
+    await until(() => expect(state()).toBe('interrupted,interrupted'));
+    const id = trials()[0]!.id;
+    expect(trials()[0]!.error).toBe('没有登录');
+    h.drafts.set(id, { broken: true });
+    await S.addVote({ id: 'v', caseId: 'good', trialIds: [id, 'other'], winner: id, blind: false, note: '', createdAtMs: 0 });
+    await R.rerunTrial(id);
+    await until(() => expect(h.runs).toHaveLength(3));
+    expect((h.drafts.get(id) as Draft).name).toBe('能核对');
+    expect(trials()[0]).toMatchObject({ state: 'running', log: [], error: null });
+    expect(S.arenaStore.getState().votes).toEqual([]);
+  });
+  it('停止一个会轮到下一个；停止整轮时不再补上', async () => {
+    const round = await start({ attempts: 2 });
+    await until(() => expect(h.runs).toHaveLength(2));
+    R.cancelTrial(trials()[0]!.id);
+    await until(() => expect(h.runs).toHaveLength(3));
+    expect(h.runs[0]!.signal.aborted).toBe(true);
+    R.cancelRound(round.id);
+    await until(() => expect(state()).toBe('interrupted,interrupted,interrupted,interrupted'));
+    expect(h.runs).toHaveLength(3);
+  });
+  it('手动运行按收到的操作统计，点剪完了才结束', async () => {
+    await start({ contenderIds: ['p1'], mode: 'manual' });
+    await until(() => expect(h.live).not.toBeNull());
+    const item = (id: number, s: Activity['state']) => ({ id, agent: 'claude-code', title: '修改', note: '', atMs: Date.now(), state: s, historyId: null });
+    h.live!({ items: [item(1, 'running')] }); h.live!({ items: [item(1, 'ok'), item(2, 'running')] }); h.live!({ items: [item(1, 'ok'), item(2, 'error')] });
+    expect(state()).toBe('running');
+    R.finishManual(trials()[0]!.id);
+    await until(() => expect(state()).toBe('done'));
+    expect(trials()[0]!.metrics).toMatchObject({ calls: 2, errors: 1, cost: null });
+    expect(trials()[0]!.log.map((l) => l.kind)).toEqual(['call', 'error']);
+  });
+  it('页面关闭后没跑完的标为中断；删除成绩连同草稿与投票', async () => {
+    await start();
+    await until(() => expect(h.runs).toHaveLength(2));
+    const saved = structuredClone([...h.tables.trials!.values()]) as { id: string; roundId: string }[];
+    R.cancelRound(trials()[0]!.roundId);
+    await until(() => expect(S.running.size).toBe(0));
+    // 换成关闭前最后存下的样子，再重新打开
+    h.tables.trials = new Map(saved.map((t) => [t.id, t]));
+    await S.loadArena();
+    await until(() => expect(state()).toBe('interrupted,interrupted'));
+    const [a, b] = trials();
+    await S.addVote({ id: 'v', caseId: 'good', trialIds: [a!.id, b!.id], winner: 'tie', blind: false, note: '', createdAtMs: 0 });
+    await S.removeTrials([a!.id]);
+    expect(h.drafts.has(a!.sourceDraftId)).toBe(true);
+    await S.removeTrials([b!.id]);
+    expect([h.drafts.size, trials().length, S.arenaStore.getState().votes.length, S.arenaStore.getState().rounds.length]).toEqual([0, 0, 0, 0]);
+  });
+  it('准备题目失败时不留下草稿', async () => {
+    S.arenaStore.setState((s) => ({ cases: [...s.cases, { id: 'case_gone', title: '丢了', group: 'basic', prompt: '', focus: [], builtin: false, checkable: false, createdAtMs: 0 }] }));
+    await expect(start({ caseIds: ['good', 'case_gone'] })).rejects.toThrow('草稿不存在');
+    expect([h.drafts.size, trials().length]).toEqual([0, 0]);
+  });
+});
+
+describe('默认选手', () => {
+  it('第一次给出当前版本与旧版本，删掉后不再出现', async () => {
+    S.arenaStore.setState({ contenders: [] });
+    await S.loadArena();
+    const list = S.arenaStore.getState().contenders;
+    expect(list.map(S.contenderLabel)).toEqual(['Claude Code · 当前版本', 'Claude Code · before-code-editing']);
+    for (const c of list) await S.removeContender(c.id);
+    await S.loadArena();
+    expect(S.arenaStore.getState().contenders).toEqual([]);
+  });
+});

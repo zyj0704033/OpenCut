@@ -2,6 +2,7 @@ import { sequenceDuration } from '@opencut/core';
 import { ChevronRight, CornerUpLeft, Flag, FoldHorizontal } from 'lucide-react';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type DragEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { dragStore, insertItems } from '@/app/insert.ts';
+import { embed } from '@/app/embed.ts';
 import { importFiles } from '@/app/import.ts';
 import { actionsFor } from '@/app/registry.ts';
 import { services } from '@/app/services.ts';
@@ -24,7 +25,7 @@ import css from './timeline.module.css';
 export function Timeline() {
   return (
     <div className={css.root}>
-      <Toolbar />
+      {!embed && <Toolbar />}
       <Breadcrumb />
       <Tracks />
       <ScrubBubble />
@@ -113,6 +114,8 @@ function Tracks() {
   // 首次放入内容：过长时自动缩到能看全
   const had = useRef(total > 0);
   useEffect(() => {
+    // 精简布局不能手动缩放，始终看全
+    if (embed) { if (total > 0 && viewWidth > HEAD_W) uiStore.getState().set({ pxPerSecond: fitZoom(total, viewWidth - HEAD_W) }); return; }
     if (!had.current && total > 0 && !interacting() && !editorStore.getState().previewing && total * px > (viewWidth - HEAD_W) * 1.6) uiStore.getState().set({ pxPerSecond: fitZoom(total, viewWidth - HEAD_W) });
     if (!editorStore.getState().previewing) had.current = total > 0;
   }, [total, px, viewWidth]);

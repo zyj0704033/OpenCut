@@ -14,8 +14,8 @@ export interface VersionInfo {
   id: string;
   /** 当前代码所在的提交；与 id 不同时用于记录成绩 */
   commit: string;
-  /** 当前代码有没有提交的修改 */
-  dirty: boolean;
+  /** 当前代码里还没提交的修改的指纹，改动不同则不同；没有修改时为空 */
+  changes: string;
   /** 指向它的标签与分支，如 before-code-editing */
   names: string[];
   /** 提交说明第一行 */

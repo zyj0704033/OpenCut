@@ -4,6 +4,7 @@ import { cancelPreview, editor, editorStore, openDraft } from '@/store';
 import { confirmDialog } from '@/ui/dialog.tsx';
 import { toast } from '@/ui/toast.tsx';
 import { appStore } from './app-store.ts';
+import { embed } from './embed.ts';
 import { captureCover } from './capture.ts';
 import { installOwnership, ownDraft, owns, releaseDraft } from './ownership.ts';
 import { services } from './services.ts';
@@ -90,11 +91,13 @@ async function leaveDraft(): Promise<boolean> {
   unschedule(); failures = 0;
   return true;
 }
-async function showHome(): Promise<void> {
+const goTo = (hash: string): void => { if (location.hash !== hash) history.pushState(null, '', hash || `${location.pathname}${location.search}`); };
+const showHome = (): Promise<void> => showPage('home');
+async function showPage(view: 'home' | 'arena', arenaPath = ''): Promise<void> {
   editorStore.setState({ projectId: null });
-  appStore.setState({ view: 'home' });
-  document.title = 'OpenCut';
-  if (location.hash) history.pushState(null, '', location.pathname);
+  appStore.setState({ view, arenaPath });
+  document.title = view === 'arena' ? 'Agent 评测 - OpenCut' : 'OpenCut';
+  goTo(view === 'arena' ? `#/arena${arenaPath && `/${arenaPath}`}` : '');
   await releaseDraft();
 }
 function activate(draft: Draft, startMs = 0): void {
@@ -103,14 +106,15 @@ function activate(draft: Draft, startMs = 0): void {
   if (startMs) void services().media.player.seek(startMs);
   appStore.setState({ view: 'editor' });
   document.title = `${draft.name} - OpenCut`;
-  if (location.hash !== `#/p/${draft.id}`) history.pushState(null, '', `#/p/${draft.id}`);
+  goTo(`#/p/${draft.id}`);
 }
 
 const askTakeover = (): Promise<boolean> => confirmDialog({ title: '草稿正在另一个窗口中编辑', message: '同一个草稿一次只能在一个窗口里编辑。在这里继续时，另一个窗口会先保存再退出。', confirm: '在此窗口继续编辑' });
 /** startMs 为打开后播放头的位置 */
 export async function openProject(id: string, startMs = 0): Promise<boolean> {
   if (!(await leaveDraft())) return false;
-  const right = await ownDraft(id, askTakeover);
+  // 回看不修改，不必占用编辑权
+  const right = embed === 'view' ? 'ok' : await ownDraft(id, askTakeover);
   if (right === 'refused') toast.error('另一个窗口里还有没保存成功的改动，请先到那边处理');
   if (right !== 'ok') return giveUp();
   try {
@@ -159,13 +163,18 @@ export async function closeProject(): Promise<boolean> {
   await showHome();
   return true;
 }
-/** 按地址栏打开首页或草稿。浏览器的前进后退与界面按钮走同一套离开步骤 */
+/** 打开评测页，或在页内换位置；path 为 #/arena/ 之后的部分 */
+export async function openArena(path = ''): Promise<boolean> {
+  if (!(await leaveDraft())) return false;
+  await showPage('arena', path);
+  return true;
+}
+/** 按地址栏打开首页、评测或草稿。浏览器的前进后退与界面按钮走同一套离开步骤 */
 export async function openFromLocation(): Promise<void> {
-  const id = /^#\/p\/([\w-]+)/.exec(location.hash)?.[1], open = editorStore.getState().projectId;
+  const id = /^#\/p\/([\w-]+)/.exec(location.hash)?.[1], arena = /^#\/arena(?:\/(.*))?$/.exec(location.hash), open = editorStore.getState().projectId;
   if (id && id === open) return;
-  if (id && await openProject(id)) return;
+  if (id ? await openProject(id) : await (arena ? openArena(arena[1]) : closeProject())) return;
   // 没打开新的草稿：原来的草稿还在（没有保存成功而留下）时，把地址改回去
-  if (!id && await leaveDraft()) { await showHome(); return; }
   const still = editorStore.getState().projectId;
   if (still && owns(still)) history.pushState(null, '', `#/p/${still}`); else await showHome();
 }

@@ -19,7 +19,7 @@ export interface TopBarItemDef { id: string; order: number; component: Component
 export interface SidePanelDef { id: string; title: string; icon: LucideIcon; width: number; component: ComponentType }
 
 /** 固定区域的组件，由所属区域在 register 中登记 */
-export interface RegionMap { home: ComponentType; topBar: ComponentType; player: ComponentType; inspector: ComponentType; timeline: ComponentType }
+export interface RegionMap { home: ComponentType; topBar: ComponentType; player: ComponentType; inspector: ComponentType; timeline: ComponentType; arena: ComponentType }
 
 /** 动作会出现的菜单/工具栏位置 */
 export type ActionPlacement = 'clipMenu' | 'timelineMenu' | 'timelineToolbar' | 'assetMenu' | 'playerMenu' | 'appMenu';

@@ -8,7 +8,7 @@ OpenCut 没有自己的服务器，也没有账号、统计或遥测。剪辑、
 | --- | --- | --- |
 | 首次使用识别字幕、朗读、智能抠像等功能 | Hugging Face 或镜像站 hf-mirror.com，或你在设置里填的地址 | 普通的下载请求 |
 | 使用 AI 助手、字幕校对或翻译 | 你自己填写的模型服务 | 你的问题、时间线摘要、文稿和字幕、助手用到的其他草稿信息；模型能看图时，还有当前画面或它要查看的画面截图 |
-| 让本机的 Agent（Claude Code、Codex 等）剪辑 | 该 Agent 使用的模型服务 | 它读取的时间线、文稿和画面截图；可在「AI 助手 → 本地 Agent」里关闭 |
+| 让本机的 Agent（Claude Code、Codex 等）剪辑 | 该 Agent 使用的模型服务 | 它读取的时间线、文稿和画面截图；可在「AI 助手 → 本地 Agent」里关闭。在「Agent 评测」里点开始后，选中的 Agent 会读取题目的草稿，不受这个开关影响 |
 | 导入的工程文件引用了网络素材 | 该素材所在的网站 | 普通的下载请求，会先征求你同意 |
 
 **草稿和素材**存在 Chrome 的本地存储里，清除网站数据会一并删除。
@@ -29,7 +29,7 @@ OpenCut has no server of its own, no account, no analytics and no telemetry. Edi
 | --- | --- | --- |
 | First use of captions, text to speech, cutout and similar | Hugging Face, the mirror hf-mirror.com, or the address you set | An ordinary download request |
 | Using the AI assistant, caption proofreading or translation | The model service you configured | Your request, a timeline summary, transcripts and captions, and other draft details the assistant needs; for models that accept images, also the current frame or frames it asks to see |
-| Letting an agent on your computer (Claude Code, Codex, ...) edit | The model service that agent uses | The timeline, transcripts and frames it reads; can be turned off under 「AI 助手 → 本地 Agent」 |
+| Letting an agent on your computer (Claude Code, Codex, ...) edit | The model service that agent uses | The timeline, transcripts and frames it reads; can be turned off under 「AI 助手 → 本地 Agent」. Agents you start in 「Agent 评测」 read the drafts of the chosen tasks regardless of that switch |
 | Opening a project file that refers to media on the web | The site hosting that media | An ordinary download request, after asking you |
 
 **Drafts and media** live in Chrome's local storage and are deleted if you clear site data.

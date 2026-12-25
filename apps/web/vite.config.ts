@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Connect, type Plugin } from 'vite';
+import { createArenaService } from '../../packages/cli/src/arena/service.ts';
 import { createLiveHub } from '../../packages/cli/src/live/hub.ts';
 import { createAiProxy } from '../../packages/cli/src/proxy.ts';
 import type { Server } from 'node:http';
@@ -26,8 +27,19 @@ function liveHub(): Plugin {
   return { name: 'opencut-live', configureServer: install, configurePreviewServer: install };
 }
 
+/** 评测页面用：列出可比较的版本，在本机启动 claude 或 codex */
+function arena(): Plugin {
+  const install = (server: { middlewares: Connect.Server; httpServer: unknown }) => {
+    if (!server.httpServer) return;
+    const service = createArenaService({ root: fileURLToPath(new URL('../../', import.meta.url)) });
+    service.attach(server.httpServer as Server);
+    server.middlewares.use((req, res, next) => { if (!service.handle(req, res)) next(); });
+  };
+  return { name: 'opencut-arena', configureServer: install, configurePreviewServer: install };
+}
+
 export default defineConfig({
-  plugins: [react(), aiProxy(), liveHub()],
+  plugins: [react(), aiProxy(), liveHub(), arena()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   server: { host: '127.0.0.1', port, strictPort: true, headers, ...(process.env.POLL ? { watch: { usePolling: true, interval: 500 } } : {}) },
   preview: { host: '127.0.0.1', port, strictPort: true, headers },

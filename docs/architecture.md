@@ -13,6 +13,8 @@ AI 工具调用 ┼─> 命令层（校验、原子执行、撤销）─> 草稿
 
 本机的智能体（Claude Code、Codex 等）经由应用自己的服务器操作打开着的页面：智能体 ─HTTP→ `packages/cli/src/live/hub.ts` ─WebSocket→ `apps/web/src/ai/live/`。命令始终在页面里执行，服务器不保存草稿，因此没有两份内容需要合并。
 
+Agent 对比评测也建立在这条路上：每位选手一个 iframe，加载同一个应用的精简布局（`?embed=live`），本机服务（`packages/cli/src/arena/`）启动的 Agent 用 `--draft` 锁定其中的草稿。评测没有自己的编辑途径。
+
 1. 草稿是唯一事实来源。纯 JSON，不含界面状态、二进制和 DOM 对象。
 2. 所有编辑都是命令。界面没有私有的修改途径，因此界面能做的 AI 都能做。
 3. 核心层 `packages/core` 不依赖浏览器，可在 Node 中运行，供 AI 和测试直接使用。
@@ -42,6 +44,19 @@ AI 工具调用 ┼─> 命令层（校验、原子执行、撤销）─> 草稿
 ## 目录
 
 - `packages/core`：协议、命令、历史、摘要、资源目录
+- `packages/cli`：命令行、MCP 服务、网页与本机智能体之间的中转（`live/`）、评测服务（`arena/`）
 - `apps/web`：React 界面、WebGL 渲染、WebCodecs 编解码
+
+### 对比评测 `apps/web/src/arena`
+
+| 文件 | 职责 |
+| --- | --- |
+| `types.ts` | 选手、题目、成绩、评选的定义。与本机服务的约定在 `packages/cli/src/arena/protocol.ts` |
+| `store.ts` `db.ts` | 记录存在单独的 `opencut-arena` 库；草稿仍在原来的草稿库，编号以 `trial_`、`case_` 开头，`projects.list()` 不返回它们，素材回收照常计入 |
+| `runner.ts` | 排队（同时两个）、启动、统计、核对、停止与重跑。每轮持有一把浏览器锁，窗口关闭后据此认出中断的成绩 |
+| `pool.ts` `frame.tsx` `sync.ts` | 正在比赛的 iframe 由 `pool` 持有，切换页面不会中断；回看用 `?embed=view`，不占用编辑权。几个画面以正在听的那个为准同步播放 |
+| `stats.ts` | 成绩单与成片变化 |
+| `cases/` | 内置题、核对规则、建议的要求。`tasks.ts` 不依赖浏览器，`tests/bench` 用同一份 |
+| `ui/` | 评测页（`#/arena`）与 AI 面板里的标签 |
 
 模块分工与接口见 [contracts.md](contracts.md)。

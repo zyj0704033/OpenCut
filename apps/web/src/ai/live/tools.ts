@@ -1,11 +1,14 @@
 import { diffDrafts, findClip, formatSeconds, sequenceDuration, type Canvas, type Draft, type HistoryEntry, type RawCall, type RunResult } from '@opencut/core';
 import { FREE_TOOLS, taskIdOf, type LiveCall, type LiveReply } from '../../../../../packages/cli/src/live/protocol.ts';
+import { embed } from '@/app/embed.ts';
 import { importFiles } from '@/app/import.ts';
 import { openDrafts } from '@/app/ownership.ts';
 import { createProject, openProject, saveNow } from '@/app/projects.ts';
 import { seekTimeline } from '@/app/seek.ts';
 import { services } from '@/app/services.ts';
 import { cancelPreview, editor, editorStore, headTime, selectClips } from '@/store';
+import { arenaBusy } from '@/arena/pool.ts';
+import { isArenaDraft } from '@/arena/types.ts';
 import { DEFAULT_EXPORT, formatBytes, planExport } from '@/workspace/lib/export-plan.ts';
 import { situation } from '../assistant/store.ts';
 import { runTool, smartToolSpecs, toolTitle } from '../assistant/tools.ts';
@@ -58,6 +61,7 @@ const present = (): Outcome => ({ ...ok(`草稿「${editor.draft.name}」，编�
 
 async function execute({ session, tool, args, files, draft: locked }: LiveCall, activity: number, signal: AbortSignal): Promise<Outcome> {
   const { projectId, sequenceId } = editorStore.getState();
+  if ((tool === 'create_draft' || (tool === 'open_draft' && args.draftId !== projectId)) && (embed || arenaBusy() || (locked && isArenaDraft(locked)))) return fail('正在进行 Agent 评测，不能换草稿', '只操作指定的那份草稿；没有指定时，请用户等评测结束');
   if (FREE_TOOLS.includes(tool)) switch (tool) {
     case 'list_smart_tools': return ok(smartToolSpecs());
     case 'list_browser_drafts': return ok((await services().projects.list()).map((p) => ({ draftId: p.id, name: p.name, duration: formatSeconds(p.durationMs), size: `${p.width}x${p.height}`, updatedAt: new Date(p.updatedAtMs).toLocaleString(), ...(p.id === projectId ? { open: true } : {}) })));
