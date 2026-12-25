@@ -135,13 +135,13 @@ async function execute({ session, tool, args, files, draft: locked }: LiveCall, 
     return r.ok ? ok({ ok: true }) : { content: JSON.stringify(r), isError: true };
   }
   if (tool === 'apply_edits' && args.dryRun !== true) { const changed = stale(session); if (changed) return changed; }
-  const smart = tool === 'run_smart_tool';
+  const smart = tool === 'run_smart_tool', suggest = smart && args.suggest === true;
   if (smart && !getSmartTool(String(args.name))) return fail(`没有智能工具 ${String(args.name)}`, `可用：${smartToolSpecs().map((t) => t.name).join(', ')}`);
   if (!smart && getSmartTool(tool)) return fail(`${tool} 要通过 run_smart_tool 运行`);
   // 分析期间用户也可能在改，以开始时看到的为准
   if (!smart) { if (tool !== 'apply_edits') seen.set(session, editor.draft); else if (!seen.has(session)) seen.set(session, editor.draft); }
   const { outcome, note } = await runTool({ id: '', name: smart ? String(args.name) : tool, args: JSON.stringify(smart ? args.params ?? {} : args) }, {
-    scratch: { get draft() { return editor.draft; }, run }, sequenceId, signal, onBatch: () => undefined,
+    scratch: { get draft() { return editor.draft; }, run }, sequenceId, signal, onBatch: () => undefined, suggest,
   });
   patchActivity(activity, { note });
   return { content: outcome.content, isError: outcome.isError, ...(outcome.images ? { images: outcome.images } : {}) };

@@ -1,6 +1,6 @@
 # 0001 让 AI 用代码剪辑
 
-- 状态：试验中，在分支 `code-editing` 上进行，尚未合并到 `main`
+- 状态：已采用，2026-12-25 合并到 `main`，版本标签 `code-editing-v1`
 - 日期：2026-12-24
 - 回滚点：标签 `before-code-editing`
 
@@ -70,4 +70,4 @@
 
 ## 当前结论
 
-在这个分支上，MCP 默认改为写脚本，JSON 命令仍可用 `--edit tools` 换回。是否合并到 `main` 由用户决定。
+已合并到 `main`：MCP 默认写脚本，JSON 命令仍可用 `--edit tools` 换回。

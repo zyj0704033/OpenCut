@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { catalog, clipBox, clipEnd, combineMasks, resolveClip, timelineSpeech, type AudioClip, type Clip, type Draft, type ImageClip, type TextClip, type VideoClip } from '@opencut/core';
+import { DraftEditor, ROOT, catalog, clipBox, clipEnd, combineMasks, resolveClip, timelineSpeech, type AudioClip, type Clip, type Draft, type ImageClip, type TextClip, type VideoClip } from '@opencut/core';
+import { runTool } from '@/ai/assistant/tools.ts';
 import { ProviderError, edit, fixtureDraft, installServices, runRequest, transcriptSegments, type Outcome } from './harness.ts';
 
 /**
@@ -272,6 +273,20 @@ describe('一键流程作为工具', () => {
     const kept = r.main.filter((c) => (c as VideoClip).assetId === (draft.tracks.find((t) => t.main)!.clips[0] as VideoClip).assetId).reduce((n, c) => n + c.durationMs, 0);
     expect(kept).toBeGreaterThan(4000);
     expect(kept).toBeLessThan(9500);
+  });
+
+  it('只要建议：给出依据和打算怎么剪，草稿不变', async () => {
+    const editor = new DraftEditor(fixtureDraft()), before = editor.draft, talk = before.tracks.find((t) => t.main)!.clips[0]!.id;
+    const ask = async (name: string, params: object) => JSON.parse((await runTool({ id: '', name, args: JSON.stringify(params) }, { scratch: editor, sequenceId: ROOT, signal: new AbortController().signal, onBatch: () => { throw new Error('不应提交'); }, suggest: true })).outcome.content);
+    const clean = await ask('clean_speech', { clipIds: [talk] });
+    expect(clean).toMatchObject({ ok: true, suggestion: true });
+    expect(clean.commands.map((c: { name: string }) => c.name)).toEqual(['delete_ranges']);
+    expect(clean.data.transcript.join('\n')).toMatch(/\[停顿\]/);
+    expect(clean.data.transcript.join('').replace(/\s/g, '')).toContain('价格只要三千块');
+    const best = await ask('extract_highlights', { clipIds: [talk], targetMs: 8000 });
+    expect(best.data.moments.some((m: { keep: boolean; text: string }) => m.keep && m.text.includes('价格只要三千块'))).toBe(true);
+    expect(best.data.moments.some((m: { keep: boolean }) => !m.keep)).toBe(true);
+    expect(editor.draft).toBe(before);
   });
 
   it('「口播一键精剪」：停顿没了、有字幕、人声处理、跳切有推近', async () => {

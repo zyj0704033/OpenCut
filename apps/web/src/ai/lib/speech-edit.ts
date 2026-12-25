@@ -79,3 +79,22 @@ export function cutRanges(tokens: readonly SpeechToken[], removed: ReadonlySet<n
   }
   return out;
 }
+
+const REASONS: Record<MarkKind, string> = { filler: '语气词', repeat: '重复', pause: '停顿' };
+/** 给智能体读的逐字稿：语气词、重复和停顿单独成行并注明，其余按停顿和标点断行，每行都能直接用来剪 */
+export function readableSpeech(tokens: readonly SpeechToken[], at: (ms: number) => number): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < tokens.length;) {
+    const first = tokens[i]!;
+    let j = i + 1, text = first.text;
+    while (j < tokens.length && first.kind === 'word' && tokens[j]!.kind === 'word' && tokens[j]!.mark === first.mark) {
+      const last = tokens[j - 1]!, next = tokens[j]!;
+      if (!first.mark && (/[，。！？,.!?…]$/.test(last.text) || next.startMs - last.endMs > 180 || j - i >= 24)) break;
+      text += (isCjk(last.text) || isCjk(next.text) ? '' : ' ') + next.text;
+      j++;
+    }
+    out.push(`${at(first.startMs)}-${at(tokens[j - 1]!.endMs)} ${first.mark ? `[${REASONS[first.mark]}] ` : ''}${text}`);
+    i = j;
+  }
+  return out;
+}
