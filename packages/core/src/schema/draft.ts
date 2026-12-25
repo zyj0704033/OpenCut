@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { Color, Fraction, Id, Ms } from './common.ts';
 import { BackgroundSchema } from './looks.ts';
+import { GraphicSchema } from './graphic.ts';
 import { MotionSchema } from './motion.ts';
 import { ClipSchema, StickerClipSchema, TextClipSchema, type ClipType } from './clip.ts';
 
@@ -62,6 +63,10 @@ export const AssetSchema = z.object({
   folder: z.string().default(''),
   addedAtMs: Ms.default(0),
   analysis: AnalysisSchema.optional(),
+  /** 由代码渲染的动效：源码与参数，可以重新渲染。画面本身仍是普通视频 */
+  graphic: GraphicSchema.optional(),
+  /** 视频带透明通道 */
+  hasAlpha: z.boolean().optional(),
 });
 export type Asset = z.infer<typeof AssetSchema>;
 export type AssetType = Asset['type'];
