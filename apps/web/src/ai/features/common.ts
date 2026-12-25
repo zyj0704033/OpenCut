@@ -10,7 +10,7 @@ import type { Span } from '../lib/spans.ts';
 import type { StepReport } from './recipe.ts';
 
 /** 智能功能的统一形态：读草稿、做分析，返回要执行的命令。界面和 AI 助手共用，不直接改草稿 */
-export interface FeatureContext { draft: Draft; sequenceId: string; job: JobContext; /** 多步流程每开始或完成一步时回调 */ onStep?: ((step: StepReport) => void) | undefined }
+export interface FeatureContext { draft: Draft; sequenceId: string; job: JobContext; /** 多步流程每开始或完成一步时回调 */ onStep?: ((step: StepReport) => void) | undefined; /** 只要建议：结果不会执行，data 里给出判断依据 */ suggest?: boolean | undefined }
 export interface FeatureResult {
   calls: RawCall[];
   /** 一句话结果，界面提示和 AI 都会看到 */

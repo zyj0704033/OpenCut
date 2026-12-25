@@ -248,8 +248,10 @@ export async function extractHighlights(ctx: FeatureContext, p: HighlightOptions
     if (!words.length) throw new Notice('没有识别到说话内容');
     return { calls: transcripts.map(([id, t]) => transcriptCall(c.draft.assets[id]!, t)), summary: '' };
   });
+  let scored: object[] = [];
   await r.step('寻找精彩片段', 3, async (c) => {
     const moments = await scoreMoments(c, clips, p.targetMs), kept = pickHighlights(moments, p.targetMs);
+    if (ctx.suggest) { const speech = timelineSpeech(c.draft).lines; scored = moments.map((m) => ({ startMs: Math.round(m.startMs), endMs: Math.round(m.endMs), score: Math.round(m.score * 100) / 100, keep: kept.some((k) => k.startMs === m.startMs), text: speech.filter((l) => l.startMs < m.endMs && l.endMs > m.startMs).map((l) => l.text).join('') })); }
     if (!kept.length) throw new Notice('没有找到可以保留的段落');
     const drop = clips.flatMap((x) => subtract([{ startMs: x.startMs, endMs: clipEnd(x) }], kept)).filter((s) => s.endMs - s.startMs > 60);
     return { calls: [rangeCall(c, clips, drop)], summary: `从 ${seconds(total)} 中留下 ${kept.length} 段，共 ${seconds(kept.reduce((n, k) => n + k.endMs - k.startMs, 0))}` };
@@ -260,7 +262,8 @@ export async function extractHighlights(ctx: FeatureContext, p: HighlightOptions
     return { calls: [call('add_transition', { clipIds: ids, resourceId: 'transition_dissolve', durationMs: 300 })], summary: '' };
   });
   if (p.captions) await r.step('生成字幕', 2, (c) => autoCaptions(c, { model: p.model, language: null, replace: true }));
-  return r.finish('提取精华', { afterMs: sequenceDuration(r.draft) });
+  const result = r.finish('提取精华', { afterMs: sequenceDuration(r.draft) });
+  return ctx.suggest ? { ...result, data: { moments: scored } } : result;
 }
 
 /** 把时间线上的视频切成一段段完整的话或镜头，并逐段打分 */

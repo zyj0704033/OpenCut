@@ -48,6 +48,8 @@ export interface ToolContext {
   onBatch(batch: Batch, label: string | undefined): void;
   onPlan?(steps: PlanStep[]): void;
   onStep?(step: StepReport): void;
+  /** 智能工具只给建议，不改草稿 */
+  suggest?: boolean;
 }
 export interface ToolRun { outcome: ToolOutcome; /** 界面上显示的一句话 */ note: string }
 
@@ -61,15 +63,21 @@ export async function applySmartTool(smart: SmartTool, params: unknown, ctx: Too
   const result = (await runJob(smart.title, async (job) => {
     // 处理期间草稿有改动就按最新内容重算：识别等耗时结果有缓存，重算很快
     for (let attempt = 0; ; attempt++) {
-      const { draft } = ctx.scratch, r = await smart.run({ draft, sequenceId: ctx.sequenceId, job, onStep: ctx.onStep }, params);
+      const { draft } = ctx.scratch, r = await smart.run({ draft, sequenceId: ctx.sequenceId, job, onStep: ctx.onStep, suggest: ctx.suggest }, params);
       if (ctx.scratch.draft === draft || attempt >= 2) return r;
     }
   }, { signal: ctx.signal, silent: true }))!;
-  if (!result.calls.length) return { result };
+  if (!result.calls.length || ctx.suggest) return { result };
   const r = ctx.scratch.run(result.calls, { origin: 'ai', label: result.label });
   if (!r.ok) return { result, error: r.error };
   ctx.onBatch({ calls: result.calls, results: r.results }, result.label);
   return { result };
+}
+
+/** 建议的内容：依据，加上照做时要执行的命令。识别结果等不影响剪辑的命令不列出；太长时只留依据 */
+function suggestion({ calls, data }: FeatureResult): unknown {
+  const commands = calls.filter((c) => c.name !== 'set_asset_analysis'), long = JSON.stringify(commands).length > LIMIT / 3;
+  return { ok: true, suggestion: true, note: '草稿没有改动。以下是按规则得出的建议，请自己判断取舍', ...(long ? { commandCount: commands.length } : { commands }), ...(data !== undefined ? { data } : {}) };
 }
 
 /** 执行一次工具调用。任何失败都变成模型可读的错误结果，由它改正后重试 */
@@ -121,6 +129,7 @@ export async function runTool(call: ToolCall, ctx: ToolContext): Promise<ToolRun
     if (smart) {
       const { result, error } = await applySmartTool(smart, parse(smart.params), ctx);
       if (error) return fail(error);
+      if (ctx.suggest) return done(suggestion(result), '只看建议');
       return done({ ok: true, summary: result.summary, ...(result.data !== undefined ? { data: result.data } : {}) }, result.summary);
     }
     const q = runQuery(ctx.scratch.draft, call.name, args, catalog);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { alignScript, retimeWords } from '@/ai/lib/align.ts';
 import { captionWidth, segmentWords, splitCue, tidyCues } from '@/ai/lib/segment.ts';
-import { analyzeSpeech, cutRanges } from '@/ai/lib/speech-edit.ts';
+import { analyzeSpeech, cutRanges, readableSpeech } from '@/ai/lib/speech-edit.ts';
 import { continuesWord, displayWidth, joinWords, type TimedWord } from '@/ai/lib/words.ts';
 
 /** 每个字 200 毫秒；「|」表示一秒停顿 */
@@ -82,6 +82,17 @@ describe('文稿剪辑', () => {
     expect(cutRanges(tokens, new Set([1, 2]))).toEqual([{ startMs: 200, endMs: 600 }]);
     expect(cutRanges(tokens, new Set([0, 3]))).toEqual([{ startMs: 0, endMs: 200 }, { startMs: 600, endMs: 800 }]);
     expect(cutRanges(tokens, new Set())).toEqual([]);
+  });
+  it('给智能体的逐字稿：标出的单独成行，不丢字，时间首尾有序且可直接用来剪', () => {
+    const words = speak('嗯|我们今天我们今天来讲那个人。谢谢大家um okay'), tokens = analyzeSpeech(words, { startMs: 0, endMs: words.at(-1)!.endMs }), lines = readableSpeech(tokens, (ms) => ms + 5000);
+    expect(lines[0]).toBe('5000-5200 [语气词] 嗯');
+    expect(lines[1]).toMatch(/^5300-6100 \[停顿\] /);
+    expect(lines).toContain('6200-7000 [重复] 我们今天');
+    expect(lines.some((l) => /\[语气词\] um$/.test(l))).toBe(true);
+    const spoken = lines.filter((l) => !l.includes('[停顿]')).map((l) => l.replace(/^\d+-\d+ (\[.+?\] )?/, '')).join('').replaceAll(' ', '');
+    expect(spoken).toBe(words.map((w) => w.text).join(''));
+    const spans = lines.map((l) => /^(\d+)-(\d+) /.exec(l)!.slice(1).map(Number));
+    spans.forEach(([a, b], i) => { expect(b).toBeGreaterThan(a!); if (i) expect(a).toBeGreaterThanOrEqual(spans[i - 1]![1]!); });
   });
 });
 
