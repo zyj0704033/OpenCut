@@ -72,7 +72,7 @@ Models are not part of this repository. The browser downloads them from Hugging 
 | --- | --- | --- |
 | [Whisper](https://github.com/openai/whisper) (base, small, large-v3-turbo), ONNX by onnx-community | Captions | MIT |
 | [Silero VAD](https://github.com/snakers4/silero-vad) | Finding speech | MIT |
-| [Kokoro-82M v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) and its lexicon from [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | Text to speech, narration in the demo | Apache-2.0 |
+| [Kokoro-82M v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) and its lexicon from [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | Text to speech, narration in the demo and the evaluation clips | Apache-2.0 |
 | [MODNet](https://github.com/ZHKKKe/MODNet) | Portrait cutout | Apache-2.0 |
 | [U-2-Net](https://github.com/xuebinqin/U-2-Net) (small) | Subject cutout | Apache-2.0 |
 

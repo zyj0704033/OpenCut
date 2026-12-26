@@ -14,9 +14,9 @@
 | C 时间线 | `apps/web/src/timeline/**` | `register(app)` |
 | D 工作区 | `apps/web/src/workspace/**` | `register(app)` |
 | E 内容库 | `apps/web/src/content/**`、`packages/core/src/catalog/builtin/content/**`、`apps/web/public/content/**` | `register(app)`、`createContentRenderer(deps)`、`resolveResource(id)`、示例工程；成片模板在 `catalog/builtin/content/project-templates.ts` |
-| F 智能 | `apps/web/src/ai/**`、`apps/web/public/ai/**`、`packages/cli/**`（命令行与 MCP 服务） | `register(app)`、`createMatteProvider()`、`createFaceProvider()`、`createObjectTracker()` |
+| F 智能 | `apps/web/src/{ai,arena}/**`、`apps/web/public/ai/**`、`packages/cli/**`（命令行、MCP 与评测服务） | `register(app)`、`createMatteProvider()`、`createFaceProvider()`、`createObjectTracker()` |
 
-每个区域的测试放在 `apps/web/test/<区域>/*.test.ts`（单元）和 `tests/e2e/<区域>/*.spec.ts`（浏览器），区域名为 `render media timeline workspace content ai`。
+每个区域的测试放在 `apps/web/test/<区域>/*.test.ts`（单元）和 `tests/e2e/<区域>/*.spec.ts`（浏览器），区域名为 `render media timeline workspace content ai arena`。
 
 导出的函数名、参数和文件路径（各区 `index.ts`）不可改名，`app/bootstrap.ts` 依赖它们。区内其他文件可随意重组。
 
@@ -120,7 +120,7 @@ onUp:   commitPreview();        // 或 cancelPreview()
 | `beginDrag` / `dragStore` | 面板拖出内容；落点读 `dragStore.getState().items`（`dragover` 阶段读不到 dataTransfer） |
 | `importFiles` / `importStore` | 导入本地文件与进度 |
 | `captureFrame(s)` / `captureCover` | 渲染任意时刻为图片 |
-| `createProject` `openProject` `closeProject` `saveNow` | 草稿生命周期，返回是否成功。离开前都会先保存，存不下来时由用户决定；保存失败会自动重试 |
+| `createProject` `openProject` `closeProject` `openArena` `saveNow` | 草稿生命周期，返回是否成功。离开前都会先保存，存不下来时由用户决定；保存失败会自动重试 |
 | `ownership` | 用浏览器锁 `opencut:<草稿ID>` 保证一份草稿只在一个窗口编辑；另一窗口接手时，这边先保存再让出。没有编辑权时不写入；有草稿打开时不清理素材 |
 | `patchRenderOptions` | 预览的临时画法：隐藏片段、对比原图、`settled`（刚加的动画文字先显示入场后的样子） |
 | `window.opencut` | 自动化接口，测试和外部智能体使用 |

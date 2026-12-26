@@ -12,7 +12,7 @@ import { Fence, type Compiler, type Resolved } from '../src/graphic/fence.ts';
 import type { GraphicEvent } from '../src/graphic/protocol.ts';
 import { createRenderer, tempRoot } from '../src/graphic/renderer.ts';
 import { createGraphicService, type GraphicService } from '../src/graphic/service.ts';
-import { checkFiles, fingerprint, graphicStatus, isTrusted, parseGraphic, projectDir, readProject, trust, writeProject } from '../src/graphic/workspace.ts';
+import { checkFiles, contestProjects, fingerprint, graphicStatus, isTrusted, listProjects, parseGraphic, projectDir, readProject, trust, writeProject } from '../src/graphic/workspace.ts';
 import type { LiveClient } from '../src/live/client.ts';
 import type { LiveReply } from '../src/live/protocol.ts';
 
@@ -195,6 +195,17 @@ describe('源码与工作区', () => {
     await symlink(outside, join(workspace, 'projects/link'));
     await expect(writeProject('link', { 'index.tsx': '' }, {})).rejects.toThrow('符号链接');
     expect(await readdir(outside)).toEqual(['secret.json']);
+  });
+
+  it('评测的选手各用一个文件夹：同名项目不会互相覆盖，也看不到对方的', async () => {
+    await writeProject('chart', { 'index.tsx': CODE }, {});
+    try {
+      process.env.OPENCUT_GRAPHIC_PROJECTS = contestProjects('trial_1'); await writeProject('chart', { 'index.tsx': 'A' }, {});
+      process.env.OPENCUT_GRAPHIC_PROJECTS = contestProjects('trial_2'); expect(await listProjects()).toEqual([]);
+      await writeProject('chart', { 'index.tsx': 'B' }, {});
+      process.env.OPENCUT_GRAPHIC_PROJECTS = contestProjects('trial_1'); expect((await readProject('chart')).files).toEqual({ 'index.tsx': 'A' });
+    } finally { delete process.env.OPENCUT_GRAPHIC_PROJECTS; }
+    expect((await readProject('chart')).files).toEqual({ 'index.tsx': CODE });
   });
 
   it('随应用发布的范例不必再问，改过一个字就要问', async () => {

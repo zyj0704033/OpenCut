@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, readdir, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { isArenaDraft } from '../arena/protocol.ts';
 import { FileError } from '../container.ts';
 import { endpointDir, endpointPath, portOf } from './endpoint.ts';
 import { LIVE_PATH, type AgentRequest, type LiveEndpoint, type LiveReply, type LiveStatus } from './protocol.ts';
@@ -37,7 +38,8 @@ const best = (services: Service[], draft?: string): Service | undefined => {
   const score = ({ status }: Service) => Math.max(-1, ...status.pages.map((p) => (draft && p.projectId === draft ? 1e16 : p.projectId ? 1e15 : 0) + p.activeAtMs));
   return services.sort((a, b) => score(b) - score(a))[0];
 };
-export async function liveStatus(port?: number): Promise<LiveStatus | null> { return best(await findServices(port))?.status ?? null; }
+/** 正在评测的草稿不列出来，免得被当成用户打开着的 */
+export async function liveStatus(port?: number): Promise<LiveStatus | null> { const status = best(await findServices(port))?.status; return status ? { ...status, pages: status.pages.filter((p) => !p.projectId || !isArenaDraft(p.projectId)) } : null; }
 
 const NOT_RUNNING = `OpenCut 没有在运行。请在 ${resolve(import.meta.dirname, '../../../..')} 里运行 npm start（保持运行），再用 Chrome 打开它给出的地址`;
 
@@ -45,12 +47,14 @@ export interface LiveClient { call(tool: string, args?: Record<string, unknown>,
 /**
  * 智能体与网页的一次会话。第一次操作后锁定那份草稿：之后用户在网页里换到哪里，都只操作它，
  * 直到明确换草稿（open_draft、create_draft，或带 draftId 的 get_editor_state）。
+ * 启动时就指定了草稿的（--draft），始终只操作那一份，不能换。
  */
 export function createLiveClient(options: { agent(): string; session?: string; port?: number | undefined; draft?: string | undefined }): LiveClient {
-  const session = options.session ?? randomUUID();
-  let { draft } = options;
+  const session = options.session ?? randomUUID(), fixed = options.draft;
+  let draft = fixed;
   return {
     async call(tool, args = {}, files = {}) {
+      if (fixed && (tool === 'create_draft' || ((tool === 'open_draft' || tool === 'get_editor_state') && args.draftId && args.draftId !== fixed))) return { content: JSON.stringify({ ok: false, error: { message: `不能换草稿：启动时指定了只操作 ${fixed}`, hint: '不带 draftId 调用 get_editor_state，查看指定的那份' } }), isError: true };
       if (tool === 'get_editor_state' && typeof args.draftId === 'string' && args.draftId) draft = args.draftId;
       const service = best(await findServices(options.port), draft);
       if (!service) throw new LiveError(NOT_RUNNING);
@@ -60,7 +64,7 @@ export function createLiveClient(options: { agent(): string; session?: string; p
       } catch { throw new LiveError('与 OpenCut 的连接断开了，它可能刚被关闭'); }
       const body = await response.json() as LiveReply & { error?: string };
       if (!response.ok) throw new LiveError(body.error ?? 'OpenCut 没有接受这个请求');
-      if (body.bind) draft = body.bind;
+      if (body.bind && !fixed) draft = body.bind;
       return body;
     },
   };

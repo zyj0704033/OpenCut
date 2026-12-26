@@ -60,3 +60,4 @@ npx opencut live export_video '{"path":"/绝对路径/成片.mp4"}' --draft draf
 
 - 先读 [docs/architecture.md](docs/architecture.md) 和 [docs/contracts.md](docs/contracts.md)。所有编辑都必须经过命令层，界面没有私有的修改途径。
 - 检查：`npm run typecheck`、`npm test`；浏览器测试 `npm run test:e2e`，可用 `-- <路径>` 只跑一部分。
+- 改了给 Agent 的说明、工具或剪辑库（`packages/`）之后，建议用户在网页的「Agent 评测」里拿新旧版本跑同样的题。它会启动用户自己的 `claude` 或 `codex` 并消耗额度，没有用户同意不要替他开始。设计见 [docs/decisions/0002-agent-arena.md](docs/decisions/0002-agent-arena.md)，内置题目在 `apps/web/src/arena/cases/tasks.ts`。

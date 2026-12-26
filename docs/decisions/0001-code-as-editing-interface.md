@@ -40,7 +40,7 @@
 
 ## 对比结果
 
-2026-12-24，Claude Code 2.1.355，模型 claude-sonnet-5-6，真实 Chrome 网页，MCP 接入，每题每种方式 3 次，结果由程序核对。题目与核对规则见 `tests/bench/tasks.ts`，用 `tests/bench/run.mjs` 可以重跑（会消耗模型额度）。
+2026-12-24，Claude Code 2.1.355，模型 claude-sonnet-5-6，真实 Chrome 网页，MCP 接入，每题每种方式 3 次，结果由程序核对。题目与核对规则见 `apps/web/src/arena/cases/tasks.ts`（之后换成了有真实配音的素材），用 `tests/bench/run.mjs` 可以重跑（会消耗模型额度）。
 
 每格为「工具调用 → 写脚本」，除正确次数外都是平均值：
 

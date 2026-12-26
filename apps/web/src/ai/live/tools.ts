@@ -1,5 +1,6 @@
 import { diffDrafts, findClip, formatSeconds, sequenceDuration, type Canvas, type Draft, type HistoryEntry, type RawCall, type RunResult } from '@opencut/core';
 import { FREE_TOOLS, taskIdOf, type LiveCall, type LiveReply } from '../../../../../packages/cli/src/live/protocol.ts';
+import { embed } from '@/app/embed.ts';
 import { importFiles } from '@/app/import.ts';
 import { openDrafts } from '@/app/ownership.ts';
 import { createProject, openProject, saveNow } from '@/app/projects.ts';
@@ -7,6 +8,8 @@ import { seekTimeline } from '@/app/seek.ts';
 import { services } from '@/app/services.ts';
 import { settleEdits } from '@/graphics/edits.ts';
 import { cancelPreview, editor, editorStore, headTime, selectClips } from '@/store';
+import { arenaBusy } from '@/arena/pool.ts';
+import { isArenaDraft } from '@/arena/types.ts';
 import { DEFAULT_EXPORT, formatBytes, planExport } from '@/workspace/lib/export-plan.ts';
 import { situation } from '../assistant/store.ts';
 import { runTool, smartToolSpecs, toolTitle } from '../assistant/tools.ts';
@@ -59,10 +62,13 @@ function stale(session: string): Outcome | null {
 const present = (): Outcome => ({ ...ok(`草稿「${editor.draft.name}」，编号 ${editor.draft.id}。之后的操作只作用于这份草稿（命令行请都加上 --draft ${editor.draft.id}）\n${situation(editor.draft)}`), bind: editor.draft.id });
 
 async function execute({ session, tool, args, files, draft: locked }: LiveCall, activity: number, signal: AbortSignal): Promise<Outcome> {
-  const { projectId, sequenceId } = editorStore.getState();
+  const { projectId, sequenceId } = editorStore.getState(), contest = locked !== null && isArenaDraft(locked);
+  // 本机服务已经挡住；这里再核对，正在比赛的草稿只接受它的选手
+  if (embed && !contest) return fail('正在进行 Agent 评测，不能修改选手的草稿');
+  if ((tool === 'create_draft' || (tool === 'open_draft' && args.draftId !== projectId)) && (contest || arenaBusy())) return fail('正在进行 Agent 评测，不能换草稿', '只操作指定的那份草稿；没有指定时，请用户等评测结束');
   if (FREE_TOOLS.includes(tool)) switch (tool) {
     case 'list_smart_tools': return ok(smartToolSpecs());
-    case 'list_browser_drafts': return ok((await services().projects.list()).map((p) => ({ draftId: p.id, name: p.name, duration: formatSeconds(p.durationMs), size: `${p.width}x${p.height}`, updatedAt: new Date(p.updatedAtMs).toLocaleString(), ...(p.id === projectId ? { open: true } : {}) })));
+    case 'list_browser_drafts': return contest ? fail('正在进行 Agent 评测，看不到其他草稿', '只操作指定的那份草稿') : ok((await services().projects.list()).map((p) => ({ draftId: p.id, name: p.name, duration: formatSeconds(p.durationMs), size: `${p.width}x${p.height}`, updatedAt: new Date(p.updatedAtMs).toLocaleString(), ...(p.id === projectId ? { open: true } : {}) })));
     case 'open_draft': {
       const id = String(args.draftId ?? '');
       // 刚关掉的窗口要过一会儿才释放草稿
@@ -79,7 +85,7 @@ async function execute({ session, tool, args, files, draft: locked }: LiveCall, 
     return present();
   }
   if (!projectId) return fail('网页停在首页，没有打开草稿', '用 list_browser_drafts 和 open_draft 打开已有的草稿，或用 create_draft 新建');
-// 本机服务已经按草稿选过窗口；这里再核对，防止用户恰好在途中切换
+  // 本机服务已经按草稿选过窗口；这里再核对，防止用户恰好在途中切换
   if (locked && locked !== projectId) return fail('没有执行：用户刚刚离开了你要操作的草稿', '停下来告诉用户，请他打开这份草稿。不要改别的草稿');
 
   let historyId: number | null = null;

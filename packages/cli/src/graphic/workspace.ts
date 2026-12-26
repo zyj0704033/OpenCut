@@ -91,7 +91,9 @@ export async function trust(files: Files, workspace = workspaceDir()): Promise<v
 export type GraphicSettings = Partial<Omit<Graphic, 'files' | 'engine' | 'engineVersion'>> & { name?: string };
 export interface Project { name: string; dir: string; files: Files; settings: GraphicSettings; /** 来自草稿、用户还没有确认过的代码 */ foreign: boolean; ignored: string[] }
 const SOURCE = /\.(tsx|ts|css|json|svg)$/, FOREIGN = '.untrusted', NAME = /^[\p{L}\p{N}][\p{L}\p{N} _-]{0,59}$/u;
-export const projectsDir = (workspace = workspaceDir()): string => join(workspace, 'projects');
+/** Agent 评测时每位选手各用一个文件夹（OPENCUT_GRAPHIC_PROJECTS），不会互相覆盖，也看不到对方和用户以前写的 */
+export const projectsDir = (workspace = workspaceDir()): string => join(workspace, process.env.OPENCUT_GRAPHIC_PROJECTS || 'projects');
+export const contestProjects = (draftId: string): string => `contest/${draftId}`;
 const within = (root: string, path: string): boolean => { const r = relative(root, path); return r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r); };
 
 /** 项目名或它的路径 → 项目目录。必须正好是 projects 下的一个文件夹 */

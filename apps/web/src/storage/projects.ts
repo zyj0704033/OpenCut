@@ -1,5 +1,6 @@
 import { MAX_NAME, parseDraft, sequenceDuration, type Draft } from '@opencut/core';
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { isArenaDraft } from '@/arena/types.ts';
 import type { ProjectMeta, ProjectStore } from '@/contracts';
 import { openDrafts } from '@/app/ownership.ts';
 import type { OpfsAssetFiles } from './files.ts';
@@ -20,9 +21,11 @@ export class IdbProjectStore implements ProjectStore {
     this.db ??= openDB<Schema>('opencut', 1, { upgrade(db) { db.createObjectStore('drafts'); db.createObjectStore('metas'); } });
     return this.db;
   }
+  /** 评测用的草稿存在同一处（素材回收因此照常计入），但不算用户的草稿 */
   async list(): Promise<ProjectMeta[]> {
-    return (await (await this.open()).getAll('metas')).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+    return (await (await this.open()).getAll('metas')).filter((m) => !isArenaDraft(m.id)).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
   }
+  async ids(): Promise<string[]> { return (await this.open()).getAllKeys('metas'); }
   async load(id: string): Promise<Draft | null> {
     const raw = await (await this.open()).get('drafts', id);
     return raw ? parseDraft(raw) : null;

@@ -1,5 +1,5 @@
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { defineConfig } from '@playwright/test';
 import { launchOptions } from './support/chrome.ts';
 
@@ -24,6 +24,8 @@ export default defineConfig({
   reporter: [['list']],
   use: { baseURL: url, viewport: { width: 1440, height: 900 }, launchOptions, locale: 'zh-CN', screenshot: 'only-on-failure', acceptDownloads: true },
   ...(process.env.E2E_URL ? {} : {
-    webServer: { command: `npx vite build --outDir ${outDir}/dist --emptyOutDir --logLevel warn && node ${join(root, 'tests/support/serve.mjs')} ${outDir}/dist ${port}`, cwd: join(root, 'apps/web'), url, timeout: 120_000, reuseExistingServer: false },
+    webServer: { command: `npx vite build --outDir ${outDir}/dist --emptyOutDir --logLevel warn && node ${join(root, 'tests/support/serve.mjs')} ${outDir}/dist ${port}`, cwd: join(root, 'apps/web'), url, timeout: 120_000, reuseExistingServer: false,
+      // 评测会启动 claude 与 codex：换成假的，测试绝不花真实的模型额度
+      env: { PATH: `${join(root, 'tests/support/agents')}${delimiter}${process.env.PATH}` } },
   }),
 });

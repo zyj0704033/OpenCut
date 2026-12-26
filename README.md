@@ -128,6 +128,14 @@ codex mcp add opencut -- node "<OpenCut 目录>/packages/cli/src/main.ts" mcp   
 
 制作和修改动效要用到第三方软件 [Remotion](https://www.remotion.dev)，需要你自己装一次（约 230 MB），Agent 会给出命令并先问你。个人和 3 人以内的公司可以免费用，更大的公司需要购买授权，请以它的[授权说明](https://www.remotion.dev/docs/license)为准。
 
+**比比谁剪得好**：换了 Agent、换了模型，或者 OpenCut 更新之后，是不是真的更好？点首页右上角的「Agent 评测」，或「AI 助手 → 评测」：
+
+1. 选题目。有 12 道现成的，也可以把你正在剪的草稿存成题目。
+2. 选两位以上的选手，例如 Claude Code 和 Codex、两种模型，或 OpenCut 的新旧两个版本。以前跑过的题，只选新版本就行，会自动和旧成绩并排。
+3. 点「开始对比」。它们各剪一份副本，你的草稿不会被改动。剪完并排播放，先投票再揭晓谁是谁。
+
+用时、费用和对错都记在成绩单里，以后改版再跑同样的题，就能看出哪里变好、哪里退步。运行的是你电脑上的 Claude Code 或 Codex，会消耗你自己的额度，开始前会写明要跑几次。
+
 **不打开网页**：命令行也能直接编辑草稿文件，适合写脚本批量处理。改完把 `tips.json` 拖进首页就能播放、修改和导出：
 
 ```bash
@@ -219,6 +227,7 @@ npm run test:e2e   # 在真实 Chrome 里跑，约 40 分钟
 | `apps/web/src/timeline`、`workspace` | 时间线、播放器、属性面板、首页 |
 | `apps/web/src/content` | 文字、贴纸、配乐和模板 |
 | `apps/web/src/ai` | AI 助手与智能工具 |
+| `apps/web/src/arena` | Agent 对比评测 |
 
 各模块的接口约定见[模块契约](docs/contracts.md)。这是业余时间维护的项目，欢迎提 issue 和 PR，但不保证每个需求都会做。反馈问题时请附上 Chrome 版本、操作步骤，以及控制台（<kbd>⌥⌘J</kbd> / <kbd>Ctrl+Shift+J</kbd>）里的红色报错。
 

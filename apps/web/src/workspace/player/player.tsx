@@ -2,6 +2,7 @@ import { formatTimecode, type Asset } from '@opencut/core';
 import { ArrowRightToLine, ArrowLeftToLine, Camera, Check, Eye, Maximize, Minimize, Pause, Play, Plus, Settings2, StepBack, StepForward, Volume1, Volume2, VolumeX, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { dragStore, insertCalls, insertItems, presentText } from '@/app/insert.ts';
+import { embed } from '@/app/embed.ts';
 import { importFiles } from '@/app/import.ts';
 import { actionsFor } from '@/app/registry.ts';
 import { services } from '@/app/services.ts';
@@ -216,13 +217,13 @@ export function Player() {
   const zoomText = zoom === null ? '适应' : `${Math.round(zoom * 100)}%`;
   return (
     <div className={css.player} data-fullscreen={fullscreen || undefined} data-idle={idle || undefined}>
-      <div className={css.header}>
+      {!embed && <div className={css.header}>
         {asset ? <><span className={css.source}>素材预览</span><span className={css.sourceName} title={asset.name}>{asset.name}</span><IconButton size="s" icon={X} label="返回时间线画面" onClick={() => setMonitor({ kind: 'timeline' })} /></> : <span>播放器</span>}
         <span className={css.spacer} />
         <IconButton size="s" icon={Eye} label="按住对比原图（不含滤镜、特效、调色）" onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); compare(true); }} onPointerUp={() => compare(false)} onPointerCancel={() => compare(false)} />
         <IconButton size="s" icon={Camera} label="导出静帧画面" disabled={!durationMs || monitor.kind === 'asset'} onClick={() => void saveFrame()} />
         <MenuButton placement="bottom-end" items={() => actionItems(actionsFor('playerMenu'))}>{({ ref, toggle }) => <span ref={ref as React.RefObject<never>}><IconButton size="s" icon={Settings2} label="预览设置" onClick={toggle} /></span>}</MenuButton>
-      </div>
+      </div>}
       <div ref={stage} className={css.stage} data-dropping={dropping || undefined} onPointerDown={panWithMiddle}
         onDragOver={(e) => { e.preventDefault(); setDropping(true); }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false); }} onDrop={onDrop}>
         <div ref={host} className={css.canvas} style={{ left: origin.x, top: origin.y, width, height }} />
@@ -230,14 +231,14 @@ export function Player() {
         {safe && !fullscreen && <div className={css.safe} style={{ left: origin.x, top: origin.y, width, height }}><i /><i /></div>}
         {area.width > 0 && !fullscreen && <div style={scrubbing && !targeting ? { visibility: 'hidden' } : undefined}><CanvasOverlay origin={origin} scale={scale} area={area} /></div>}
         {fullscreen && <div className={css.fullHit} onClick={() => controller().toggle()} onDoubleClick={toggleFullscreen} />}
-        {empty && !dropping && !fullscreen && <Guide />}
+        {empty && !embed && !dropping && !fullscreen && <Guide />}
         {!asset && !fullscreen && <RecorderHost />}
         {!asset && <StillBadge />}
         {dropping && <div className={css.hint} data-drop>松开添加到时间线</div>}
         {playing && buffering && <span className={css.buffering}><Spinner /></span>}
       </div>
       {asset && <AssetBar asset={asset} fps={canvas.fps} />}
-      <div className={css.controls}>
+      {!embed && <div className={css.controls}>
         <div className={css.time}><CurrentTime fps={canvas.fps} /><i>/</i><span data-testid="total-time">{formatTimecode(durationMs, canvas.fps)}</span></div>
         <div className={css.transport}>
           <IconButton icon={StepBack} label="上一帧" keys="←" onClick={() => controller().step(-1)} />
@@ -251,7 +252,7 @@ export function Player() {
           {!fullscreen && <TextMenu label="画布比例" text={canvas.ratio === 'original' ? '比例' : RATIO_LABELS[canvas.ratio]} items={() => RATIO_LIST.map((r): MenuItem => ({ label: RATIO_HINTS[r] ? `${RATIO_LABELS[r]}  ${RATIO_HINTS[r]}` : RATIO_LABELS[r], checked: r === canvas.ratio, onSelect: () => void applyRatio(r) }))} />}
           <IconButton icon={fullscreen ? Minimize : Maximize} label={fullscreen ? '退出全屏' : '全屏预览'} onClick={toggleFullscreen} />
         </div>
-      </div>
+      </div>}
     </div>
   );
 }

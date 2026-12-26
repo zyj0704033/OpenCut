@@ -101,7 +101,7 @@ function realPath(path: string): string {
   return parent === path ? path : join(realPath(parent), basename(path));
 }
 
-export function createServer(root: string, options: { port?: number; mode?: EditMode } = {}): Server {
+export function createServer(root: string, options: { port?: number; mode?: EditMode; /** 一开始就锁定这份草稿 */ draft?: string } = {}): Server {
   const { mode = 'code', ...connection } = options, base = resolve(root), live = createLiveClient({ agent: () => server.getClientVersion()?.name ?? 'agent', ...connection });
   /** 只允许访问工作目录内的草稿 */
   const locate = (file: unknown): string => {
@@ -169,7 +169,7 @@ async function findDrafts(root: string): Promise<{ file: string; name: string; d
   return out;
 }
 
-export async function serveStdio(root: string, options: { port?: number; mode?: EditMode } = {}): Promise<void> {
+export async function serveStdio(root: string, options: { port?: number; mode?: EditMode; draft?: string } = {}): Promise<void> {
   const server = createServer(root, options);
   await server.connect(new StdioServerTransport());
 }

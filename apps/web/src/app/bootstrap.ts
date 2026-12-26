@@ -1,4 +1,5 @@
 import { register as registerAi, createFaceProvider, createMatteProvider, createObjectTracker } from '@/ai';
+import { register as registerArena } from '@/arena';
 import { register as registerContent, createContentRenderer, resolveResource } from '@/content';
 import { createMediaEngine } from '@/engine/media';
 import { createRenderEngine, onRenderProblem } from '@/engine/render';
@@ -12,6 +13,7 @@ import type { AppServices } from '@/contracts';
 import { appActions } from './actions.ts';
 import { automation } from './automation.ts';
 import { installAutosave, openFromLocation } from './projects.ts';
+import { embed } from './embed.ts';
 import { registry } from './registry.ts';
 import { setServices } from './services.ts';
 import { installShortcuts } from './shortcuts.ts';
@@ -31,10 +33,10 @@ export async function bootstrap(): Promise<void> {
   setServices(services);
 
   registry.actions(appActions);
-  for (const register of [registerWorkspace, registerContent, registerTimeline, registerAi, registerGraphics]) register(registry);
+  for (const register of [registerWorkspace, registerContent, registerTimeline, registerAi, registerGraphics, registerArena]) register(registry);
 
   window.opencut = automation;
-  installShortcuts();
+  if (!embed) installShortcuts();
   installAutosave();
   window.addEventListener('popstate', () => void openFromLocation());
   void navigator.storage.persist?.();
