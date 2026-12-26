@@ -14,7 +14,8 @@
     "accent": "#FFB52E",
     "ink": "#FFF4E2",
     "shade": 0,
-    "side": "right"
+    "side": "right",
+    "level": "auto"
   },
   "params": [
     {"key": "title", "label": "标题", "type": "text"},

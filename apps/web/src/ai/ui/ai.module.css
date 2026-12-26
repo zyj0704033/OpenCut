@@ -261,5 +261,8 @@
 .guide h3 { margin: 8px 0 0; font-size: inherit; font-weight: 600; }
 .guide h4 { margin: 4px 0 0; font-size: var(--font-xs); font-weight: 400; color: var(--text-3); }
 .guide p { margin: 0; color: var(--text-2); line-height: 1.6; }
+.ideas { display: flex; flex-direction: column; gap: 6px; }
+.ideas > button { padding: 8px 10px; border-radius: var(--radius-m); background: var(--bg-raised); color: var(--text-1); text-align: left; line-height: 1.5; }
+.ideas > button:hover { background: var(--bg-control); }
 .copyBox { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; padding: 10px; border-radius: var(--radius-m); background: var(--bg-raised); }
 .copyBox code { align-self: stretch; font-size: var(--font-xs); line-height: 1.6; color: var(--text-2); overflow-wrap: anywhere; user-select: text; }

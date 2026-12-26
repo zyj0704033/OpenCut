@@ -43,7 +43,9 @@ export default function Mark({ text, hitMs, accent }: { text: string; hitMs: num
 - 逐词出现：词和时刻放进 `table`，第一个词的时刻另设一个 `time` 参数，用 `retime` 平移。口播剪过后只有 `time` 参数能重新对齐，表里的不能。
 - 出现得最自然的方式往往是遮罩：外层 `overflow: hidden`，内层平移；或 `clipPath: inset()` 从一侧划开。
 - 线用 `<Draw d to from />`：`to` 推进是长出来，`from` 推进是从尾部收走。
-- 跟随物体：`tracks[].points` 填进 `table` 参数（列 ms x y w h），`trackAt(smoothTrack(points), clock.ms, stage)` 得到像素位置。圈跟着走，文字停在原处。
+- 跟随物体：`tracks[].points` 直接放进 `props`，不必开放成参数（没人会手改几十行坐标），`trackAt(smoothTrack(points), clock.ms, stage)` 得到像素位置。圈跟着走，文字停在原处。
+- 从物体后面出来：把背后那一层用 `maskImage` 的 `radial-gradient` 挖掉物体的轮廓，前面的一层照常画，见 `orbit-words`。
+- 立体：CSS 的 `perspective` 加 `preserve-3d` 适合少量文字；有镜头运动、遮挡和影子时自己算投影，见 `pull-back`。镜头推拉按倍数过渡（对 log 插值），速度才均匀。
 - 大面积模糊、混合模式、几百个带阴影的元素会让渲染很慢。`mixBlendMode` 只作用于动效内部，不会与视频混合。
 - 改代码后，把 `props` 里新增的值也补进 `graphic.json`。
 

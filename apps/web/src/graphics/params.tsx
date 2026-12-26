@@ -1,5 +1,5 @@
 import { clipToSourceTime, formatSeconds, graphicDefault, sourceToClipTime, speechAnchor, type Clip, type Graphic, type GraphicParam, type GraphicTiming, type GraphicValue } from '@opencut/core';
-import { MapPin, Plus, Trash2 } from 'lucide-react';
+import { ChevronRight, MapPin, Plus, Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { seekTimeline } from '@/app/seek.ts';
 import { editor, editorStore, headTime } from '@/store';
@@ -11,7 +11,8 @@ import css from './graphics.module.css';
 
 type VideoClip = Extract<Clip, { type: 'video' }>;
 type Cells = Record<string, string | number>;
-const MAX_ROWS = 100;
+/** 超过这么多行时先收起，别把后面的参数挤到很远 */
+const MAX_ROWS = 100, LONG = 8;
 
 /** 按参数定义生成控件。改动先记下，停手后更新画面 */
 export function GraphicParams({ clips, graphic, timings }: { clips: readonly Clip[]; graphic: Graphic; timings: readonly GraphicTiming[] }) {
@@ -83,14 +84,16 @@ function TimeRow({ param: p, graphic, clips, value, timing }: { param: GraphicPa
 
 /** 数据表：逐格修改，可增删行 */
 function Table({ param: p, rows, onChange }: { param: GraphicParam; rows: readonly Cells[]; onChange(v: GraphicValue, hold?: boolean): void }) {
-  const columns = p.columns ?? [], [focus, setFocus] = useState(-1);
+  const columns = p.columns ?? [], [focus, setFocus] = useState(-1), [open, setOpen] = useState(rows.length <= LONG);
   const blank = (): Cells => Object.fromEntries(columns.map((c) => [c.key, c.type === 'number' ? 0 : c.type === 'color' ? String(rows.at(-1)?.[c.key] ?? '#2fd6c3') : '']));
   const cell = (row: number, key: string, v: string | number, hold = false) => onChange(rows.map((r, i) => (i === row ? { ...r, [key]: v } : r)), hold);
   const grid = { gridTemplateColumns: `${columns.map((c) => (c.type === 'color' ? '40px' : c.type === 'number' ? 'minmax(56px, 1fr)' : 'minmax(72px, 2fr)')).join(' ')} 22px` };
   return (
     <div className={css.table} role="group" aria-label={p.label}>
-      <header><span>{p.label}</span><span className={shared.note}>{rows.length} 行</span></header>
-      <div className={css.sheet}>
+      {rows.length > LONG
+        ? <button type="button" className={css.fold} aria-expanded={open} data-open={open || undefined} onClick={() => setOpen(!open)}><ChevronRight size={13} /><span>{p.label}</span><span className={shared.note}>{rows.length} 行</span></button>
+        : <header><span>{p.label}</span><span className={shared.note}>{rows.length} 行</span></header>}
+      {(open || rows.length <= LONG) && <><div className={css.sheet}>
         {rows.length > 0 && <div className={css.line} data-head style={grid}>{columns.map((c) => <span key={c.key} title={c.label}>{c.label}</span>)}<i /></div>}
         {rows.map((r, i) => (
           <div key={i} className={css.line} style={grid} data-new={focus === i || undefined}>
@@ -104,7 +107,7 @@ function Table({ param: p, rows, onChange }: { param: GraphicParam; rows: readon
           </div>
         ))}
       </div>
-      <Button size="s" icon={Plus} disabled={rows.length >= MAX_ROWS} onClick={() => { setFocus(rows.length); onChange([...rows, blank()]); }}>添加一行</Button>
+      <Button size="s" icon={Plus} disabled={rows.length >= MAX_ROWS} onClick={() => { setFocus(rows.length); onChange([...rows, blank()]); setOpen(true); }}>添加一行</Button></>}
     </div>
   );
 }

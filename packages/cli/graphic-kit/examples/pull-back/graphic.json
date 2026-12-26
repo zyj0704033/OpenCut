@@ -1,0 +1,21 @@
+{
+  "title": "一路拉远（有纵深的场景）",
+  "width": 1920, "height": 1080, "fps": 30, "durationMs": 9500,
+  "props": {
+    "rows": [
+      { "label": "人", "size": 1.7, "text": "1.7 米", "ms": 300 },
+      { "label": "长颈鹿", "size": 5.5, "text": "5.5 米", "ms": 2000 },
+      { "label": "埃菲尔铁塔", "size": 330, "text": "330 米", "ms": 4000 },
+      { "label": "珠穆朗玛峰", "size": 8849, "text": "8,849 米", "ms": 6200 }
+    ],
+    "sky": "#1B2440", "glow": "#F2A65A", "stone": "#EADFCB", "accent": "#FF6A3D", "ink": "#FFF7EA"
+  },
+  "params": [
+    { "key": "rows", "label": "从小到大", "type": "table", "columns": [{ "key": "label", "label": "名称", "type": "text" }, { "key": "size", "label": "大小", "type": "number" }, { "key": "text", "label": "写成", "type": "text" }, { "key": "ms", "label": "说到（毫秒）", "type": "number" }] },
+    { "key": "sky", "label": "天空", "type": "color" },
+    { "key": "glow", "label": "天边", "type": "color" },
+    { "key": "stone", "label": "石块", "type": "color" },
+    { "key": "accent", "label": "正在说的", "type": "color" },
+    { "key": "ink", "label": "文字颜色", "type": "color" }
+  ]
+}

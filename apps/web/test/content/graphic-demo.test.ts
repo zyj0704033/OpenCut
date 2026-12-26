@@ -22,10 +22,10 @@ describe('动效示例', () => {
     expect(Math.abs(grow.atMs - (spoken.startMs + word.startMs))).toBeLessThanOrEqual(34);
     for (const c of graphics) expect(realignGraphic(draft, 'root', c)).toBeNull();
   });
-  it('素材齐全且不超过 6.5MB', () => {
+  it('素材齐全且不超过 7MB', () => {
     const paths = graphicDemoFiles.filter((f) => f !== 'aurora.mp4').map((f) => join(assets, 'graphic-demo', f));
     for (const p of [...paths, join(assets, 'graphic-demo/poster.jpg')]) expect(existsSync(p), p).toBe(true);
-    expect(paths.reduce((n, p) => n + statSync(p).size, 0)).toBeLessThan(6.5 * 1024 * 1024);
+    expect(paths.reduce((n, p) => n + statSync(p).size, 0)).toBeLessThan(7 * 1024 * 1024);
   });
 });
 

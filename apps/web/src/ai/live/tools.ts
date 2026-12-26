@@ -5,6 +5,7 @@ import { openDrafts } from '@/app/ownership.ts';
 import { createProject, openProject, saveNow } from '@/app/projects.ts';
 import { seekTimeline } from '@/app/seek.ts';
 import { services } from '@/app/services.ts';
+import { settleEdits } from '@/graphics/edits.ts';
 import { cancelPreview, editor, editorStore, headTime, selectClips } from '@/store';
 import { DEFAULT_EXPORT, formatBytes, planExport } from '@/workspace/lib/export-plan.ts';
 import { situation } from '../assistant/store.ts';
@@ -153,6 +154,8 @@ async function execute({ session, tool, args, files, draft: locked }: LiveCall, 
 }
 
 async function exportVideo(args: Record<string, unknown>, fileId: string, signal: AbortSignal): Promise<Outcome> {
+  // 用户刚改过动效参数时，等画面更新完，成片才是他想要的样子
+  await settleEdits(signal);
   const { draft } = editor, total = sequenceDuration(draft), format = /\.(\w+)$/.exec(String(args.path))![1]!.toLowerCase();
   if (!total) return fail('时间线上还没有内容');
   const { exporter } = services().media, capabilities = await exporter.getCapabilities();

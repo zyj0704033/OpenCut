@@ -30,7 +30,10 @@ export interface EditorState {
   clipboard: Clipboard | null;
   history: { entries: readonly HistoryEntry[]; position: number };
   saveState: 'saved' | 'saving' | 'error';
+  /** 还没写入草稿的改动（动效重新渲染后才生效）：撤销先放弃它们，不越过它们去撤更早的操作 */
+  held: { undo?: HeldStep; redo?: HeldStep };
 }
+interface HeldStep { label: string; run(): void }
 
 /** 当前草稿会话。换草稿时调用 openDraft，实例保持不变。 */
 export const editor = new DraftEditor(createDraft({ id: 'draft_empty' }));
@@ -38,7 +41,7 @@ export const editor = new DraftEditor(createDraft({ id: 'draft_empty' }));
 export const editorStore = create<EditorState>(() => ({
   projectId: null, draft: editor.draft, committed: editor.draft, previewing: false, sequenceId: ROOT, sequencePath: [ROOT],
   selectedClipIds: [], selectedTransition: null, selectedKeyframes: [], monitor: TIMELINE, clipboard: null,
-  history: editor.history, saveState: 'saved',
+  history: editor.history, saveState: 'saved', held: {},
 }));
 export const useEditor = editorStore;
 const get = editorStore.getState, set = editorStore.setState;
@@ -122,8 +125,11 @@ export function cancelPreview(): void {
   set({ draft: editor.draft, previewing: false });
 }
 /** 正在看还没应用的方案或预览时，第一次撤销只是放弃它，不会连带撤掉用户自己的上一步 */
-export function undo(): void { if (get().previewing) cancelPreview(); else editor.undo(); }
-export function redo(): void { if (get().previewing) cancelPreview(); else editor.redo(); }
+export function undo(): void { const { previewing, held } = get(); if (previewing) cancelPreview(); else if (held.undo) held.undo.run(); else editor.undo(); }
+export function redo(): void { const { previewing, held } = get(); if (previewing) cancelPreview(); else if (held.redo) held.redo.run(); else editor.redo(); }
+/** 下一步撤销、恢复的是什么；没有可撤的为 null */
+export const undoLabel = ({ held } = get()): string | null => held.undo?.label ?? (editor.canUndo ? editor.history.entries[editor.history.position - 1]!.label : null);
+export const redoLabel = ({ held } = get()): string | null => held.redo?.label ?? (editor.canRedo ? editor.history.entries[editor.history.position]!.label : null);
 
 // ---------- 选择与导航 ----------
 

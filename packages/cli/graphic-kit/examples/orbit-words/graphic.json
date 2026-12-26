@@ -1,0 +1,23 @@
+{
+  "title": "环绕的字（与画面互动）",
+  "width": 1920, "height": 1080, "fps": 30, "durationMs": 5000,
+  "props": {
+    "track": [{ "ms": 0, "x": 0.44, "y": 0.52, "w": 0.2, "h": 0.36 }, { "ms": 1600, "x": 0.48, "y": 0.5, "w": 0.205, "h": 0.365 }, { "ms": 3300, "x": 0.53, "y": 0.5, "w": 0.21, "h": 0.375 }, { "ms": 5000, "x": 0.56, "y": 0.51, "w": 0.215, "h": 0.385 }],
+    "word": "主角", "text": "绕着它走一圈的一句话",
+    "showAtMs": 200, "wordAtMs": 1200,
+    "radius": 1.45, "tilt": 16, "roll": -8, "turn": 26, "outline": 1,
+    "accent": "#FFD23F", "ink": "#FFFFFF"
+  },
+  "params": [
+    { "key": "word", "label": "身后的大字", "type": "text" },
+    { "key": "text", "label": "环绕的话", "type": "text" },
+    { "key": "showAtMs", "label": "字环出现", "type": "time" },
+    { "key": "wordAtMs", "label": "大字升起", "type": "time" },
+    { "key": "radius", "label": "字环大小", "type": "number", "min": 1.1, "max": 2.6, "step": 0.05, "unit": "倍" },
+    { "key": "tilt", "label": "倾斜", "type": "number", "min": 4, "max": 45, "step": 1, "unit": "°" },
+    { "key": "turn", "label": "转动快慢", "type": "number", "min": -90, "max": 90, "step": 2 },
+    { "key": "outline", "label": "遮挡范围", "type": "number", "min": 0.6, "max": 1.4, "step": 0.02, "unit": "倍" },
+    { "key": "accent", "label": "字环颜色", "type": "color" },
+    { "key": "ink", "label": "大字颜色", "type": "color" }
+  ]
+}

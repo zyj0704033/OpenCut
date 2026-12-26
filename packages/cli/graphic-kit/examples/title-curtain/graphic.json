@@ -3,7 +3,7 @@
   "width": 1920, "height": 1080, "fps": 30, "durationMs": 4600,
   "props": { "title": "山里的一天", "sub": "清晨五点，雾还没散", "mark": "01", "showAtMs": 100, "accent": "#FFD9A0", "ink": "#FFFFFF", "shade": 0.35, "align": "left" },
   "params": [
-    { "key": "title", "label": "标题（用 / 分行）", "type": "text" },
+    { "key": "title", "label": "标题", "type": "text" },
     { "key": "sub", "label": "副标题", "type": "text" },
     { "key": "mark", "label": "编号", "type": "text" },
     { "key": "showAtMs", "label": "出现", "type": "time" },

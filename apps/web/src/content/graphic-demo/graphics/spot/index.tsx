@@ -1,5 +1,6 @@
+import { useLayoutEffect, useRef } from 'react';
 import { AbsoluteFill } from 'remotion';
-import { Canvas, Draw, Shade, bounds, clamp, ease, edge, font, lerp, place, smoothTrack, trackAt, useClock, useFit, useStage, type TrackPoint } from '@opencut/kit';
+import { Canvas, Draw, Shade, bounds, clamp, ease, edge, font, lerp, measure, place, smoothTrack, trackAt, useClock, useFit, useStage, type TrackPoint } from '@opencut/kit';
 
 const TEXT = font('noto-sans-sc');
 
@@ -14,21 +15,40 @@ interface Props {
 /** 圆上的一段弧，角度从正右方顺时针 */
 const arc = (x: number, y: number, r: number, from: number, sweep: number) => { const p = (a: number) => `${(x + Math.cos(a) * r).toFixed(2)} ${(y + Math.sin(a) * r).toFixed(2)}`; return `M${p(from)}A${r.toFixed(2)} ${r.toFixed(2)} 0 ${sweep > Math.PI ? 1 : 0} 1 ${p(from + sweep)}`; };
 
-/** 按真实比例画的地球：海、陆地、云和背光面 */
-function Earth({ x, y, r, turn, glow }: { x: number; y: number; r: number; turn: number; glow: number }) {
-  const land = ['M-.62-.52C-.4-.74-.1-.7-.06-.5S-.26-.3-.2-.12-.4.02-.5-.1-.76-.3-.62-.52Z', 'M-.22.12C-.02.04.12.2.06.4S-.06.8-.16.74-.3.24-.22.12Z', 'M.3-.6C.6-.74.96-.5.9-.2S.66.1.5-.04.12-.42.3-.6Z', 'M.5.3C.66.2.84.32.76.5S.42.5.5.3Z'];
-  return (
-    <g transform={`translate(${x} ${y}) scale(${r})`}>
-      <circle r={1 + 0.16 * glow} fill="none" stroke="#D8F3FF" strokeWidth={0.09} opacity={glow} />
-      <clipPath id="earth"><circle r={1} /></clipPath>
-      <g clipPath="url(#earth)">
-        <rect x={-1} y={-1} width={2} height={2} fill="#1F6FE0" />
-        <g transform={`translate(${turn} 0)`} fill="#5FBF6A">{land.map((d) => <path key={d} d={d} />)}</g>
-        <path d="M-1-.2C-.5-.42-.1-.1.4-.28S.9-.2 1-.1M-1 .5C-.6.36-.2.62.2.5S.8.62 1 .52" stroke="#fff" strokeWidth={0.13} strokeLinecap="round" fill="none" opacity={0.85} />
-        <circle cx={-0.45} cy={0.35} r={1.25} fill="none" stroke="#04122E" strokeWidth={0.7} opacity={0.45} />
-      </g>
-    </g>
-  );
+const mixed = (a: readonly number[], b: readonly number[], t: number) => a.map((v, i) => lerp(v, b[i]!, t));
+const step = (a: number, b: number, v: number) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
+const cell = (x: number, y: number, z: number) => { const v = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return v - Math.floor(v); };
+/** 三维的平滑噪声，几层叠加出海岸线和云 */
+function cloud(x: number, y: number, z: number, layers: number): number {
+  let sum = 0, size = 0.5, all = 0;
+  for (let k = 0; k < layers; k++) {
+    const i = Math.floor(x), j = Math.floor(y), l = Math.floor(z), u = step(0, 1, x - i), v = step(0, 1, y - j), w = step(0, 1, z - l);
+    const plane = (q: number) => lerp(lerp(cell(i, j, q), cell(i + 1, j, q), u), lerp(cell(i, j + 1, q), cell(i + 1, j + 1, q), u), v);
+    sum += size * lerp(plane(l), plane(l + 1), w); all += size; size /= 2; x = x * 2.03 + 7; y = y * 2.03 + 3; z = z * 2.03 + 11;
+  }
+  return sum / all;
+}
+const DOTS = 200, WIDE = 1.16;
+/** 按真实比例画的地球：逐点算出海陆、云层、背光面，边上一层很淡的大气 */
+function Earth({ x, y, r, turn }: { x: number; y: number; r: number; turn: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const g = ref.current!.getContext('2d')!, image = g.createImageData(DOTS, DOTS), cos = Math.cos(turn), sin = Math.sin(turn);
+    for (let i = 0; i < DOTS * DOTS; i++) {
+      const px = (((i % DOTS) + 0.5) / DOTS * 2 - 1) * WIDE, py = -((Math.floor(i / DOTS) + 0.5) / DOTS * 2 - 1) * WIDE, d = Math.hypot(px, py), light = px * -0.5 + py * 0.52;
+      const put = (c: readonly number[], a: number) => { for (let k = 0; k < 3; k++) image.data[i * 4 + k] = 255 * clamp(c[k]!) ** (1 / 2.2); image.data[i * 4 + 3] = 255 * clamp(a); };
+      if (d > 1) { put([0.25, 0.5, 1], 0.5 * Math.exp(-(d - 1) * 26) * step(-0.5, 0.7, light)); continue; }
+      const pz = Math.sqrt(1 - d * d), sx = px * cos + pz * sin, sz = pz * cos - px * sin, ground = cloud(sx * 1.7 + 5.2, py * 1.7 + 1.4, sz * 1.7 + 8.1, 5), sky = cloud(sx * 2.6 + ground * 1.2 + 31, py * 4.6 + 9, sz * 2.6 + 4, 5);
+      const land = step(0.51, 0.535, ground), dry = step(0.35, 0.6, cloud(sx * 3 + 40, py * 3, sz * 3, 3)), shore = step(0.44, 0.52, ground);
+      let c = mixed(mixed([0.008, 0.035, 0.12], [0.02, 0.12, 0.24], shore), mixed([0.05, 0.1, 0.03], [0.26, 0.19, 0.09], dry), land);
+      c = mixed(c, [0.75, 0.8, 0.85], step(0.8, 0.92, Math.abs(py) + ground * 0.12));
+      c = mixed(c, [0.85, 0.88, 0.92], step(0.52, 0.7, sky) * 0.92);
+      const day = clamp(light + pz * 0.69) ** 0.8 * 1.35 + 0.01, rim = (1 - pz) ** 3;
+      put(c.map((v, k) => v * day + [0.06, 0.18, 0.42][k]! * rim * day * 1.4), Math.min(1, (1 - d) * DOTS * 0.4 + 0.6));
+    }
+    g.putImageData(image, 0, 0);
+  }, [turn]);
+  return <canvas ref={ref} width={DOTS} height={DOTS} style={{ position: 'absolute', left: x - r * WIDE, top: y - r * WIDE, width: r * WIDE * 2, height: r * WIDE * 2 }} />;
 }
 
 /**
@@ -40,7 +60,9 @@ export default function TrackCallout({ track, title, note, showAtMs, noteAtMs, l
   // 位置按整段轨迹的外框定一次，不会中途跳到另一边
   const spots = path.filter((p) => p.ms <= c.durationMs + 200).map((p) => trackAt(path, p.ms, s)), area = bounds(spots, Math.max(...spots.map((p) => Math.max(p.w, p.h))) / 2);
   const room = s.portrait ? safe.w * 0.62 : safe.w * 0.4, titleSize = useFit(title, { family: TEXT, weight: 900, width: room, max: u * 7.6 }), noteSize = useFit(note || ' ', { family: TEXT, weight: 500, width: room * 1.1, max: u * 3.9 });
-  const w = Math.max([...title].length * titleSize, ([...note].length + 1.6) * noteSize) * 1.02, h = titleSize * 1.35 + (note ? noteSize * 2.1 : 0), gap = u * reach;
+  // 说明前面放着一颗地球，大小与眼前的黑子同比例；镜头推近后它要等飞过去才跟着变大
+  const size0 = trackAt(path, noteAtMs, s), er0 = (Math.max(size0.w, size0.h) * earth) / 2, inset = er0 * 3.1;
+  const w = Math.max(measure(title, { family: TEXT, weight: 900, size: titleSize }), measure(note, { family: TEXT, weight: 500, size: noteSize }) + inset) * 1.02, h = titleSize * 1.35 + (note ? noteSize * 2.1 : 0), gap = u * reach;
   const box = place({ w, h }, { around: area, within: safe, gap, prefer: s.portrait ? ['bottom', 'top'] : ['right', 'left', 'top', 'bottom'] });
   // 放在左右时，文字略高于目标，引线有一个折角；放在上下时，引线像旗杆一样立在文字左边
   const pole = box.side === 'top' || box.side === 'bottom', bx = pole ? clamp(area.x + area.w / 2 + u * 2.2, safe.x + u * 2.2, Math.max(safe.x + u * 2.2, safe.x + safe.w - w)) : box.x, by = clamp(box.y - (pole ? 0 : u * 9), safe.y, safe.y + safe.h - h), ruleY = by + titleSize * 1.32, toRight = pole || bx + w / 2 >= here.x;
@@ -51,7 +73,7 @@ export default function TrackCallout({ track, title, note, showAtMs, noteAtMs, l
   const near = pole ? bx - u * 2.2 : toRight ? bx : bx + w, far = toRight ? bx + w : bx, dx = near - here.x, bend = pole ? 1 : 0.6, dy = ruleY - here.y, len = Math.hypot(dx * bend, dy) || 1, sx = here.x + ((dx * bend) / len) * r, sy = here.y + (dy / len) * r;
   const elbow = pole ? near : here.x + dx * 0.72, leader = `M${sx} ${sy}L${elbow} ${ruleY}H${far}`, reachP = c.at(showAtMs + 300, 700, ease.inOut), show = c.at(showAtMs + 620, 560), say = c.at(noteAtMs, 600);
   // 地球先停在说明旁边，说到「地球」时飞进黑子
-  const er = (Math.max(here.w, here.h) * earth) / 2, rowY = ruleY + noteSize * 1.12, fly = c.hit(landAtMs, 460, ease.inOut), ex = lerp(bx + er * 1.2, here.x, fly), ey = lerp(rowY, here.y, fly) - Math.sin(fly * Math.PI) * u * 7, pop = c.spring(noteAtMs + 120), landed = c.at(landAtMs, 700);
+  const rowY = ruleY + noteSize * 1.12, fly = c.hit(landAtMs, 520, ease.inOut), er = lerp(er0, (Math.max(here.w, here.h) * earth) / 2, fly), ex = lerp(bx + er0 * 1.2, here.x, fly), ey = lerp(rowY, here.y, fly) - Math.sin(fly * Math.PI) * u * 7, pop = c.spring(noteAtMs + 120), landed = c.at(landAtMs, 700);
 
   return (
     <AbsoluteFill style={{ fontFamily: TEXT, opacity: visible }}>
@@ -64,17 +86,17 @@ export default function TrackCallout({ track, title, note, showAtMs, noteAtMs, l
         <Draw d={leader} to={reachP} from={c.exit(400)} stroke={ink} strokeWidth={s.hair * 1.3} />
         {reachP > 0 && <circle cx={sx} cy={sy} r={u * 0.55 * (1 - out)} fill={accent} />}
         {pop > 0 && <>
-          <circle cx={here.x} cy={here.y} r={er * lerp(1, 4.2, landed)} fill="none" stroke="#D8F3FF" strokeWidth={s.hair * (1 - landed)} opacity={fly >= 1 ? 1 - landed : 0} />
-          <circle cx={bx + er * 1.2} cy={rowY} r={er * 0.94} fill="none" stroke={ink} strokeWidth={s.hair * 0.7} strokeDasharray={`${er * 0.3} ${er * 0.29}`} opacity={clamp(fly * 4) * 0.7 * (1 - out)} />
-          <Earth x={ex} y={ey} r={er * pop * (1 - out)} turn={-0.15 + c.ms * 0.00006} glow={0.9} />
+          <circle cx={here.x} cy={here.y} r={er * lerp(1, 2.6, landed)} fill="none" stroke="#BFE2FF" strokeWidth={s.hair * (1 - landed)} opacity={fly >= 1 ? (1 - landed) * 0.7 : 0} />
+          <circle cx={bx + er0 * 1.2} cy={rowY} r={er0 * 0.94} fill="none" stroke={ink} strokeWidth={s.hair * 0.7} strokeDasharray={`${er0 * 0.3} ${er0 * 0.29}`} opacity={clamp(fly * 4) * 0.7 * (1 - out)} />
         </>}
       </Canvas>
+      {pop > 0 && out < 1 && <Earth x={ex} y={ey} r={er * pop * (1 - out)} turn={0.5 + c.ms * 0.00009} />}
       {/* 标题从横线后面升起来，说明随后从横线下面落下 */}
       <div style={{ position: 'absolute', left: bx, top: by, width: w, height: ruleY - by, overflow: 'hidden', textAlign: toRight ? 'left' : 'right' }}>
         <div style={{ fontSize: titleSize, fontWeight: 900, lineHeight: 1.3, whiteSpace: 'nowrap', color: ink, textShadow: edge(titleSize), translate: `0 ${(1 - show + out) * 110}%` }}>{title}</div>
       </div>
       {note && <div style={{ position: 'absolute', left: bx, top: ruleY + s.hair, width: w, overflow: 'hidden', textAlign: toRight ? 'left' : 'right' }}>
-        <div style={{ fontSize: noteSize, fontWeight: 500, lineHeight: 1.5, paddingTop: noteSize * 0.35, whiteSpace: 'nowrap', color: ink, textShadow: edge(noteSize), paddingLeft: er * 3.1, translate: `0 ${-(1 - say + out) * 110}%` }}>{note}</div>
+        <div style={{ fontSize: noteSize, fontWeight: 500, lineHeight: 1.5, paddingTop: noteSize * 0.35, whiteSpace: 'nowrap', color: ink, textShadow: edge(noteSize), paddingLeft: inset, translate: `0 ${-(1 - say + out) * 110}%` }}>{note}</div>
       </div>}
     </AbsoluteFill>
   );

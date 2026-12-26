@@ -33,15 +33,17 @@ export interface GraphicPlacement {
   /** 换掉这个动效片段，保留位置、大小、动画等 */
   clipId?: string;
   trackId?: string;
+  /** 换掉已有片段时，存好文件、写入草稿之前最后确认一次；不该再写入时抛错 */
+  confirm?(): void;
 }
 export interface PlacedGraphic { clipId: string; assetId: string; trackId: string; startMs: number; durationMs: number }
 /** 把渲染好的动效存为素材并放上时间线，或换掉已有的片段。对应一步撤销；失败抛错，草稿不变 */
-export async function addGraphic({ file, graphic, name, atMs, clipId, trackId }: GraphicPlacement, { run = byUser }: { run?: RunCalls } = {}): Promise<PlacedGraphic> {
+export async function addGraphic({ file, graphic, name, atMs, clipId, trackId, confirm }: GraphicPlacement, { run = byUser }: { run?: RunCalls } = {}): Promise<PlacedGraphic> {
   const { projectId, sequenceId } = editorStore.getState();
   if (clipId !== undefined) {
     const old = findClip(editor.draft, clipId);
     if (!old || !graphicOf(editor.draft, old.clip)) throw new Error(old ? `${clipId} 不是动效片段` : `片段 ${clipId} 不存在`);
-    await updateGraphic({ file, graphic, clipIds: [clipId], name }, run);
+    await updateGraphic({ file, graphic, clipIds: [clipId], name, stillWanted: () => { confirm?.(); return [clipId]; } }, run);
     return placed(clipId);
   }
   const asset = await store(file, graphic, name);

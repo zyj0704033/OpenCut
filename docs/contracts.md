@@ -132,11 +132,12 @@ onUp:   commitPreview();        // 或 cancelPreview()
 设计见 [0003](decisions/0003-graphics-as-code.md)。渲染好的透明视频是普通素材，另带 `graphic`（源码与参数）。
 
 - `service.ts` 请求本机渲染（`renderGraphic` 出视频，`renderStills` 出检查用的静图）；`place.ts` 的 `addGraphic` 放上时间线或换掉片段，`realign` 重新对齐；`edits.ts` 管理还没体现在画面上的改动。
-- 面板里的改动先留在 `graphicStore`，停手 1.2 秒后渲染，成功才用 `replace_graphic` 写入草稿，因此草稿里的参数与画面总是一致。
+- 面板里的改动先留在 `graphicStore`：很快画出播放头处的一帧（`RenderOptions.stand` 临时顶替那段画面），停手 3 秒后渲染整段，成功才用 `replace_graphic` 写入草稿，因此草稿里的参数与画面总是一致。这期间的撤销和重做经 `editorStore` 的 `held` 先交给它；要用到最终画面的操作（导出）先 `settleEdits`。
+- `ask.tsx` 生成复制给智能体的话：`openMakeGraphic` 新做一段，动效面板里的输入框修改现有的一段。
 - `replace_graphic` 只改一个片段，旧版本没人用时一并移除；同一画面、参数不同的素材各存一份。
 - `delete_ranges` 跨过动效时缩短结尾，不切成两段。core 的 `realignGraphic` 算出对齐所需改动，`refitGraphic` 算出按现在长度重做所需改动。
 - 本机一侧在 `packages/cli/src/graphic/`：`protocol.ts` 是与网页的约定；`service.ts` 处理请求，`workspace.ts` 管工作区、源码校验和信任记录，`renderer.ts` 在单独的进程 `worker.ts` 里渲染，`agent.ts` 是给智能体的五个操作。它们在网页里的那一半是 `ai/live/graphic.ts`。
-- 智能体带 `clipId` 重新渲染时，用户在面板里改过、它这次没有明说要改的参数沿用用户的值。
+- 智能体带 `clipId` 重新渲染时，用户在面板里改过、它这次没有明说要改的参数沿用用户的值，还没画完的改动也算；写入前再核对一次，期间又变了就重画。
 - `packages/cli/graphic-kit/`：`kit/` 是动效里可引用的 `@opencut/kit`，`guide/` 是准则，`examples/` 是范例。改动 kit 不影响已渲染的片段，但会影响它们下次渲染，因此只增加、不改变已有函数的含义。
 - 首页的「动效示例」在 `content/graphic-demo/`，由 `scripts/graphic-demo/` 生成；改了其中的源码要重新渲染。
 - 查询和摘要不带源码；新代码输出素材给模型前用 `withoutSource`。

@@ -18,9 +18,9 @@
     {"key": "words", "label": "关键词与时刻", "type": "table", "columns": [{"key": "text", "label": "字", "type": "text"}, {"key": "ms", "label": "毫秒", "type": "number"}]},
     {"key": "size", "label": "字号", "type": "number", "min": 10, "max": 60, "step": 1},
     {"key": "y", "label": "上下位置", "type": "number", "min": -0.4, "max": 0.4, "step": 0.01},
-    {"key": "dots", "label": "网点大小", "type": "number", "min": 0.25, "max": 0.75, "step": 0.01},
+    {"key": "dots", "label": "颗粒粗细", "type": "number", "min": 0.25, "max": 0.75, "step": 0.01},
     {"key": "step", "label": "逐字往下", "type": "number", "min": -0.5, "max": 0.5, "step": 0.02},
-    {"key": "accent", "label": "彩色版", "type": "color"},
-    {"key": "ink", "label": "墨色版", "type": "color"}
+    {"key": "accent", "label": "底层颜色", "type": "color"},
+    {"key": "ink", "label": "文字颜色", "type": "color"}
   ]
 }

@@ -7,7 +7,7 @@
     "unit": "万", "source": "示例数据",
     "gain": "times", "gainLabel": "四年涨了",
     "showAtMs": 100, "growAtMs": 1800, "growMs": 900,
-    "accent": "#FFC21A", "ink": "#FFFFFF", "shade": 0.5, "side": "left"
+    "accent": "#FFC21A", "ink": "#FFFFFF", "shade": 0.5, "side": "auto", "level": "auto", "avoid": []
   },
   "params": [
     { "key": "title", "label": "标题", "type": "text" },
@@ -18,7 +18,8 @@
     { "key": "source", "label": "数据来源", "type": "text" },
     { "key": "growAtMs", "label": "最后一根长起来", "type": "time" },
     { "key": "growMs", "label": "长多久", "type": "number", "min": 300, "max": 3000, "step": 50, "unit": "毫秒" },
-    { "key": "side", "label": "位置", "type": "select", "options": [{ "value": "left", "label": "靠左" }, { "value": "center", "label": "居中" }, { "value": "right", "label": "靠右" }] },
+    { "key": "side", "label": "左右位置", "type": "select", "options": [{ "value": "auto", "label": "自动" }, { "value": "left", "label": "靠左" }, { "value": "center", "label": "居中" }, { "value": "right", "label": "靠右" }] },
+    { "key": "level", "label": "上下位置（竖屏）", "type": "select", "options": [{ "value": "auto", "label": "自动" }, { "value": "top", "label": "靠上" }, { "value": "bottom", "label": "靠下" }] },
     { "key": "accent", "label": "强调色", "type": "color" },
     { "key": "ink", "label": "文字与底色柱", "type": "color" },
     { "key": "shade", "label": "压暗背景", "type": "number", "min": 0, "max": 0.9, "step": 0.05 }

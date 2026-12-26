@@ -1,0 +1,26 @@
+{
+  "title": "钻进数字（整屏镜头）",
+  "width": 1920, "height": 1080, "fps": 30, "durationMs": 9000,
+  "props": {
+    "lead": "这条路一共", "number": "2,600", "unit": "公里",
+    "diveAtMs": 1500,
+    "stops": [
+      { "label": "出发", "note": "海拔 500 米", "x": 22, "y": 74, "ms": 2500 },
+      { "label": "第一道垭口", "note": "4,298 米，开始缺氧", "x": 58, "y": 34, "ms": 3900 },
+      { "label": "河谷", "note": "补给，休整一天", "x": 92, "y": 62, "ms": 5200 },
+      { "label": "终点", "note": "走了 21 天", "x": 138, "y": 26, "ms": 6500 }
+    ],
+    "cover": "#143029", "paper": "#EFE5CF", "ink": "#20302B", "accent": "#E2502B"
+  },
+  "params": [
+    { "key": "lead", "label": "前半句", "type": "text" },
+    { "key": "number", "label": "数字", "type": "text" },
+    { "key": "unit", "label": "单位", "type": "text" },
+    { "key": "diveAtMs", "label": "推进去", "type": "time" },
+    { "key": "stops", "label": "途中各站", "type": "table", "columns": [{ "key": "label", "label": "地点", "type": "text" }, { "key": "note", "label": "说明", "type": "text" }, { "key": "ms", "label": "到达（毫秒）", "type": "number" }] },
+    { "key": "cover", "label": "封面颜色", "type": "color" },
+    { "key": "paper", "label": "地图底色", "type": "color" },
+    { "key": "ink", "label": "地图文字", "type": "color" },
+    { "key": "accent", "label": "路线颜色", "type": "color" }
+  ]
+}

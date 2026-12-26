@@ -15,6 +15,7 @@ import { markIn, markOut, rangeOf, setRange } from './asset-range.ts';
 import { canvasItems, hitItem } from './canvas-items.ts';
 import { CanvasOverlay } from './overlay.tsx';
 import { patchRenderOptions } from '@/app/render-options.ts';
+import { StillBadge } from '@/graphics/still-badge.tsx';
 import { RecorderHost } from './record.tsx';
 import { stopShuttle } from './shuttle.ts';
 import css from './player.module.css';
@@ -231,6 +232,7 @@ export function Player() {
         {fullscreen && <div className={css.fullHit} onClick={() => controller().toggle()} onDoubleClick={toggleFullscreen} />}
         {empty && !dropping && !fullscreen && <Guide />}
         {!asset && !fullscreen && <RecorderHost />}
+        {!asset && <StillBadge />}
         {dropping && <div className={css.hint} data-drop>松开添加到时间线</div>}
         {playing && buffering && <span className={css.buffering}><Spinner /></span>}
       </div>

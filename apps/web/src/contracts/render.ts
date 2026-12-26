@@ -10,6 +10,8 @@ export interface RenderOptions {
   hiddenClipIds?: ReadonlySet<string>;
   /** 停在这一刻时，把这些文字当作入场已经完成来画：刚添加的动画文字在开头是看不见的 */
   settled?: { clipIds: ReadonlySet<string>; timeMs: number };
+  /** 停在这一刻时，这个片段先用给定的图片代替：动效改了参数、整段画面还没更新时先看这一帧 */
+  stand?: { clipId: string; timeMs: number; asset: Asset };
   /** 对比原图：跳过滤镜、调色和特效 */
   bypassLooks?: boolean;
 }

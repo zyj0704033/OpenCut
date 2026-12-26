@@ -19,21 +19,29 @@ test.beforeAll(() => {
     if (r.status) throw new Error(r.stderr);
   };
   make('red', 'red', 3); make('blue', 'blue', 3); make('long', 'lime', 4);
+  // 静图：绿块，与整段画面的颜色都不同
+  const r = spawnSync(ffmpeg as unknown as string, ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=black@0:s=640x360,format=rgba,drawbox=x=220:y=130:w=200:h=100:color=0x00c800@1:t=fill:replace=1', '-frames:v', '1', join(dir, 'still.png')], { encoding: 'utf8' });
+  if (r.status) throw new Error(r.stderr);
 });
 test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-interface Fake { status: 'ready' | 'missing' | 'offline'; result: 'done' | 'failed' | 'untrusted'; file: string; hold: boolean; requests: { graphic: Graphic; trust?: boolean }[]; aborted: number; release(): void }
+interface Fake { status: 'ready' | 'missing' | 'offline'; result: 'done' | 'failed' | 'untrusted'; file: string; hold: boolean; requests: { graphic: Graphic; trust?: boolean }[]; /** 只画一帧的请求 */ stills: { graphic: Graphic; stillsMs: number[]; trust?: boolean }[]; aborted: number; release(): void }
 declare global { interface Window { fake: Fake } }
 async function install(page: Page): Promise<void> {
-  await page.addInitScript(() => {
+  await page.addInitScript((still) => {
     const real = window.fetch.bind(window), waiting: (() => void)[] = [];
-    const fake: Fake = window.fake = { status: 'ready', result: 'done', file: 'blue', hold: false, requests: [], aborted: 0, release: () => { fake.hold = false; waiting.splice(0).forEach((f) => f()); } };
+    const fake: Fake = window.fake = { status: 'ready', result: 'done', file: 'blue', hold: false, requests: [], stills: [], aborted: 0, release: () => { fake.hold = false; waiting.splice(0).forEach((f) => f()); } };
     window.fetch = async (input, init) => {
       const url = String(input instanceof Request ? input.url : input);
       if (!url.includes('/api/graphic/') || url.includes('/file/')) return real(input, init);
       if (fake.status === 'offline') throw new TypeError('Failed to fetch');
       if (url.endsWith('/status')) return Response.json({ ready: fake.status === 'ready', workspace: '/home/me/.opencut/graphics', version: fake.status === 'ready' ? '4.0.0' : null, install: 'npm install --prefix ~/.opencut/graphics remotion@4 @remotion/bundler@4 @remotion/renderer@4 react@19 react-dom@19' });
-      const body = JSON.parse(String(init!.body)) as Fake['requests'][number], { result, file } = fake;
+      const body = JSON.parse(String(init!.body)) as Fake['stills'][number], { result, file } = fake;
+      if (body.stillsMs) {
+        fake.stills.push(body);
+        const event = result === 'untrusted' && !body.trust ? { type: 'untrusted' } : result === 'failed' ? { type: 'failed', message: 'rows 里没有可画的数据', hint: '至少留一行', at: 'index.tsx:12' } : { type: 'stills', images: body.stillsMs.map(() => still) };
+        return new Response(`${JSON.stringify(event)}\n`, { headers: { 'content-type': 'application/x-ndjson' } });
+      }
       fake.requests.push(body);
       const text = new TextEncoder();
       return new Response(new ReadableStream({
@@ -50,7 +58,7 @@ async function install(page: Page): Promise<void> {
         },
       }), { headers: { 'content-type': 'application/x-ndjson' } });
     };
-  });
+  }, readFileSync(join(dir, 'still.png')).toString('base64'));
   await page.route('**/api/graphic/file/*', (route) => route.fulfill({ body: video(route.request().url().split('/').pop()!), contentType: 'video/webm' }));
 }
 const shot = async (page: Page, name: string): Promise<void> => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`) }); };
@@ -96,12 +104,12 @@ test('选中动效后先看到参数；改完停手自动更新画面，一步�
 
   await fake(page, { hold: true });
   await panel(page).getByLabel('标题', { exact: true }).fill('利润增长');
-  await expect(page.getByText('停手后开始更新画面')).toBeVisible();
+  await expect(page.getByText('停手后更新整段')).toBeVisible();
   await expect(page.getByText(/正在更新画面 · 绘制画面 \d+%/)).toBeVisible();
   await shot(page, '02-rendering');
-  // 渲染期间画面和草稿都还是旧的
+  // 渲染期间草稿还是旧的；眼前这一帧已经是改动后的预览
   expect((await graphicNow(app, clipId)).props.title).toBe('营收增长');
-  expect((await app.pixel(0.6, 0.5))[0]).toBeGreaterThan(180);
+  await expect.poll(async () => (await app.pixel(0.6, 0.5))[1]).toBeGreaterThan(150);
   // 接着改另一项：放弃刚才的渲染，合在一起重新来
   await panel(page).getByRole('switch', { name: '显示网格' }).click();
   await expect.poll(() => page.evaluate(() => window.fake.aborted)).toBe(1);
@@ -112,7 +120,7 @@ test('选中动效后先看到参数；改完停手自动更新画面，一步�
   const next = await clip<'video'>(app, clipId);
   expect({ ...next, assetId: '' }).toEqual({ ...old, assetId: '' });
   expect(await steps(page)).toBe(before + 1);
-  await expect(page.getByText('改动后画面自动更新')).toBeVisible();
+  await expect(page.getByText('画面已更新')).toBeVisible();
   await expect.poll(async () => (await app.pixel(0.6, 0.5))[2]).toBeGreaterThan(180);
   await page.keyboard.press('Escape');
   await page.evaluate(() => window.opencut.runAction('edit.undo'));
@@ -246,10 +254,11 @@ test('剪短后按现在长度重做；改时长后片段随之伸缩', async ({
 
 test('标识、给 Agent 的话、只改选中的片段', async ({ app }) => {
   const { page } = app, { clipId } = await setup(app), p = panel(page), draft = await app.draft();
-  await expect(p.locator('code').filter({ hasText: '用 OpenCut 修改草稿' })).toContainText(new RegExp(`${draft.id}.*${clipId}.*open_graphic.*render_graphic`));
+  await p.getByLabel('想怎么改').fill('柱子换成圆点');
+  await p.getByRole('button', { name: '查看完整内容' }).click();
+  await expect(p.locator('code').filter({ hasText: '用 OpenCut 修改草稿' })).toContainText(new RegExp(`${draft.id}.*${clipId}.*open_graphic.*render_graphic.*柱子换成圆点`));
   await expect(page.locator(`[data-clip="${clipId}"]`)).toHaveAttribute('title', '动效：营收增长图');
   await expect(page.getByTestId('media-panel').getByText('动效', { exact: true }).first()).toBeVisible();
-  await p.getByRole('button', { name: '提示词' }).scrollIntoViewIfNeeded();
   await shot(page, '11-agent');
   await p.getByRole('button', { name: '查看代码' }).click();
   await page.getByRole('tab', { name: 'parts/bar.tsx' }).click();
@@ -317,4 +326,124 @@ test('放上时间线：在画面之上、文字之下，小画面按原尺寸�
   const swapped = await place({ clipId });
   expect(swapped).toMatchObject({ clipId, startMs: 1000, durationMs: 4000 });
   await expect(place({ clipId: placed.clipId.replace(/\d+/, '999') })).rejects.toThrow('不存在');
+});
+
+const blue = (app: AppDriver, x = 0.5) => app.pixel(x, 0.5);
+test('改参数先看到眼前这一帧：播放头不在时移过去，移到别处接着画，更新完能从头播放', async ({ app }) => {
+  const { page } = app, { clipId } = await setup(app), p = panel(page), badge = page.getByTestId('graphic-still'), head = () => page.evaluate(() => window.opencut.stores.playback.getState().timeMs);
+  await app.seek(0);
+  await fake(page, { hold: true });
+  await p.getByLabel('标题', { exact: true }).fill('新标题');
+  // 内容出齐的一刻：1000 + 3000 × 0.65
+  await expect.poll(head).toBeCloseTo(2950, -2);
+  await expect(badge).toContainText('预览');
+  await expect.poll(async () => (await blue(app))[1]).toBeGreaterThan(150);
+  expect((await graphicNow(app, clipId)).props.title).toBe('营收增长');
+  const stills = () => page.evaluate(() => window.fake.stills.map((s) => [s.stillsMs[0], s.graphic.props.title]));
+  expect((await stills()).at(-1)).toEqual([expect.closeTo(1950, -2), '新标题']);
+  await shot(page, '13-still');
+  await p.getByLabel('标题', { exact: true }).fill('更新的标题');
+  await app.seek(1500);
+  await expect.poll(async () => (await stills()).at(-1)).toEqual([500, '更新的标题']);
+  await expect(badge).toBeVisible();
+  // 整段开始更新后，移开看到的是旧画面，移回来仍是预览
+  await expect.poll(async () => (await requests(page)).at(-1)?.graphic.props.title).toBe('更新的标题');
+  await expect(page.getByText('停在这一帧看到的已是改动后的样子')).toBeVisible();
+  await app.seek(2500);
+  await expect(badge).toBeHidden();
+  expect((await blue(app))[0]).toBeGreaterThan(180);
+  await page.evaluate(() => window.fake.release());
+  await expect(page.getByText('画面已更新')).toBeVisible();
+  await expect.poll(async () => (await blue(app))[2]).toBeGreaterThan(180);
+  await app.seek(1500);
+  await expect(badge).toBeHidden();
+  await expect.poll(async () => (await blue(app))[2]).toBeGreaterThan(180);
+  await inspector(page).getByRole('button', { name: '从头播放这段' }).click();
+  await expect.poll(() => page.evaluate(() => window.opencut.stores.playback.getState().playing)).toBe(true);
+});
+
+test('还没生效的改动，撤销先放弃它，一项一项来，能恢复；不动别的操作', async ({ app }) => {
+  const { page } = app, { clipId } = await setup(app), p = panel(page), title = p.getByLabel('标题', { exact: true }), act = (id: string) => page.evaluate((x) => window.opencut.runAction(x), id);
+  await app.run({ name: 'set_properties', params: { clipIds: [clipId], properties: { 'transform.x': 0.2 } } });
+  const x = async () => (await clip<'video'>(app, clipId)).transform.x, before = await steps(page);
+  await fake(page, { hold: true });
+  await title.fill('甲'); await title.fill('甲乙'); await title.blur();
+  await p.getByRole('switch', { name: '显示网格' }).click();
+  await expect(page.getByRole('button', { name: '撤销：修改动效「显示网格」' })).toBeVisible();
+  await page.keyboard.press('Control+z');
+  await expect(p.getByRole('switch', { name: '显示网格' })).toBeChecked();
+  await expect(title).toHaveValue('甲乙');
+  await page.keyboard.press('Control+z');
+  await expect(title).toHaveValue('营收增长');
+  expect([await x(), await steps(page)]).toEqual([0.2, before]);
+  await page.keyboard.press('Control+Shift+z');
+  await expect(title).toHaveValue('甲乙');
+  // 正在渲染时撤销也只放弃它
+  await expect.poll(async () => (await requests(page)).length).toBe(1);
+  await act('edit.undo');
+  await expect.poll(() => page.evaluate(() => window.fake.aborted)).toBe(1);
+  await expect(title).toHaveValue('营收增长');
+  expect(await x()).toBe(0.2);
+  // 没有待生效的改动了，照常撤销
+  await act('edit.undo');
+  expect(await x()).toBe(0);
+});
+
+test('渲染途中分割、复制：新出来的几份一起更新，之前就分开的不动', async ({ app }) => {
+  const { page } = app, { clipId } = await setup(app), title = async (id: string) => (await graphicNow(app, id)).props.title;
+  const [first] = await app.run({ name: 'split_clips', params: { clipIds: [clipId], atMs: 3400 } }), apart = (first!.splits as { rightId: string }[])[0]!.rightId;
+  await select(app, clipId);
+  await fake(page, { hold: true });
+  await panel(page).getByLabel('标题', { exact: true }).fill('新标题');
+  await expect.poll(async () => (await requests(page)).length).toBe(1);
+  const [second] = await app.run({ name: 'split_clips', params: { clipIds: [clipId], atMs: 2500 } }), right = (second!.splits as { rightId: string }[])[0]!.rightId;
+  const [copied] = await app.run({ name: 'duplicate_clips', params: { clipIds: [right] } }), copy = (copied!.clipIds as string[])[0]!;
+  await select(app, right);
+  await expect(panel(page).getByLabel('标题', { exact: true })).toHaveValue('新标题');
+  await page.evaluate(() => window.fake.release());
+  await expect.poll(() => title(clipId)).toBe('新标题');
+  expect([await title(right), await title(copy), await title(apart)]).toEqual(['新标题', '新标题', '营收增长']);
+});
+
+test('动效还在更新时导出：先提醒，可以等更新完自动导出', async ({ app }) => {
+  const { page } = app, { clipId } = await setup(app), dialog = page.getByRole('dialog', { name: '导出' });
+  await fake(page, { hold: true });
+  await panel(page).getByLabel('标题', { exact: true }).fill('新标题');
+  await page.getByRole('button', { name: '导出', exact: true }).first().click();
+  await expect(dialog.getByRole('alert')).toContainText('1 段动效还在更新');
+  await expect(dialog.getByRole('button', { name: '用现在的画面导出' })).toBeVisible();
+  await shot(page, '14-export');
+  await dialog.getByRole('button', { name: '更新完自动导出' }).click();
+  // 不必等停手计时
+  await expect.poll(async () => (await requests(page)).length).toBe(1);
+  await expect(page.getByRole('dialog', { name: '等动效更新完' })).toContainText('还有 1 段动效在更新');
+  const download = page.waitForEvent('download');
+  await page.evaluate(() => window.fake.release());
+  await download;
+  expect((await graphicNow(app, clipId)).props.title).toBe('新标题');
+  await expect(page.getByRole('dialog', { name: '导出完成' })).toBeVisible();
+});
+
+test('长数据表先收起；让 Agent 做一段：写明哪一段、说的什么', async ({ app, context }) => {
+  const { page } = app, { clipId } = await setup(app), p = panel(page), g = await graphicNow(app, clipId);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const rows = Array.from({ length: 30 }, (_, i) => ({ name: `第${i}月`, value: i, color: '#2fd6c3' })), r = await app.run({ name: 'add_asset', params: { ...(await app.draft()).assets[(await clip<'video'>(app, clipId)).assetId]!, id: undefined, name: '长表', graphic: { ...g, props: { ...g.props, rows } } } }, { name: 'add_clip', params: { assetId: '$0.assetId', atMs: 5000, trackId: 'overlay' } });
+  await select(app, String(r[1]!.clipId));
+  await expect(p.getByLabel('第 1 行季度')).toHaveCount(0);
+  await p.getByRole('button', { name: /数据.*30 行/ }).click();
+  await expect(p.getByLabel('第 30 行季度')).toHaveValue('第29月');
+  await p.getByLabel('第 30 行季度').scrollIntoViewIfNeeded();
+  await select(app, clipId);
+  await expect.poll(() => page.getByTestId('inspector-body').evaluate((e) => e.scrollTop)).toBe(0);
+
+  await select(app); await app.seek(1500);
+  await page.evaluate(() => window.opencut.runAction('graphic.make'));
+  const dialog = page.getByRole('dialog', { name: '让 Agent 做动效' });
+  await expect(dialog).toContainText('大家好今天说重点增长');
+  await dialog.getByRole('button', { name: '把这句话里的数字做成图表' }).click();
+  await shot(page, '15-make');
+  await dialog.getByRole('button', { name: '复制给 Agent' }).click();
+  const text = await page.evaluate(() => navigator.clipboard.readText());
+  expect(text).toContain((await app.draft()).id);
+  expect(text).toMatch(/第 200–3400 毫秒.*「大家好今天说重点增长」.*graphic_context.*我想要：把这句话里的数字做成图表$/);
 });

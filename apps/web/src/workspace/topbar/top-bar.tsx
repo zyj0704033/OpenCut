@@ -4,7 +4,7 @@ import { closeProject, saveNow } from '@/app/projects.ts';
 import { actionsFor, getTopBarItems } from '@/app/registry.ts';
 import { importFiles } from '@/app/import.ts';
 import { formatKeys, isTyping } from '@/app/shortcuts.ts';
-import { dispatch, editor, editorStore, redo, undo, useEditor } from '@/store';
+import { dispatch, editor, editorStore, redo, redoLabel, undo, undoLabel, useEditor } from '@/store';
 import { Button, IconButton, MenuButton, PopoverButton, Spinner, Tooltip, actionItems, toast } from '@/ui';
 import { openExport } from './export-dialog.tsx';
 import { openShortcuts } from './shortcuts-dialog.tsx';
@@ -44,14 +44,16 @@ export function TopBar() {
   usePasteFiles();
   const name = useEditor((s) => s.draft.name);
   useEditor((s) => s.history);
+  useEditor((s) => s.held);
+  const back = undoLabel(), again = redoLabel();
   return (
     <header className={css.bar}>
       <div className={css.side}>
         <IconButton icon={ChevronLeft} label="返回首页" onClick={() => void closeProject()} />
         <MenuButton items={() => actionItems(actionsFor('appMenu'))}>{({ ref, toggle }) => <span ref={ref as React.RefObject<never>}><IconButton icon={Menu} label="菜单" onClick={toggle} /></span>}</MenuButton>
         <i className={css.divider} />
-        <IconButton icon={Undo2} label={editor.canUndo ? `撤销：${editor.history.entries[editor.history.position - 1]!.label}` : '撤销'} keys={formatKeys('Mod+Z')} disabled={!editor.canUndo} onClick={undo} />
-        <IconButton icon={Redo2} label={editor.canRedo ? `恢复：${editor.history.entries[editor.history.position]!.label}` : '恢复'} keys={formatKeys('Mod+Shift+Z')} disabled={!editor.canRedo} onClick={redo} />
+        <IconButton icon={Undo2} label={back === null ? '撤销' : `撤销：${back}`} keys={formatKeys('Mod+Z')} disabled={back === null} onClick={undo} />
+        <IconButton icon={Redo2} label={again === null ? '恢复' : `恢复：${again}`} keys={formatKeys('Mod+Shift+Z')} disabled={again === null} onClick={redo} />
         <HistoryButton />
         <SaveState />
       </div>

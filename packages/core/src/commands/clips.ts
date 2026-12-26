@@ -123,12 +123,14 @@ function paste(ctx: CommandContext, board: Clipboard, atMs: number, sequenceId: 
     const { anchor, ...rest } = p, source = JSON.stringify(board.anchors?.[anchor.assetId]), host = Object.values(ctx.draft.assets).find((a) => JSON.stringify(a.source) === source);
     return host ? { ...rest, anchor: { ...anchor, assetId: host.id } } : rest;
   };
-  for (const asset of Object.values(board.assets)) {
-    const key = JSON.stringify(asset.source), graphic = JSON.stringify(asset.graphic), equal = (a: Asset | undefined) => a !== undefined && JSON.stringify(a.source) === key && JSON.stringify(a.graphic) === graphic;
+  for (const from of Object.values(board.assets)) {
+    // 先换成这份草稿里的编号再比较，重复粘贴时才认得出是同一份
+    const asset = from.graphic ? { ...from, graphic: { ...from.graphic, params: from.graphic.params.map(rebase) } } : from;
+    const key = JSON.stringify(asset.source), graphics = [from, asset].map((a) => JSON.stringify(a.graphic)), equal = (a: Asset | undefined) => a !== undefined && JSON.stringify(a.source) === key && graphics.includes(JSON.stringify(a.graphic));
     const own = ctx.draft.assets[asset.id], same = equal(own) ? own : Object.values(ctx.draft.assets).find(equal);
     if (same) { assetIds.set(asset.id, same.id); continue; }
     const id = ctx.newId('asset');
-    ctx.draft.assets[id] = { ...asset, id, ...(asset.graphic ? { graphic: { ...asset.graphic, params: asset.graphic.params.map(rebase) } } : {}) };
+    ctx.draft.assets[id] = { ...asset, id };
     assetIds.set(asset.id, id);
   }
   // 同一草稿内粘贴时数据已在，跨草稿时一并带入

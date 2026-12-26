@@ -1,6 +1,8 @@
 import { graphicOf, type Clip } from '@opencut/core';
+import { Shapes } from 'lucide-react';
 import type { AppRegistry } from '@/contracts';
-import { editorStore, uiStore } from '@/store';
+import { editorStore, selectedClips, uiStore } from '@/store';
+import { openMakeGraphic } from './ask.tsx';
 import { installGraphicEdits } from './edits.ts';
 import { GraphicTab } from './graphic-tab.tsx';
 import { askTrust } from './source-dialog.tsx';
@@ -11,6 +13,7 @@ const oneGraphic = (clips: readonly Clip[]): boolean => { const { draft } = edit
 
 export function register(app: AppRegistry): void {
   app.inspectorTab({ id: TAB, title: '动效', order: -10, appliesTo: oneGraphic, component: GraphicTab });
+  app.actions([{ id: 'graphic.make', title: '让 Agent 做动效…', icon: Shapes, group: '动效', order: 0, placements: ['clipMenu', 'timelineMenu'], visible: () => !oneGraphic(selectedClips()), run: () => openMakeGraphic() }]);
   installGraphicEdits(askTrust);
   // 从别的内容选到动效时，先看它的参数；在几段动效之间切换时保留正在看的标签
   let before = false;
@@ -21,5 +24,6 @@ export function register(app: AppRegistry): void {
     before = now;
   });
 }
+export { openMakeGraphic, GRAPHIC_IDEAS } from './ask.tsx';
 export { graphicStatus, renderGraphic, GraphicError, type GraphicStatus, type GraphicSource } from './service.ts';
 export { addGraphic, realign, updateGraphic, type GraphicPlacement, type PlacedGraphic, type RunCalls } from './place.ts';

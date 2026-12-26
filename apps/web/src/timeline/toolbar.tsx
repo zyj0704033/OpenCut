@@ -22,7 +22,7 @@ const buttons = (ids: readonly string[]) => ids.map((id) => getAction(id)).filte
 
 export const Toolbar = memo(function Toolbar() {
   // 动作的可用状态取决于这些数据；播放中每帧变化的时间只在落入不同片段时才需要更新，因此按剪切区间取样
-  useEditor((s) => s.committed); useEditor((s) => s.selectedClipIds); useEditor((s) => s.selectedTransition); useEditor((s) => s.selectedKeyframes); useEditor((s) => s.history); useEditor((s) => s.sequenceId);
+  useEditor((s) => s.committed); useEditor((s) => s.selectedClipIds); useEditor((s) => s.selectedTransition); useEditor((s) => s.selectedKeyframes); useEditor((s) => s.history); useEditor((s) => s.held); useEditor((s) => s.sequenceId);
   usePlayback((s) => (s.playing ? Math.floor(s.timeMs / 500) : headTime(s)));
   useUi((s) => s.snapping); prefs(); view((s) => s.tool);
   const fixed = new Set([...TOOLS, ...EDIT, ...CLIP, ...MORE, ...TOGGLES]), extra = actionsFor('timelineToolbar').filter((a) => !fixed.has(a.id) && a.icon);

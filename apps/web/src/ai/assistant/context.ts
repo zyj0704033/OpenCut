@@ -33,6 +33,7 @@ export function describeSituation(draft: Draft, at: EditorSituation): string {
   const silent = unheard(draft, at.sequenceId), beats = clips.filter(({ c }) => c.type === 'audio' && draft.assets[c.assetId]?.analysis?.beatsMs?.length).map(({ c }) => c.id);
   const lines = [
     '<草稿状态>', summarizeDraft(draft, { catalog, sequenceId: at.sequenceId, maxClipsPerTrack: 80 }), '## 编辑现场',
+    `草稿编号：${draft.id}`,
     `当前时间线：${at.sequenceId}${at.sequenceId === 'root' ? '' : '（复合片段内部，命令要传 sequenceId）'}；播放头：${Math.round(at.headMs)}ms（${formatSeconds(at.headMs)}），全长 ${sequence ? sequenceDuration(sequence) : 0}ms`,
     `选中：${selected.map(({ c, t }) => `${title(draft, c)} ${c.startMs}-${clipEnd(c)} 轨道 ${t.id}${place(c)}`).join('；') || '无'}`,
     `播放头处从下到上：${under.map(({ c }) => title(draft, c)).join('、') || '空'}`,

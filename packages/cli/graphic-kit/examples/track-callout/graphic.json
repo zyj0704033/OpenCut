@@ -17,7 +17,6 @@
     { "key": "ring", "label": "圈的大小", "type": "number", "min": 0.8, "max": 3, "step": 0.05, "unit": "倍" },
     { "key": "accent", "label": "圈的颜色", "type": "color" },
     { "key": "ink", "label": "文字颜色", "type": "color" },
-    { "key": "shade", "label": "压暗背景", "type": "number", "min": 0, "max": 0.9, "step": 0.05 },
-    { "key": "track", "label": "目标轨迹", "type": "table", "columns": [{ "key": "ms", "label": "毫秒", "type": "number" }, { "key": "x", "label": "横", "type": "number" }, { "key": "y", "label": "纵", "type": "number" }, { "key": "w", "label": "宽", "type": "number" }, { "key": "h", "label": "高", "type": "number" }] }
+    { "key": "shade", "label": "压暗背景", "type": "number", "min": 0, "max": 0.9, "step": 0.05 }
   ]
 }

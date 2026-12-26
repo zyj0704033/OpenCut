@@ -165,10 +165,10 @@ vec3 scene(vec2 uv,float t){
 }`;
 
 /** 时长、每像素采样数、运动模糊跨度（秒） */
-/** 太阳黑子：先贴近看一颗大黑子，再拉远露出整片日面。平行投影，黑子与地球的大小按真实比例 */
-const SUN_POSE = { axis: 0.12, spin: 0.012, spot: [0.745, 0.225, 0.628], spotRadius: 0.052 };
+/** 太阳黑子：先贴近看一颗大黑子，说到「装得下」时再推近一倍，随后拉远露出整片日面。平行投影，黑子与地球的大小按真实比例 */
+const SUN_POSE = { axis: 0.12, spin: 0.012, spot: [0.745, 0.225, 0.628], spotRadius: 0.052, /** 推近：从哪一刻到哪一刻、退回到哪一刻，放大几倍，以画面里哪一点为中心 */ push: { from: 3.3, to: 4.45, hold: 5, back: 6.3, zoom: 2.1, at: [-0.62, 0.45] } };
 const sun = /* glsl */ `
-vec4 pose(float t){ float k=smoothstep(5.0,7.4,t); float R=exp(mix(log(3.7+t*.05),log(1.52-(t-5.)*.012),k)); return vec4(mix(-3.42-t*.045,-1.74+t*.010,k),mix(-.86-t*.012,-.36,k),R,k); }
+vec4 pose(float t){ float k=smoothstep(5.0,7.4,t); float R=exp(mix(log(3.7+t*.05),log(1.52-(t-5.)*.012),k)); vec2 c=vec2(mix(-3.42-t*.045,-1.74+t*.010,k),mix(-.86-t*.012,-.36,k)),f=vec2(${SUN_POSE.push.at.map((v) => v.toFixed(3))}); float m=pow(${SUN_POSE.push.zoom.toFixed(2)},smoothstep(${SUN_POSE.push.from.toFixed(2)},${SUN_POSE.push.to.toFixed(2)},t)*(1.-smoothstep(${SUN_POSE.push.hold.toFixed(2)},${SUN_POSE.push.back.toFixed(2)},t))); return vec4(f+(c-f)*m,R*m,k); }
 vec3 turn(vec3 n,float t){ float a=${SUN_POSE.axis},b=t*${SUN_POSE.spin}; n.xy=vec2(n.x*cos(a)+n.y*sin(a),-n.x*sin(a)+n.y*cos(a)); n.xz=vec2(n.x*cos(b)-n.z*sin(b),n.x*sin(b)+n.z*cos(b)); return n; }
 // 本影全黑，半影是向外散开的细丝。返回 x 本影 y 半影
 vec2 spot(vec3 q,vec3 c,float r,float seed){ vec3 u=normalize(cross(c,vec3(0,1,0))),v=cross(u,c),d=q-c; vec2 p=vec2(dot(d,u),dot(d,v))/r; float l=length(p); if(l>1.6||dot(q,c)<0.) return vec2(0); float a=atan(p.y,p.x); vec2 g=vec2(cos(a),sin(a)); float w=fbm(g*1.7+seed,3)-.5,f=n2(vec2(a*26.+seed*9.,l*2.2+seed)); f=mix(f,n2(vec2(a*61.,l*3.+seed)),.45); float e=l+w*.5; return vec2(smoothstep(.50,.36,e+(f-.5)*.10),smoothstep(1.08,.80,e+(f-.5)*.24)*(.30+.95*f)*(.55+.55*smoothstep(.35,1.,l))); }
@@ -197,8 +197,9 @@ vec3 scene(vec2 uv,float t){
 /** 大黑子在画面里的位置与大小（0..1，左上角为原点），与着色器同一套算式 */
 export function sunspotAt(t) {
   const smooth = (a, b, x) => { const v = Math.min(1, Math.max(0, (x - a) / (b - a))); return v * v * (3 - 2 * v); }, mix = (a, b, k) => a + (b - a) * k;
-  const k = smooth(5, 7.4, t), R = Math.exp(mix(Math.log(3.7 + t * 0.05), Math.log(1.52 - (t - 5) * 0.012), k)), cx = mix(-3.42 - t * 0.045, -1.74 + t * 0.01, k), cy = mix(-0.86 - t * 0.012, -0.36, k);
-  const { axis, spin, spot, spotRadius } = SUN_POSE, len = Math.hypot(...spot), [X, Y, Z] = spot.map((v) => v / len), b = t * spin;
+  const { axis, spin, spot, spotRadius, push } = SUN_POSE, k = smooth(5, 7.4, t), m = push.zoom ** (smooth(push.from, push.to, t) * (1 - smooth(push.hold, push.back, t))), zoom = (c, i) => push.at[i] + (c - push.at[i]) * m;
+  const R = m * Math.exp(mix(Math.log(3.7 + t * 0.05), Math.log(1.52 - (t - 5) * 0.012), k)), cx = zoom(mix(-3.42 - t * 0.045, -1.74 + t * 0.01, k), 0), cy = zoom(mix(-0.86 - t * 0.012, -0.36, k), 1);
+  const len = Math.hypot(...spot), [X, Y, Z] = spot.map((v) => v / len), b = t * spin;
   // turn 的逆：先绕 y 转回，再绕 z 转回
   const x1 = X * Math.cos(b) + Z * Math.sin(b), z = -X * Math.sin(b) + Z * Math.cos(b), x = x1 * Math.cos(axis) - Y * Math.sin(axis), y = x1 * Math.sin(axis) + Y * Math.cos(axis);
   // 靠近日面边缘时，沿半径方向被压扁

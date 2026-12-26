@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import ffmpeg from 'ffmpeg-static';
+import type { Page } from '@playwright/test';
 import { expect, expectColor, test } from '../../support/app.ts';
 import { select } from '../workspace/helpers.ts';
 
@@ -20,22 +21,29 @@ test.beforeAll(() => {
 test.afterEach(async () => { await client?.close(); client = null; });
 test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-test('看现场、静图检查、放上时间线、取回源码、原位替换', async ({ app, page, baseURL }) => {
-  const requests: { graphic: any; stillsMs?: number[] }[] = [];
-  await page.route('**/api/graphic/render', (route) => {
-    const body = route.request().postDataJSON() as (typeof requests)[number];
+interface Request { graphic: any; stillsMs?: number[] }
+/** 假的渲染接口：立即返回；gate.wait 可以让整段渲染停住 */
+async function connect(page: Page, baseURL: string): Promise<{ requests: Request[]; gate: { wait: Promise<void> | null }; use(name: string, args?: Record<string, unknown>): Promise<{ error: boolean; text: string; images: number; first: string; json: any }> }> {
+  const requests: Request[] = [], gate: { wait: Promise<void> | null } = { wait: null };
+  await page.route('**/api/graphic/render', async (route) => {
+    const body = route.request().postDataJSON() as Request;
     requests.push(body);
+    if (!body.stillsMs) await gate.wait;
     const event = body.stillsMs ? { type: 'stills', images: body.stillsMs.map(() => readFileSync(join(dir, 'a.png')).toString('base64')), stats: { totalMs: 900 } } : { type: 'done', file: 'x', graphic: { ...body.graphic, engineVersion: '4.0.1' } };
-    return route.fulfill({ contentType: 'application/x-ndjson', body: `${JSON.stringify({ type: 'progress', stage: 'render', ratio: 0.5 })}\n${JSON.stringify(event)}\n` });
+    await route.fulfill({ contentType: 'application/x-ndjson', body: `${JSON.stringify({ type: 'progress', stage: 'render', ratio: 0.5 })}\n${JSON.stringify(event)}\n` });
   });
   await page.route('**/api/graphic/file/x', (route) => route.fulfill({ contentType: 'video/webm', body: readFileSync(join(dir, 'a.webm')) }));
   const mcp = client = new Client({ name: 'claude-code', version: '1' });
-  await mcp.connect(new StdioClientTransport({ command: process.execPath, args: [bin, 'mcp', '--port', new URL(baseURL!).port], stderr: 'inherit', env: { ...process.env as Record<string, string>, OPENCUT_GRAPHICS: dir } }));
+  await mcp.connect(new StdioClientTransport({ command: process.execPath, args: [bin, 'mcp', '--port', new URL(baseURL).port], stderr: 'inherit', env: { ...process.env as Record<string, string>, OPENCUT_GRAPHICS: dir } }));
   const use = async (name: string, args: Record<string, unknown> = {}) => {
     const r = await mcp.callTool({ name, arguments: args }, undefined, { timeout: 120_000 }), content = r.content as { type: string; text?: string }[], text = content[0]!.text!;
     return { error: Boolean(r.isError), text, images: content.length - 1, first: (content[1] as { data?: string } | undefined)?.data ?? '', json: text.startsWith('{') ? JSON.parse(text.split('\n')[0]!) : null };
   };
+  return { requests, gate, use };
+}
 
+test('看现场、静图检查、放上时间线、取回源码、原位替换', async ({ app, page, baseURL }) => {
+  const { requests, use } = await connect(page, baseURL!);
   await app.newProject({ ratio: '16:9' });
   const [photo] = await app.importFixtures('photo.jpg');
   await app.run({ name: 'add_clip', params: { assetId: photo, durationMs: 6000 } }, { name: 'set_asset_analysis', params: { assetId: photo, analysis: {} } }, { name: 'add_captions', params: { captions: [{ startMs: 1000, endMs: 3000, text: '翻了四倍' }] } });
@@ -86,7 +94,7 @@ test('看现场、静图检查、放上时间线、取回源码、原位替换',
   // 用户在面板里改过之后，智能体用手里的旧参数再渲染：先告诉它变了什么，再渲染时沿用用户的值；这次写明的除外
   await select(app, clipId);
   await page.getByTestId('graphic-tab').getByLabel('文字', { exact: true }).fill('五倍');
-  await expect.poll(async () => (await app.draft()).assets[((await app.draft()).tracks.flatMap((t) => t.clips).find((c) => c.id === clipId) as { assetId: string }).assetId]!.graphic!.props.word).toBe('五倍');
+  await expect.poll(async () => { const d = await app.draft(); return d.assets[(d.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId) as { assetId: string }).assetId]!.graphic!.props.word; }).toBe('五倍');
   await use('render_graphic', { project: 'badge', props: { word: '四倍' }, files: base.files, atMs: 0, preview: [0] });
   expect((await use('render_graphic', { project: 'badge', clipId })).text).toContain('五倍');
   const kept = await use('render_graphic', { project: 'badge', clipId, props: { hitMs: 500 } });
@@ -97,4 +105,31 @@ test('看现场、静图检查、放上时间线、取回源码、原位替换',
   await page.evaluate(() => { for (let i = 0; i < 3; i++) window.opencut.runAction('edit.undo'); });
   await use('get_editor_state'); await use('undo');
   expect((await app.draft()).tracks.flatMap((t) => t.clips).some((c) => c.id === clipId)).toBe(false);
+});
+
+test('用户正在改参数时智能体也来渲染：两边的改动都留下', async ({ app, page, baseURL }) => {
+  const { requests, gate, use } = await connect(page, baseURL!), word = page.getByTestId('graphic-tab').getByLabel('文字', { exact: true });
+  const full = () => requests.filter((r) => !r.stillsMs).map((r) => r.graphic.props);
+  await app.newProject({ ratio: '16:9' });
+  await use('get_editor_state');
+  const placed = await use('render_graphic', { project: 'race', files: { 'index.tsx': 'export default () => null' }, atMs: 0, durationMs: 2000, width: 640, height: 360, props: { word: '四倍', color: '#ff0000' }, params: [{ key: 'word', label: '文字', type: 'text' }, { key: 'color', label: '颜色', type: 'color' }] });
+  expect(placed.error, placed.text).toBe(false);
+  const { clipId } = placed.json, now = async () => { const d = await app.draft(); return d.assets[(d.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId) as { assetId: string }).assetId]!.graphic!.props; };
+  await select(app, clipId);
+  // 面板里的改动还在等停手，智能体只想换颜色
+  await word.fill('五倍');
+  const first = await use('render_graphic', { project: 'race', clipId, props: { color: '#00ff00' } });
+  expect(first.json.keptUserEdits, first.text).toContain('五倍');
+  expect(await now()).toEqual({ word: '五倍', color: '#00ff00' });
+  expect(full()).toHaveLength(2);
+  // 智能体渲染到一半，用户又改了：按最新的再画一遍，不写入过时的那一版
+  await use('get_editor_state');
+  let release!: () => void; gate.wait = new Promise((ok) => { release = ok; });
+  const second = use('render_graphic', { project: 'race', clipId, props: { color: '#0000ff' } });
+  await expect.poll(() => full().length).toBe(3);
+  await word.fill('六倍');
+  gate.wait = null; release();
+  expect((await second).json.keptUserEdits, (await second).text).toContain('六倍');
+  expect(full().slice(2)).toEqual([{ word: '五倍', color: '#0000ff' }, { word: '六倍', color: '#0000ff' }]);
+  expect(await now()).toEqual({ word: '六倍', color: '#0000ff' });
 });

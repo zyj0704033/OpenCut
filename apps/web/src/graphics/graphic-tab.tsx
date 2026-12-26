@@ -1,12 +1,14 @@
 import { graphicOf, graphicTimings, realignGraphic, refitGraphic, type Clip, type Draft, type Graphic } from '@opencut/core';
-import { Check, CircleAlert, Copy, ExternalLink, RefreshCw } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { liveStore } from '@/ai/live/store.ts';
+import { Check, CircleAlert, Copy, ExternalLink, Play, RefreshCw } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { seekTimeline } from '@/app/seek.ts';
+import { services } from '@/app/services.ts';
 import { useEditor } from '@/store';
 import { Button, NumberField, Progress, Section, toast } from '@/ui';
 import { Row } from '@/workspace/inspector/rows.tsx';
 import shared from '@/workspace/inspector/inspector.module.css';
-import { changeGraphic, discardEdit, editKey, edited, graphicStore, refreshStatus, retryEdit, type GraphicEdit } from './edits.ts';
+import { WishBox, editPrompt } from './ask.tsx';
+import { changeGraphic, discardEdit, editOf, edited, graphicStore, refreshStatus, retryEdit, type GraphicEdit } from './edits.ts';
 import css from './graphics.module.css';
 import { GraphicParams } from './params.tsx';
 import { realign } from './place.ts';
@@ -24,8 +26,8 @@ export function CopyText({ label, text }: { label: string; text: string }) {
 const misaligned = (draft: Draft, sequenceId: string, clips: readonly Clip[]): string[] => clips.filter((c) => realignGraphic(draft, sequenceId, c)).map((c) => c.id);
 
 export function GraphicTab({ clips }: { clips: readonly Clip[] }) {
-  const clip = clips[0]!, key = editKey(clips), draft = useEditor((s) => s.committed), sequenceId = useEditor((s) => s.sequenceId);
-  const saved = useEditor((s) => graphicOf(s.draft, clip)), edit = graphicStore((s) => s.edits[key]), status = graphicStore((s) => s.status);
+  const clip = clips[0]!, root = useRef<HTMLDivElement>(null), draft = useEditor((s) => s.committed), sequenceId = useEditor((s) => s.sequenceId);
+  const saved = useEditor((s) => graphicOf(s.draft, clip)), edit = graphicStore((s) => editOf(s.edits, clip.id)), status = graphicStore((s) => s.status);
   useEffect(() => {
     void refreshStatus();
     // 用户多半是去终端里安装或启动服务，回来时自动更新状态
@@ -33,6 +35,8 @@ export function GraphicTab({ clips }: { clips: readonly Clip[] }) {
     window.addEventListener('focus', recheck);
     return () => window.removeEventListener('focus', recheck);
   }, []);
+  // 每段动效的参数都不同，换一段就从头看起
+  useLayoutEffect(() => { root.current?.closest('[data-testid="inspector-body"]')?.scrollTo({ top: 0 }); }, []);
   const tracks = useEditor((s) => s.draft.tracks);
   const off = useMemo(() => ({ here: misaligned(draft, sequenceId, clips), all: misaligned(draft, sequenceId, (sequenceId === 'root' ? draft.tracks : draft.compounds[sequenceId]?.tracks ?? []).flatMap((t) => t.clips)) }), [draft, sequenceId, clips]);
   if (!saved) return null;
@@ -41,7 +45,7 @@ export function GraphicTab({ clips }: { clips: readonly Clip[] }) {
   const refit = !edit && clips.length === 1 ? refitGraphic(draft, clip) : null;
   return (
     <>
-      <div className={css.tab} data-testid="graphic-tab">
+      <div ref={root} className={css.tab} data-testid="graphic-tab">
         {!ready && <Setup />}
         {!edit && off.here.length > 0 && (
           <div className={css.notice} role="status">
@@ -50,6 +54,7 @@ export function GraphicTab({ clips }: { clips: readonly Clip[] }) {
             {off.all.length > off.here.length && <Button size="s" disabled={!ready} onClick={() => off.all.forEach(realign)}>全部对齐（{off.all.length} 段）</Button>}
           </div>
         )}
+        <AskAgent clip={clip} graphic={saved} />
         <div inert={!ready || locked} data-off={!ready || locked || undefined} className={css.params}>
           <Section title="参数">
             {g.params.length ? <GraphicParams clips={clips} graphic={g} timings={graphicTimings(draft, sequenceId, clip)} /> : <p className={shared.tip}>这段动效没有开放可调的参数，可以让 Agent 直接改代码。</p>}
@@ -59,9 +64,8 @@ export function GraphicTab({ clips }: { clips: readonly Clip[] }) {
             {refit && <div className={css.notice}><span>片段剪短过，结尾动画可能不完整</span><Button size="s" onClick={() => changeGraphic(clips, refit, { label: '按现在长度重做动效', now: true })}>按现在长度重做</Button></div>}
           </Section>
         </div>
-        <AskAgent clip={clip} graphic={saved} />
       </div>
-      <StatusBar edit={edit} ready={ready} />
+      <StatusBar clip={clip} edit={edit} ready={ready} />
     </>
   );
 }
@@ -86,9 +90,14 @@ function Setup() {
 }
 const Card = ({ title, action, children }: { title: string; action: ReactNode; children: ReactNode }) => <section className={css.setup} aria-label={title}><header><h3>{title}</h3>{action}</header>{children}</section>;
 
+const seconds = (ms: number): string => { const s = Math.max(1, Math.round(ms / 1000)); return s < 10 ? `${s} 秒` : s < 90 ? `${Math.ceil(s / 5) * 5} 秒` : `${Math.ceil(s / 60)} 分钟`; };
 /** 参数改动到画面更新之间的状态 */
-function StatusBar({ edit, ready }: { edit: GraphicEdit | undefined; ready: boolean }) {
-  if (!edit) return ready ? <div className={css.status} data-idle><span>改动后画面自动更新</span></div> : null;
+function StatusBar({ clip, edit, ready }: { clip: Clip; edit: GraphicEdit | undefined; ready: boolean }) {
+  const still = graphicStore((s) => (s.still && s.still.key === edit?.key ? (s.still.url ? 'shown' : 'drawing') : null)), updated = graphicStore((s) => s.updated.includes(clip.id));
+  if (!edit) {
+    if (updated) return <div className={css.status} data-idle role="status"><div><span className={css.updated}><Check size={12} />画面已更新</span><Button size="s" icon={Play} onClick={() => void seekTimeline(clip.startMs).then(() => services().media.player.play())}>从头播放这段</Button></div></div>;
+    return ready ? <div className={css.status} data-idle><span>改动后画面自动更新</span></div> : null;
+  }
   const cancel = <Button size="s" onClick={() => discardEdit(edit.key)}>放弃改动</Button>;
   if (edit.stage === 'failed' || edit.stage === 'blocked') {
     const blocked = edit.stage === 'blocked', { error } = edit;
@@ -100,23 +109,21 @@ function StatusBar({ edit, ready }: { edit: GraphicEdit | undefined; ready: bool
       </div>
     );
   }
-  const rendering = edit.stage === 'rendering';
+  const rendering = edit.stage === 'rendering', wait = still === 'drawing' ? '正在画预览，停手后更新整段' : still === 'shown' ? '已画出预览，停手后更新整段' : '停手后开始更新画面';
   return (
     <div className={css.status} role="status">
-      <div><span>{rendering ? `正在更新画面 · ${edit.detail} ${Math.round(edit.ratio * 100)}%` : edit.stage === 'queued' ? '等前一段动效更新完' : '停手后开始更新画面'}</span>{cancel}</div>
+      <div><span>{rendering ? `正在更新画面 · ${edit.detail} ${Math.round(edit.ratio * 100)}%${edit.etaMs === null ? '' : ` · 约剩 ${seconds(edit.etaMs)}`}` : edit.stage === 'queued' ? '等前一段动效更新完' : wait}</span>{cancel}</div>
       <Progress value={rendering ? edit.ratio : 0} />
-      {rendering && <small>更新完成前仍播放原来的画面，可以继续剪辑</small>}
+      {rendering && <small>{still === 'shown' ? '停在这一帧看到的已是改动后的样子，播放时仍是原来的画面' : '更新完成前仍播放原来的画面，可以继续剪辑'}</small>}
     </div>
   );
 }
 
 function AskAgent({ clip, graphic }: { clip: Clip; graphic: Graphic }) {
-  const id = useEditor((s) => s.draft.id), name = useEditor((s) => s.draft.name), title = useEditor((s) => ('assetId' in clip ? s.draft.assets[clip.assetId]?.name ?? '' : '')), info = liveStore((s) => s.info);
-  const slash = info?.windows ? '\\' : '/', guide = info ? `操作方法见 ${info.root.replace(/[\\/]$/, '')}${slash}AGENTS.md。` : '';
+  const title = useEditor((s) => ('assetId' in clip ? s.draft.assets[clip.assetId]?.name ?? '' : ''));
   return (
     <Section title="让 Agent 改" actions={<Button size="s" variant="ghost" onClick={() => viewSource(title, graphic.files)}>查看代码</Button>}>
-      <p className={shared.tip}>换样式、改动作、加内容时，把这句话发给 Claude Code 或 Codex，后面写上你想要的效果：</p>
-      <CopyText label="提示词" text={`用 OpenCut 修改草稿「${name}」（编号 ${id}）里的动效「${title}」（片段 ${clip.id}）：先用 open_graphic 取出代码，改好后用 render_graphic 换掉这个片段，别的不要动。${guide}我想要：`} />
+      <WishBox label="想怎么改" placeholder="换样式、改动作、加内容，说说想要的效果" prompt={(wish) => editPrompt(clip.id, title, wish)} />
     </Section>
   );
 }

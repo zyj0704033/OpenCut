@@ -1,5 +1,5 @@
 import { AbsoluteFill } from 'remotion';
-import { Canvas, Draw, Shade, bounds, clamp, ease, edge, font, lerp, place, smoothTrack, trackAt, useClock, useFit, useStage, type TrackPoint } from '@opencut/kit';
+import { Canvas, Draw, Shade, bounds, clamp, ease, edge, font, lerp, measure, place, smoothTrack, trackAt, useClock, useFit, useStage, type TrackPoint } from '@opencut/kit';
 
 const TEXT = font('noto-sans-sc');
 
@@ -18,7 +18,7 @@ export default function TrackCallout({ track, title, note, showAtMs, noteAtMs, s
   // 位置按整段轨迹的外框定一次，不会中途跳到另一边
   const spots = path.filter((p) => p.ms <= c.durationMs + 200).map((p) => trackAt(path, p.ms, s)), area = bounds(spots, Math.max(...spots.map((p) => Math.max(p.w, p.h))) / 2);
   const room = s.portrait ? safe.w * 0.62 : safe.w * 0.4, titleSize = useFit(title, { family: TEXT, weight: 900, width: room, max: u * 7.6 }), noteSize = useFit(note || ' ', { family: TEXT, weight: 500, width: room * 1.1, max: u * 3.9 });
-  const w = Math.max([...title].length * titleSize, [...note].length * noteSize) * 1.02, h = titleSize * 1.35 + (note ? noteSize * 2.1 : 0), gap = u * reach;
+  const w = Math.max(measure(title, { family: TEXT, weight: 900, size: titleSize }), measure(note, { family: TEXT, weight: 500, size: noteSize })) * 1.02, h = titleSize * 1.35 + (note ? noteSize * 2.1 : 0), gap = u * reach;
   const box = place({ w, h }, { around: area, within: safe, gap, prefer: side === 'left' ? ['left'] : side === 'right' ? ['right'] : s.portrait ? ['top', 'bottom', 'right', 'left'] : ['right', 'left', 'top', 'bottom'] });
   // 放在左右时，文字略高于目标，引线有一个折角；放在上下时，引线像旗杆一样立在文字左边
   const pole = box.side === 'top' || box.side === 'bottom', bx = pole ? clamp(area.x + area.w / 2 + u * 2.2, safe.x + u * 2.2, Math.max(safe.x + u * 2.2, safe.x + safe.w - w)) : box.x, by = clamp(box.y - (pole ? 0 : u * 9), safe.y, safe.y + safe.h - h), ruleY = by + titleSize * 1.32, toRight = pole || bx + w / 2 >= here.x;

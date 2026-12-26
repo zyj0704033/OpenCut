@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { captureCover } from '@/app/capture.ts';
 import { services } from '@/app/services.ts';
 import { AUDIO_FORMATS, MediaError, isAudioFormat, type ExportCapabilities, type AudioFormat, type ExportProgress, type ExportResult } from '@/contracts';
+import { graphicStore, settleEdits, working } from '@/graphics/edits.ts';
 import { editor, selectedClips } from '@/store';
 import { Button, Dialog, Field, Input, NumberField, Segmented, Select, openDialog, toast } from '@/ui';
 import { downloadBlob } from '../lib/download.ts';
@@ -13,7 +14,7 @@ import css from './topbar.module.css';
 
 const AUDIO_LABELS: Record<AudioFormat, string> = { m4a: 'm4a（AAC，体积小）', mp3: 'mp3（兼容性最好）', wav: 'wav（无损，体积大）' };
 const PHASES: Record<ExportProgress['phase'], string> = { prepare: '正在准备素材', audio: '正在处理声音', video: '正在渲染画面', finalize: '正在写入文件' };
-type Stage = { kind: 'setup' } | { kind: 'running'; progress: ExportProgress; startedAt: number } | { kind: 'done'; result: ExportResult; url: string; tookMs: number };
+type Stage = { kind: 'setup' } | { kind: 'waiting' } | { kind: 'running'; progress: ExportProgress; startedAt: number } | { kind: 'done'; result: ExportResult; url: string; tookMs: number };
 let open = false;
 
 export function openExport(): void {
@@ -37,8 +38,8 @@ function Ring({ value }: { value: number }) {
   return <svg className={css.ring} viewBox="0 0 80 80"><circle cx="40" cy="40" r={r} /><circle cx="40" cy="40" r={r} strokeDasharray={c} strokeDashoffset={c * (1 - value)} data-bar /></svg>;
 }
 function ExportDialog({ close }: { close(): void }) {
-  // 导出以打开对话框时的草稿为准，期间的改动不影响成片
-  const [draft] = useState(() => editor.draft), total = sequenceDuration(draft), { canvas } = draft;
+  // 导出以打开对话框时的草稿为准，期间的改动不影响成片；只有正在更新的动效画完后换成新的画面
+  const [draft, setDraft] = useState(() => editor.draft), total = sequenceDuration(draft), { canvas } = draft;
   const selection = useMemo(() => { const c = selectedClips(); return c.length ? { startMs: Math.min(...c.map((x) => x.startMs)), endMs: Math.max(...c.map(clipEnd)) } : null; }, []);
   const saved = usePrefs((s) => s.exportPrefs), prefs = { ...DEFAULT_EXPORT, ...saved }, set = (patch: Partial<ExportPrefs>) => prefsStore.setState({ exportPrefs: { ...prefs, ...patch } });
   const [name, setName] = useState(draft.name), [caps, setCaps] = useState<ExportCapabilities | null>(null), [part, setPart] = useState<'all' | 'selection'>('all');
@@ -60,7 +61,9 @@ function ExportDialog({ close }: { close(): void }) {
 
   const range = part === 'selection' && selection ? selection : undefined, durationMs = range ? range.endMs - range.startMs : total;
   const options = planExport(prefs, canvas, name.trim() || draft.name, caps, range), size = estimateBytes(options, durationMs);
-  const run = async () => {
+  const edits = Object.values(graphicStore((s) => s.edits)), updating = edits.filter(working).length, stuck = edits.length - updating, waited = useRef(updating > 0);
+  useEffect(() => { if (updating) waited.current = true; else if (waited.current) { waited.current = false; setDraft(editor.draft); } }, [updating]);
+  const run = async (draft: Draft) => {
     const control = (abort.current = new AbortController()), startedAt = performance.now(), original = title.current;
     setStage({ kind: 'running', startedAt, progress: { phase: 'prepare', ratio: 0, etaMs: null } });
     try {
@@ -74,6 +77,15 @@ function ExportDialog({ close }: { close(): void }) {
       if (!(error instanceof MediaError)) console.error(error);
       toast.error(error instanceof MediaError ? error.message : '导出失败，请重试');
     } finally { document.title = original; }
+  };
+  /** 等动效的新画面都画好再导出。有的没更新成功时停下来，让用户决定 */
+  const runUpdated = async () => {
+    const control = (abort.current = new AbortController());
+    setStage({ kind: 'waiting' });
+    try { await settleEdits(control.signal); } catch { return; }
+    if (Object.keys(graphicStore.getState().edits).length) { setStage({ kind: 'setup' }); return; }
+    setDraft(editor.draft);
+    await run(editor.draft);
   };
   const cancel = () => { abort.current?.abort(); setStage({ kind: 'setup' }); toast.info('已取消导出'); };
   const saveAs = async (result: ExportResult) => {
@@ -91,6 +103,18 @@ function ExportDialog({ close }: { close(): void }) {
           <div className={css.doneInfo}><Check size={16} strokeWidth={3} /><b>{result.fileName}</b><span>已保存到浏览器的下载文件夹</span></div>
           <p>{[formatBytes(result.blob.size), formatDuration(result.durationMs), ...(result.videoCodec ? [`${options.width}×${options.height}`, `${options.fps} 帧/秒`] : []), result.videoCodec, result.audioCodec, `用时 ${formatDuration(stage.tookMs)}`].filter(Boolean).join(' · ')}</p>
           {result.warning && <p className={css.warn}>{result.warning}</p>}
+        </div>
+      </Dialog>
+    );
+  }
+  if (stage.kind === 'waiting') {
+    const now = edits.find((e) => e.stage === 'rendering');
+    return (
+      <Dialog title="等动效更新完" width={480} dismissible={false} onClose={() => undefined} footer={<Button onClick={() => { abort.current?.abort(); setStage({ kind: 'setup' }); }}>先不导出</Button>}>
+        <div className={css.running}>
+          <div className={css.runCover}>{cover && <img src={cover} alt="" />}<Ring value={now?.ratio ?? 0} /><b>{Math.floor((now?.ratio ?? 0) * 100)}<small>%</small></b></div>
+          <div>{`还有 ${updating} 段动效在更新${now?.etaMs ? `，约剩 ${formatDuration(now.etaMs)}` : ''}`}</div>
+          <p>更新完会自动开始导出，请保持此页面打开。</p>
         </div>
       </Dialog>
     );
@@ -113,11 +137,13 @@ function ExportDialog({ close }: { close(): void }) {
   const kind = kinds.some((k) => k.value === prefs.kind) ? prefs.kind : 'video', formats = (['mp4', 'webm'] as const).filter((f) => !caps || caps.formats.includes(f)), audioFormats = AUDIO_FORMATS.filter((f) => !caps || caps.formats.includes(f)), audio = kind === 'audio';
   const codecs = CODECS_FOR[options.format === 'webm' ? 'webm' : 'mp4'].filter((c) => !caps || caps.videoCodecs.includes(c)), mbps = (tier: Exclude<BitrateTier, 'custom'>) => `${(videoBitrate(options, options.fps, options.videoCodec, tier) / 1e6).toFixed(1)} Mbps`;
   return (
-    <Dialog title="导出" width={720} onClose={close} footer={<><span className={css.summary}>{prefs.kind === 'audio' ? <FileAudio size={14} /> : <FileVideo size={14} />}{formatDuration(durationMs)}<i />约 {formatBytes(size)}</span><Button onClick={close}>取消</Button><Button variant="primary" icon={Download} disabled={!caps} onClick={() => void run()}>导出</Button></>}>
+    <Dialog title="导出" width={720} onClose={close} footer={<><span className={css.summary}>{prefs.kind === 'audio' ? <FileAudio size={14} /> : <FileVideo size={14} />}{formatDuration(durationMs)}<i />约 {formatBytes(size)}</span>{updating > 0 ? <><Button disabled={!caps} onClick={() => void run(draft)}>用现在的画面导出</Button><Button variant="primary" icon={Download} disabled={!caps} onClick={() => void runUpdated()}>更新完自动导出</Button></> : <><Button onClick={close}>取消</Button><Button variant="primary" icon={Download} disabled={!caps} onClick={() => void run(draft)}>导出</Button></>}</>}>
       <div className={css.export}>
         <div className={css.exportCover}>{cover ? <img src={cover} alt="封面" /> : <Film size={28} strokeWidth={1.2} />}</div>
         <div className={css.exportForm}>
           {lost.length > 0 && <p className={css.warn} role="alert">{`有 ${lost.length} 个素材的文件找不到了，导出后对应位置会是空白：${lost.slice(0, 3).join('、')}${lost.length > 3 ? ' 等' : ''}。可在媒体面板重新链接后再导出`}</p>}
+          {updating > 0 && <p className={css.warn} role="alert">{`${updating} 段动效还在更新，现在导出用的是改动前的画面`}</p>}
+          {stuck > 0 && <p className={css.warn} role="alert">{`${stuck} 段动效的改动没有生效，成片会用改动前的画面。选中它可以在右侧重试或放弃改动`}</p>}
           <Segmented label="导出类型" value={kind} options={kinds} onChange={(v) => set({ kind: v })} />
           <Field label="标题"><Input aria-label="导出文件名" value={name} onChange={(e) => setName(e.target.value)} /></Field>
           {selection && <Field label="范围"><Segmented label="导出范围" value={part} options={[{ value: 'all', label: '全部' }, { value: 'selection', label: '所选片段' }]} onChange={(v) => setPart(v)} /></Field>}

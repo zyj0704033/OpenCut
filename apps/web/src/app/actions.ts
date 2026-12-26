@@ -2,15 +2,15 @@ import { call } from '@opencut/core';
 import { Clipboard, Copy, Redo2, Scissors, Trash2, Undo2 } from 'lucide-react';
 import type { ActionDef } from '@/contracts';
 import {
-  clearSelection, copySelection, currentSequence, dispatch, dispatchAll, editor, editorStore, headTime, redo, selectClips, selectedClips, undo,
+  clearSelection, copySelection, currentSequence, dispatch, dispatchAll, editorStore, headTime, redo, redoLabel, selectClips, selectedClips, undo, undoLabel,
 } from '@/store';
 
 const hasSelection = () => editorStore.getState().selectedClipIds.length > 0;
 
 /** 与具体区域无关的基础编辑动作。区域自有动作（分割、播放、缩放时间线等）在各自 register 中登记。 */
 export const appActions: ActionDef[] = [
-  { id: 'edit.undo', title: '撤销', icon: Undo2, keys: ['Mod+Z'], group: '编辑', order: 1, placements: ['appMenu'], enabled: () => editor.canUndo, run: undo },
-  { id: 'edit.redo', title: '恢复', icon: Redo2, keys: ['Mod+Shift+Z', 'Mod+Y'], group: '编辑', order: 2, placements: ['appMenu'], enabled: () => editor.canRedo, run: redo },
+  { id: 'edit.undo', title: '撤销', icon: Undo2, keys: ['Mod+Z'], group: '编辑', order: 1, placements: ['appMenu'], enabled: () => undoLabel() !== null, run: undo },
+  { id: 'edit.redo', title: '恢复', icon: Redo2, keys: ['Mod+Shift+Z', 'Mod+Y'], group: '编辑', order: 2, placements: ['appMenu'], enabled: () => redoLabel() !== null, run: redo },
   { id: 'edit.copy', title: '复制', icon: Copy, keys: ['Mod+C'], group: '编辑', order: 10, placements: ['clipMenu'], enabled: hasSelection, run: () => { copySelection(); } },
   { id: 'edit.cut', title: '剪切', icon: Scissors, keys: ['Mod+X'], group: '编辑', order: 11, placements: ['clipMenu'], enabled: hasSelection,
     run: () => { if (copySelection()) dispatch('delete_clips', { clipIds: editorStore.getState().selectedClipIds }, { label: '剪切' }); } },

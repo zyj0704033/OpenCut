@@ -19,7 +19,7 @@
 - `place({ w, h }, { around, avoid, within: safe, gap, prefer })` 在目标旁边找一块不挡东西的位置
 - `bounds(点[], 外扩)` `overlap(框, 框)` `toPixels(点, stage)`
 
-**文字** `font('noto-serif-sc')` 在模块顶层调用，返回字体名。`useFit(文字或多行, { family, weight, width, max, spacing })` 返回放得下的字号。`edge(字号)` 作 `textShadow`，让浅色字在亮处站得住。`formatNumber(值, { digits, wan })` `digitsOf(值)` `measure`。
+**文字** `font('noto-serif-sc')` 在模块顶层调用，返回字体名。`useFit(文字或多行, { family, weight, width, max, spacing })` 返回放得下的字号。`useLines(文字, { …同上, height, min, maxLines })` 会折行：返回 `{ lines, size, width }`，`width` 是量出来的实际宽度，回车和 / 也算分行。`splitLines(文字, 行数)` 在标点处断开。`edge(字号)` 作 `textShadow`，让浅色字在亮处站得住。`formatNumber(值, { digits, wan })` `digitsOf(值)`。`measure(文字, { family, weight, size, spacing })` 量宽度，先调用 `useGlyphs(文字, family, weight)` 等字体载入。
 
 **颜色** `mix(a, b, t)` `alpha(色, 不透明度)` `contrast(a, b)` `inkOn(底色)` `luminance`。
 

@@ -28,16 +28,52 @@ export function measure(text: string, { family, size, weight = 400, spacing = 0 
   context.font = `${weight} ${size}px ${family}`;
   return context.measureText(text).width + [...text].length * spacing * size;
 }
-/** 放得进 width 的最大字号，不超过 max。文字改长后自动缩小，不会溢出。多行传数组，按最长的一行算 */
-export function useFit(text: string | readonly string[], { family, weight = 400, width, max, spacing = 0 }: { family: string; weight?: number; width: number; max: number; spacing?: number }): number {
-  const lines = typeof text === 'string' ? [text] : text, all = lines.join(''), [, ready] = useState(''), [handle] = useState(() => delayRender('量文字'));
+/** 等 family 载入 text 用到的字后重画一次，之后直接用 measure 才准。useFit、useLines 已经包含 */
+export function useGlyphs(text: string, family: string, weight: number): void {
+  const [, ready] = useState(''), [handle] = useState(() => delayRender('量文字'));
   useEffect(() => {
     let live = true;
-    void Promise.resolve(listed.get(family)).then(() => document.fonts.load(`${weight} 40px ${family}`, all)).catch(() => undefined).then(() => { if (live) ready(all); requestAnimationFrame(() => continueRender(handle)); });
+    void Promise.resolve(listed.get(family)).then(() => document.fonts.load(`${weight} 40px ${family}`, text)).catch(() => undefined).then(() => { if (live) ready(text); requestAnimationFrame(() => continueRender(handle)); });
     return () => { live = false; };
-  }, [all, family, weight, handle]);
+  }, [text, family, weight, handle]);
+}
+/** 放得进 width 的最大字号，不超过 max。文字改长后自动缩小，不会溢出。多行传数组，按最长的一行算 */
+export function useFit(text: string | readonly string[], { family, weight = 400, width, max, spacing = 0 }: { family: string; weight?: number; width: number; max: number; spacing?: number }): number {
+  const lines = typeof text === 'string' ? [text] : text;
+  useGlyphs(lines.join(''), family, weight);
   const widest = Math.max(1, ...lines.map((l) => measure(l, { family, weight, size: 100, spacing })));
   return Math.min(max, (width / widest) * 100);
+}
+
+/** 用户写的分行：回车或 / 都算；24/7、km/h 里的 / 不算 */
+export const linesOf = (text: string): string[] => text.split(/\n|(?<![A-Za-z0-9])\/|\/(?![A-Za-z0-9])/).map((l) => l.trim()).filter(Boolean);
+const STOP = /[，。、！？：；,.!?:;…—)）」』》]\s*$/, HEAD = /^[，。、！？：；,.!?:;…)）」』》]/;
+/** 拆成 count 行：长短相近，优先在标点和空格处断，不拆开英文单词。width 量出一段文字的宽 */
+export function splitLines(text: string, count: number, width: (s: string) => number = (s) => [...s].length): string[] {
+  const parts = text.match(/[\p{Script=Latin}\p{N}][\p{Script=Latin}\p{N}.,:%'’+\-]*\s*|\s+|./gu) ?? [text], goal = width(text) / count;
+  let best: { cost: number; lines: string[] } | null = null;
+  const walk = (from: number, left: number, cost: number, lines: string[]): void => {
+    if (best && cost >= best.cost) return;
+    if (left === 1) { const last = parts.slice(from).join(''), total = cost + Math.abs(width(last) - goal) / goal; if (last.trim() && (!best || total < best.cost)) best = { cost: total, lines: [...lines, last.trim()] }; return; }
+    for (let i = from + 1; i <= parts.length - left + 1; i++) {
+      const line = parts.slice(from, i).join('');
+      walk(i, left - 1, cost + Math.abs(width(line) - goal) / goal + (STOP.test(line) ? -0.3 : /\s$/.test(line) ? 0 : 0.1) + (HEAD.test(parts[i] ?? '') ? 5 : 0) + 0.3, [...lines, line.trim()]);
+    }
+  };
+  walk(0, count, 0, []);
+  return (best as { lines: string[] } | null)?.lines ?? [text];
+}
+/**
+ * 会折行的 useFit：一行放下时字号不到 min，就拆成两行（最多 maxLines），取字最大的排法。
+ * height 限制总高。返回各行、字号和最宽一行的实际宽度，排版按这个宽度算，不要用字数估。
+ */
+export function useLines(text: string | readonly string[], { family, weight = 400, width, height = Infinity, max, min = 0, spacing = 0, lineHeight = 1.22, maxLines = 2 }: { family: string; weight?: number; width: number; height?: number; max: number; min?: number; spacing?: number; lineHeight?: number; maxLines?: number }): { lines: string[]; size: number; width: number } {
+  const given = typeof text === 'string' ? linesOf(text) : [...text];
+  useGlyphs(given.join('') || ' ', family, weight);
+  const wide = (l: string) => measure(l, { family, weight, size: 100, spacing }), fit = (lines: string[]) => ({ lines, size: Math.min(max, (width / Math.max(1, ...lines.map(wide))) * 100, height / (lines.length * lineHeight)) });
+  let best = fit(given);
+  if (given.length === 1) for (let n = 2; n <= maxLines && best.size < min; n++) { const next = fit(splitLines(given[0]!, n, wide)); if (next.size > best.size) best = next; }
+  return { ...best, width: (Math.max(0, ...best.lines.map(wide)) * best.size) / 100 };
 }
 
 /** 大数字的写法：1234 → 1,234；用 wan 时 25000 → 2.5万 */

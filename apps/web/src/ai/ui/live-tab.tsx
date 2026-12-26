@@ -1,8 +1,9 @@
 import { Check, CircleAlert, Copy, PlugZap, Undo2 } from 'lucide-react';
 import { useState } from 'react';
-import { undo, uiStore, useEditor } from '@/store';
+import { cancelPreview, editor, editorStore, uiStore, useEditor } from '@/store';
 import { Button, Spinner, Switch, toast } from '@/ui';
 import { agentName, liveStore, setLiveEnabled, type Activity } from '../live/store.ts';
+import { GRAPHIC_IDEAS, openMakeGraphic } from '@/graphics/ask.tsx';
 import css from './ai.module.css';
 import { openPanel, PANEL_ID, panelStore } from './panel-store.ts';
 
@@ -31,6 +32,9 @@ export function LiveTab() {
         <h3>让 Claude Code 或 Codex 直接剪这个视频</h3>
         <p>保持这份草稿打开，把这句话发给它，后面写上你想要的效果。它只会改这一份，你可以另开窗口看别的草稿：</p>
         <CopyBox label="提示词" text={`用 OpenCut 剪辑草稿「${name}」（编号 ${id}），只改这一份。操作方法见 ${root}${slash}AGENTS.md。我想要：`} />
+        <h3>让它为这条视频现做动效</h3>
+        <p>图表、标注、标题、关键词，它会对着画面和每个字的时刻写代码画出来。先把播放头移到那句话上，再点一个试试：</p>
+        <div className={css.ideas}>{GRAPHIC_IDEAS.map((i) => <button key={i} type="button" onClick={() => openMakeGraphic(i)}>{i}</button>)}</div>
         <h3>长期使用：装成 MCP 工具</h3>
         <p>在终端里运行一次，以后新开的对话直接说「用 OpenCut 剪……」就行。Codex 建议用这种方式。</p>
         <h4>Claude Code</h4><CopyBox label="Claude Code 接入命令" text={`claude mcp add --scope user opencut -- ${command}`} />
@@ -40,6 +44,8 @@ export function LiveTab() {
   );
 }
 
+/** 撤的就是这一步，不受动效里还没生效的改动影响 */
+const undoOwn = () => { if (editorStore.getState().previewing) cancelPreview(); else editor.undo(); };
 function Log({ items }: { items: Activity[] }) {
   const { entries, position } = useEditor((s) => s.history), last = entries[position - 1]?.id, shown = items.slice(-12).reverse();
   return (
@@ -50,7 +56,7 @@ function Log({ items }: { items: Activity[] }) {
           <div key={i.id} className={css.step} data-state={i.state}>
             {i.state === 'running' ? <Spinner /> : i.state === 'ok' ? <Check size={12} /> : <CircleAlert size={12} />}
             <span>{i.title}</span><em>{undone ? '已撤销' : i.note}</em>
-            {i.historyId !== null && i.historyId === last && <button type="button" onClick={undo}><Undo2 size={11} />撤销</button>}
+            {i.historyId !== null && i.historyId === last && <button type="button" onClick={undoOwn}><Undo2 size={11} />撤销</button>}
           </div>
         );
       })}

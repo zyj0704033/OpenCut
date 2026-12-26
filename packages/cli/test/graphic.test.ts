@@ -8,8 +8,9 @@ import { deflateSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { callGraphic, reviewSource } from '../src/graphic/agent.ts';
 import { bleed, decodePng } from '../src/graphic/bleed.ts';
+import { Fence, type Compiler, type Resolved } from '../src/graphic/fence.ts';
 import type { GraphicEvent } from '../src/graphic/protocol.ts';
-import { createRenderer } from '../src/graphic/renderer.ts';
+import { createRenderer, tempRoot } from '../src/graphic/renderer.ts';
 import { createGraphicService, type GraphicService } from '../src/graphic/service.ts';
 import { checkFiles, fingerprint, graphicStatus, isTrusted, parseGraphic, projectDir, readProject, trust, writeProject } from '../src/graphic/workspace.ts';
 import type { LiveClient } from '../src/live/client.ts';
@@ -114,6 +115,25 @@ describe('渲染服务', () => {
     expect(await readFile(join(dir, 'browsers.log'), 'utf8')).toBe('x');
   });
 
+  it('打包途中被强行结束留下的半成品，下一次就清掉重用；还在用的不动', async () => {
+    await installFake();
+    const cache = join(workspace, '.cache'), build = join(cache, 'build'), gone = 2 ** 22 + 1;
+    await mkdir(join(cache, `bundles/.${gone}-ab`), { recursive: true }); await mkdir(join(cache, `build-${gone}-ab`));
+    await mkdir(build); await writeFile(join(build, '.owner'), String(gone));
+    expect(await last({ graphic: source(), trust: true, stillsMs: [0] })).toMatchObject({ type: 'stills' });
+    expect(await leftovers()).toEqual([]);
+    expect((await readdir(join(cache, 'bundles'))).filter((n) => n.startsWith('.'))).toEqual([]);
+    await mkdir(build); await writeFile(join(build, '.owner'), String(process.pid));
+    expect(await last({ graphic: source({ 'index.tsx': `${CODE}//` }), trust: true, stillsMs: [0] })).toMatchObject({ type: 'stills' });
+    expect(await leftovers()).toEqual(['build']);
+  });
+
+  it.runIf(process.platform === 'linux')('系统给的临时目录太长时改用 /tmp，否则浏览器打不开', () => {
+    expect(tempRoot('/tmp')).toBe('/tmp');
+    expect(tempRoot('/run/user/1000')).toBe('/run/user/1000');
+    expect(tempRoot(`/home/someone/${'x'.repeat(40)}`)).toBe('/tmp');
+  });
+
   it('只接受本机同源页面的 JSON 请求，并校验内容', async () => {
     await installFake();
     const code = (headers: Record<string, string>, body = JSON.stringify({ graphic: source(), trust: true })) => new Promise<number>((ok, bad) => { const r = httpRequest(`${url}render`, { method: 'POST', headers }, (x) => { x.resume(); ok(x.statusCode!); }); r.on('error', bad); r.end(body); });
@@ -129,6 +149,28 @@ describe('渲染服务', () => {
     const sly = parseGraphic(JSON.parse(JSON.stringify(source()).replace('"title":"你好"', '"title":"a","__proto__":[{"x":1}]')));
     expect([Object.getOwnPropertyNames(sly.props), Object.getPrototypeOf(sly.props)]).toEqual([['title'], Object.prototype]);
     expect(existsSync(join(dir, 'bundles.log'))).toBe(false);
+  });
+});
+
+describe('打包时能引用什么', () => {
+  const root = join(tmpdir(), 'ws/build'), modules = join(tmpdir(), 'ws/node_modules'), css = join(modules, 'css-loader/index.js'), style = join(modules, 'style-loader/index.js');
+  const taps: Record<string, (d: Resolved) => void> = {}, hook = (name: string) => ({ tap: (_: string, fn: (f: any) => void) => fn({ hooks: { afterResolve: { tap: (_: string, g: (d: Resolved) => void) => { taps[name] = g; } } } }) });
+  new Fence([root, modules]).apply({ options: { module: { rules: [{ test: /css/, use: [style, { loader: css, options: {} }] }, { oneOf: [{ loader: 'builtin:swc-loader', options: {} }] }] } }, hooks: { normalModuleFactory: hook('normal'), contextModuleFactory: hook('context') } } as unknown as Compiler);
+  const load = (resource: string, loaders = '', request = './a', issuer = join(root, 'graphic/index.tsx')) => () => taps.normal!({ request, contextInfo: { issuer }, createData: { resource, request: `${loaders}${resource}` } });
+  const own = join(root, 'graphic/a.ts');
+  it('自己的文件、装好的包，以及打包配置自带的 loader', () => {
+    expect(load(own, 'builtin:swc-loader??ruleSet[1].rules[0]!')).not.toThrow();
+    expect(load(join(modules, 'react/index.js'))).not.toThrow();
+    // css-loader 处理 @import 时自己会写出带 ! 的请求
+    expect(load(join(root, 'graphic/b.css'), `${css}??ruleSet[1]!`, '-!../../node_modules/css-loader/index.js??ruleSet[1]!./b.css', join(root, 'graphic/a.css'))).not.toThrow();
+  });
+  it('别处的文件、自带的 loader、写在源码里的 ! 都拒绝', () => {
+    for (const bad of [
+      load('/etc/passwd.json'), load(own, `${join(root, 'graphic/tool.ts')}!`), load(own, `${join(modules, 'cross-spawn/index.js')}!`), load(own, `${css}?{"url":true}!`),
+      load(own, '', '!!./tool.ts!./a.ts'), load(own, `${css}??ruleSet[1]!`, '!!css-loader!./a.ts'), load(own, `${join(root, 'graphic/tool.ts')}!`, '-!../css-loader!!!./tool.ts!./b.css', join(root, 'graphic/a.css')),
+    ]) expect(bad).toThrow('OPENCUT_FENCE');
+    expect(() => taps.context!({ request: '!!./tool.ts!./', resource: root })).toThrow('OPENCUT_FENCE');
+    expect(() => taps.context!({ request: '../..', resource: '/etc' })).toThrow('OPENCUT_FENCE');
   });
 });
 

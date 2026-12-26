@@ -41,8 +41,12 @@ export function visibleScene(scene: Scene, hidden?: ReadonlySet<string>, solid: 
     items: nested ? items.map((i) => (i.kind === 'layer' ? { ...i, layer: inside(i.layer) } : { ...i, from: inside(i.from), to: inside(i.to) })) : items,
   };
 }
-/** 见 RenderOptions.settled：取片段中段的样子，去掉出入场 */
-export function settle(scene: Scene, { settled }: Pick<RenderOptions, 'settled'>): Scene {
+/** 见 RenderOptions 的 settled 与 stand：取片段中段的样子，去掉出入场；用图片代替片段的画面 */
+export function settle(scene: Scene, { settled, stand }: Pick<RenderOptions, 'settled' | 'stand'>): Scene {
+  if (stand && Math.abs(stand.timeMs - scene.timeMs) <= 1) {
+    const swap = (l: SceneLayer): SceneLayer => (l.clip.id === stand.clipId && l.clip.type === 'video' ? { ...l, asset: stand.asset, sourceMs: 0 } : l);
+    scene = { ...scene, items: scene.items.map((i) => (i.kind === 'layer' ? { ...i, layer: swap(i.layer) } : { ...i, from: swap(i.from), to: swap(i.to) })) };
+  }
   if (!settled || Math.abs(settled.timeMs - scene.timeMs) > 1) return scene;
   return { ...scene, items: scene.items.map((i) => (i.kind === 'layer' && settled.clipIds.has(i.layer.clip.id) ? { ...i, layer: { ...i.layer, localMs: i.layer.clip.durationMs / 2, animations: [] } } : i)) };
 }

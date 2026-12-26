@@ -23,7 +23,7 @@ export async function graphicStatus(): Promise<GraphicStatus | null> {
   } catch { return null; }
 }
 
-export interface RenderProgress { detail: string; ratio: number }
+export interface RenderProgress { detail: string; ratio: number; /** 绘制画面时，已画完的比例，用来估算剩余时间 */ drawn?: number }
 export interface RenderOptions { signal?: AbortSignal; onProgress?(p: RenderProgress): void; /** 用户已同意运行这份代码 */ trust?: boolean }
 /** 各阶段在整个过程中所占区间 */
 const STAGES = { prepare: ['准备', 0, 0.05], bundle: ['打包代码', 0.05, 0.2], render: ['绘制画面', 0.2, 0.9], encode: ['生成视频', 0.9, 1] } as const;
@@ -73,7 +73,7 @@ const lost = () => new GraphicError('failed', '渲染好的画面没有取到', 
 /** 渲染成透明视频。失败抛 GraphicError；取消抛 AbortError */
 export const renderGraphic = (source: GraphicSource, { signal, onProgress, trust }: RenderOptions = {}): Promise<{ file: File; graphic: Graphic }> => guarded(signal, async (init) => {
   for await (const e of request(source, trust ? { trust } : {}, init)) {
-    if (e.type === 'progress') { const [detail, from, to] = STAGES[e.stage] ?? STAGES.render; onProgress?.({ detail, ratio: from + (to - from) * Math.min(1, Math.max(0, e.ratio)) }); }
+    if (e.type === 'progress') { const [detail, from, to] = STAGES[e.stage] ?? STAGES.render; const done = Math.min(1, Math.max(0, e.ratio)); onProgress?.({ detail, ratio: from + (to - from) * done, ...(e.stage === 'render' ? { drawn: done } : {}) }); }
     else if (e.type === 'done') {
       const video = await fetch(`${GRAPHIC_PATH}file/${encodeURIComponent(e.file)}`, init);
       if (!video.ok || isPage(video)) throw lost();
@@ -83,7 +83,7 @@ export const renderGraphic = (source: GraphicSource, { signal, onProgress, trust
   throw lost();
 });
 /** 只画几帧静图用于检查，返回透明背景的 PNG（base64），与 stillsMs 一一对应 */
-export const renderStills = (source: GraphicSource, stillsMs: readonly number[], signal?: AbortSignal): Promise<Extract<GraphicEvent, { type: 'stills' }>> => guarded(signal, async (init) => {
-  for await (const e of request(source, { stillsMs }, init)) if (e.type === 'stills') return e;
+export const renderStills = (source: GraphicSource, stillsMs: readonly number[], { signal, trust }: Pick<RenderOptions, 'signal' | 'trust'> = {}): Promise<Extract<GraphicEvent, { type: 'stills' }>> => guarded(signal, async (init) => {
+  for await (const e of request(source, { stillsMs, ...(trust ? { trust } : {}) }, init)) if (e.type === 'stills') return e;
   throw lost();
 });

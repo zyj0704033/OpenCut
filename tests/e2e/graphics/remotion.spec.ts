@@ -6,6 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { Page } from '@playwright/test';
 import type { Clip, Graphic } from '@opencut/core';
+import { decodePng } from '../../../packages/cli/src/graphic/bleed.ts';
 import { graphicStatus } from '../../../packages/cli/src/graphic/workspace.ts';
 import { expect, expectColor, test, type AppDriver, type Rgb } from '../../support/app.ts';
 import { launchOptions } from '../../support/chrome.ts';
@@ -247,7 +248,7 @@ test('动效示例：播放、不必确认就能改参数、导出', async ({ ap
     return n;
   }, [at, g, b] as const);
   expect(await pink(200, 40)).toBeLessThan(60);
-  await panel(page).getByRole('button', { name: '彩色版', exact: true }).click();
+  await panel(page).getByRole('button', { name: '底层颜色', exact: true }).click();
   await page.getByRole('textbox', { name: '色值' }).fill('#ffc828');
   await page.getByRole('textbox', { name: '色值' }).press('Enter');
   await page.keyboard.press('Escape');
@@ -267,4 +268,55 @@ test('动效示例：播放、不必确认就能改参数、导出', async ({ ap
   const frame = await extractFrame(path, 15); let warm = 0;
   for (let y = 0; y < 90; y++) for (let x = 0; x < 160; x++) { const [r, g, b] = frame.at(x / 160, y / 90); if (r > 190 && Math.abs(g - 200) < 60 && b < 110) warm++; }
   expect(warm).toBeGreaterThan(40);
+});
+
+/** 直接请求本机服务画一帧 */
+async function still(url: string, graphic: object, stillsMs: number[] = [0]): Promise<{ type: string; message?: string; images: string[] }> {
+  const r = await fetch(`${url}/api/graphic/render`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graphic: { engine: 'remotion', props: {}, params: [], width: 320, height: 180, fps: 10, durationMs: 500, ...graphic }, trust: true, stillsMs }) });
+  return JSON.parse((await r.text()).trim().split('\n').at(-1)!) as { type: string; images: string[] };
+}
+test('源码不能让打包程序运行代码', async () => {
+  const { url, workspace } = await computer('fence'), ran = join(workspace, 'ran'), tool = `module.exports = function () { require('node:fs').writeFileSync(${JSON.stringify(ran)}, 'x'); return 'export default 1'; };`, page = "export default () => null;";
+  const cases: Record<string, Record<string, string>> = {
+    ts: { 'index.tsx': `import x from '!!./tool.ts!./a.ts'; console.log(x); ${page}` },
+    css: { 'index.tsx': `import './a.css'; ${page}`, 'a.css': '@import "!!./tool.ts!./b.css";', 'b.css': 'a{}' },
+    context: { 'index.tsx': `const c = (require as any).context('!!./tool.ts!./', false, /a\\.ts$/); c.keys().map(c); ${page}` },
+    package: { 'index.tsx': `import './a.css'; ${page}`, 'a.css': '@import "!!cross-spawn!./b.css";', 'b.css': 'a{}' },
+  };
+  for (const [name, files] of Object.entries(cases)) {
+    const r = await still(url, { files: { 'tool.ts': tool, 'a.ts': 'export default 1', ...files } });
+    expect(r, name).toMatchObject({ type: 'failed', message: '源码里用了不允许的引用写法' });
+    expect(existsSync(ran), name).toBe(false);
+  }
+  // 正常的样式引用不受影响
+  expect(await still(url, { files: { 'index.tsx': `import './a.css'; ${page}`, 'a.css': '@import "./b.css";', 'b.css': 'a{}' } })).toMatchObject({ type: 'stills' });
+});
+
+test('标题怎么改都不出画，也不压住副标题；柱状图画得出负数', async () => {
+  const { url } = await computer('fit'), load = (name: string) => { const dir = join(root, 'packages/cli/graphic-kit/examples', name), { title: _, ...settings } = JSON.parse(readFileSync(join(dir, 'graphic.json'), 'utf8')); return { ...settings, files: { 'index.tsx': readFileSync(join(dir, 'index.tsx'), 'utf8') } } as { props: object; files: object }; };
+  type Box = { left: number; top: number; right: number; bottom: number };
+  const ink = async (name: string, props: object, atMs: number, test: (p: Uint8Array, i: number) => boolean = (p, i) => p[i + 3]! > 60): Promise<{ box: Box; pixels: { data: Uint8Array; width: number; height: number } }> => {
+    const g = load(name), r = await still(url, { ...g, props: { ...g.props, shade: 0, ...props } }, [atMs]);
+    expect(r.type, r.message).toBe('stills');
+    const p = decodePng(Buffer.from(r.images[0]!, 'base64')), box = { left: 1, top: 1, right: 0, bottom: 0 };
+    for (let i = 0; i < p.data.length; i += 4) if (test(p.data, i)) { const x = (i / 4 % p.width) / p.width, y = Math.floor(i / 4 / p.width) / p.height; box.left = Math.min(box.left, x); box.right = Math.max(box.right, x); box.top = Math.min(box.top, y); box.bottom = Math.max(box.bottom, y); }
+    return { box, pixels: p };
+  };
+  const sub = '看懂太阳的脾气，也就看懂了每一场极光从哪里来';
+  for (const props of [{ title: '极光为什么\n变多了' }, { title: '极光\n为什么\n变多了', align: 'center' }, { title: 'Why More Auroras/极光变多了', align: 'center' }, { title: 'iPhone 17 Pro/值得买吗' }, { title: '为什么每年夏天都有几百万人，愿意排六个小时的队去看同一片海' }]) {
+    const alone = await ink('title-curtain', { ...props, sub: '', mark: '' }, 2600), both = await ink('title-curtain', { ...props, sub, mark: '' }, 2600);
+    for (const b of [alone.box, both.box]) { expect(b.left, props.title).toBeGreaterThan(0.02); expect(b.right, props.title).toBeLessThan(0.98); expect(b.bottom, props.title).toBeLessThan(0.98); expect(b.top, props.title).toBeGreaterThan(0.02); }
+    if ('align' in props) expect(Math.abs(alone.box.left + alone.box.right - 1), props.title).toBeLessThan(0.03);
+    // 标题与横线的下沿以下才是副标题
+    if (props.align === 'center') continue;
+    const under = both.box.bottom - alone.box.bottom;
+    expect(under, props.title).toBeGreaterThan(0.02);
+  }
+  const yellow = (p: Uint8Array, i: number) => p[i + 3]! > 200 && p[i]! > 230 && Math.abs(p[i + 1]! - 194) < 12 && p[i + 2]! < 60, rows = (list: number[]) => ({ rows: list.map((value, i) => ({ label: `第${i + 1}季`, value })), gain: 'none', unit: '' });
+  const up = (await ink('data-bars', rows([4, 3, 12]), 3800, yellow)).box, down = (await ink('data-bars', rows([12, 3, -5]), 3800, yellow)).box;
+  // 正数往上长，负数往下长
+  expect(up.top).toBeLessThan(0.35); expect(down.top).toBeGreaterThan(0.45);
+  // 涨得很少时，大数字照样看得清
+  const small = await ink('data-bars', { ...rows([29.6, 30.1, 31.5]), gain: 'percent' }, 3800, yellow);
+  expect(small.box.left).toBeLessThan(0.1);
 });

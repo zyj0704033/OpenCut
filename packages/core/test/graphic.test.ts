@@ -123,12 +123,16 @@ describe('复制与文件', () => {
     other.asset('image', 0); // 占掉一个编号，两边的素材 ID 不同
     const paste = () => { const [id] = other.run('paste_clips', { clipboard: board, atMs: 0 }).clipIds; return other.draft().assets[other.clip<'video'>(id!).assetId]!; };
     const alone = paste();
+    // 去掉或换过对应关系之后仍认得出是同一份，不会越粘越多
+    for (let i = 0; i < 2; i++) expect(paste().id).toBe(alone.id);
     expect(alone.graphic!.files).toEqual(t.g.files);
     expect(alone.graphic!.params.find((p) => p.key === 'hitMs')!.anchor, '那边没有这段口播').toBeUndefined();
     const { id: _, ...talk } = t.draft().assets[t.talk]!, third = newEditor();
     third.asset('image', 0);
     const talkId = third.run('add_asset', talk).assetId, [pasted] = third.run('paste_clips', { clipboard: board, atMs: 0 }).clipIds;
     expect(third.draft().assets[third.clip<'video'>(pasted!).assetId]!.graphic!.params.find((p) => p.key === 'hitMs')!.anchor!.assetId).toBe(talkId);
+    for (let i = 0; i < 2; i++) third.run('paste_clips', { clipboard: board, atMs: 0 });
+    expect(Object.values(third.draft().assets).filter((a) => a.graphic)).toHaveLength(1);
   });
   it('存成 JSON 再打开内容一致', () => {
     const t = setup();

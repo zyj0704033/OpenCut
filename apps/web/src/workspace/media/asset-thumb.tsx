@@ -1,4 +1,4 @@
-import type { Asset } from '@opencut/core';
+import { graphicRestMs, type Asset } from '@opencut/core';
 import { AudioLines, Blend, CircleAlert, FileType2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { services } from '@/app/services.ts';
@@ -40,7 +40,7 @@ export function AssetThumb({ asset, at }: { asset: Asset; at?: number | null }) 
   const ref = useRef<HTMLCanvasElement>(null), [state, setState] = useState<'loading' | 'ready' | 'none'>('loading'), lost = useMissing(asset);
   const picture = asset.type === 'video' || asset.type === 'image', request = useRef(0);
   // 动效的开头多半还是空的，取内容已经出齐的一刻
-  const timeMs = at == null ? (asset.graphic ? Math.round(asset.durationMs * 0.65) : Math.min(1000, asset.durationMs / 3)) : Math.round((at * asset.durationMs) / 100) * 100;
+  const timeMs = at == null ? (asset.graphic ? graphicRestMs(asset.durationMs) : Math.min(1000, asset.durationMs / 3)) : Math.round((at * asset.durationMs) / 100) * 100;
   useEffect(() => {
     if (lost || (!picture && asset.type !== 'audio')) { setState('none'); return; }
     const id = ++request.current, canvas = ref.current!;

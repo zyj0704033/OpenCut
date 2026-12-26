@@ -1,6 +1,6 @@
 import { spawnSync, fork, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,6 +21,8 @@ export interface GraphicRenderer {
 }
 
 const TEMP = 'opencut-render-';
+/** Linux 上 Chrome 要在临时目录里建套接字，路径超过 66 个字符就打不开；系统给的目录太长时改用 /tmp */
+export const tempRoot = (root = tmpdir()): string => (process.platform === 'linux' && root.length + TEMP.length + 16 > 66 && existsSync('/tmp') ? '/tmp' : root);
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; } };
 /** 刚被结束的浏览器可能还在写文件，稍后再删一次 */
 function clean(temp: string): void {
@@ -30,7 +32,8 @@ function clean(temp: string): void {
 }
 /** 本机服务被强行结束时来不及清理的，下次启动时补上 */
 function sweep(): void {
-  try { for (const name of readdirSync(tmpdir())) { const pid = name.startsWith(TEMP) ? Number(/^(\d+)-/.exec(name.slice(TEMP.length))?.[1] ?? 0) : 0; if (pid && !alive(pid)) clean(join(tmpdir(), name)); } } catch { /* 读不到就算了 */ }
+  const root = tempRoot();
+  try { for (const name of readdirSync(root)) { const pid = name.startsWith(TEMP) ? Number(/^(\d+)-/.exec(name.slice(TEMP.length))?.[1] ?? 0) : 0; if (pid && !alive(pid)) clean(join(root, name)); } } catch { /* 读不到就算了 */ }
 }
 /** 渲染进程一次做一件，闲置一会儿才退出：连续修改时不用重开浏览器 */
 export function createRenderer(options: { stallMs?: number; idleMs?: number } = {}): GraphicRenderer {
@@ -50,7 +53,7 @@ export function createRenderer(options: { stallMs?: number; idleMs?: number } = 
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k === 'REMOTION_LICENSE_KEY' || !/KEY|TOKEN|SECRET|PASSW|CREDENTIAL/i.test(k)));
     // Remotion 和浏览器的临时文件都放进来，进程结束后一起删
     sweep();
-    const dir = temp = mkdtempSync(join(tmpdir(), `${TEMP}${process.pid}-`));
+    const dir = temp = mkdtempSync(join(tempRoot(), `${TEMP}${process.pid}-`));
     const c = fork(join(import.meta.dirname, 'worker.ts'), [], { env: { ...env, TMPDIR: temp, TEMP: temp, TMP: temp }, execArgv: ['--disable-warning=ExperimentalWarning'], stdio: ['ignore', 'ignore', 'pipe', 'ipc'], detached: process.platform !== 'win32', windowsHide: true } as Parameters<typeof fork>[2]);
     child = c;
     c.once('exit', () => { if (child === c) child = null; clean(dir); });

@@ -6,7 +6,8 @@ import {
 import type { LiveReply } from '../../../../../packages/cli/src/live/protocol.ts';
 import { captureFrames } from '@/app/capture.ts';
 import { services } from '@/app/services.ts';
-import { addGraphic, type RunCalls } from '@/graphics/place.ts';
+import { wantedGraphic } from '@/graphics/edits.ts';
+import { addGraphic, type PlacedGraphic, type RunCalls } from '@/graphics/place.ts';
 import { GraphicError, renderGraphic, renderStills, type GraphicSource } from '@/graphics/service.ts';
 import { editor, editorStore, headTime } from '@/store';
 import { base64 } from '../assistant/tools.ts';
@@ -35,9 +36,16 @@ const learn = (clipId: string, { props, durationMs }: Values): void => { known.s
 /** 最近一次看现场的位置 */
 let visited: { draftId: string; fromMs: number } | null = null;
 const equal = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-/** 现在的值智能体没见过，就是用户在面板里改的；它这次给的仍是见过的旧值，说明没打算动它：沿用用户的值 */
-function keepUserEdits(clipId: string, old: Graphic, next: Values, explicit: readonly string[]): { values: Values; kept: string[] } {
-  const versions = known.get(keyOf(clipId)) ?? [], theirs = (key: string, now: unknown, asked: unknown, seen: (v: Values) => unknown) => now !== undefined && !explicit.includes(key) && versions.length > 0 && !versions.some((v) => equal(seen(v), now)) && versions.some((v) => equal(seen(v), asked));
+/**
+ * 用户在面板里改过、智能体这次又没打算动的参数，沿用用户的值。old 为现在的样子，含还没画完的改动；saved 为草稿里的。
+ * 智能体没见过现在的值，或者改动还没画完，就是用户改的；它给的仍是旧值，说明没打算动它。
+ */
+function keepUserEdits(clipId: string, old: Graphic, saved: Graphic, next: Values, explicit: readonly string[]): { values: Values; kept: string[] } {
+  const versions = known.get(keyOf(clipId)) ?? [], theirs = (key: string, now: unknown, asked: unknown, seen: (v: Values) => unknown) => {
+    if (now === undefined || explicit.includes(key) || equal(now, asked)) return false;
+    const before = seen(saved), stale = versions.some((v) => equal(seen(v), asked));
+    return equal(before, now) ? stale && !versions.some((v) => equal(seen(v), now)) : stale || equal(before, asked);
+  };
   const props = Object.fromEntries(Object.keys(next.props).filter((k) => theirs(k, old.props[k], next.props[k], (v) => v.props[k])).map((k) => [k, old.props[k]!])), long = theirs('durationMs', old.durationMs, next.durationMs, (v) => v.durationMs);
   return { values: { props: { ...next.props, ...props }, durationMs: long ? old.durationMs : next.durationMs }, kept: [...Object.entries(props).map(([k, v]) => `${old.params.find((p) => p.key === k)?.label ?? k}（${k}）为 ${JSON.stringify(v).slice(0, 80)}`), ...(long ? [`时长（durationMs）为 ${old.durationMs}`] : [])] };
 }
@@ -80,25 +88,47 @@ export async function renderForAgent(args: Record<string, unknown>, run: RunCall
   if (!clip && p.atMs === undefined && !p.previewMs) return refuse('缺少 atMs', '写明放在时间线的哪一刻（毫秒）；替换已有动效时给 clipId');
   const base = old ?? { width: canvas.width, height: canvas.height, fps: canvas.fps, durationMs: undefined, props: {}, params: [] }, asked = p.graphic.durationMs ?? base.durationMs;
   if (!asked) return refuse('缺少 durationMs', '写明动效多长（毫秒），放在 graphic.json 或参数里');
-  const wanted: Values = { props: p.graphic.props ?? base.props, durationMs: asked }, { values: { props, durationMs }, kept } = clip && old ? keepUserEdits(clip.id, old, wanted, p.explicit ?? []) : { values: wanted, kept: [] };
-  // 预览没写放在哪时，按刚看过现场的那一段来合成
-  const startMs = clip ? clip.startMs : p.atMs ?? (visited?.draftId === draft.id ? visited.fromMs : headTime());
-  const source = anchored(draft, sequenceId, {
-    engine: 'remotion', files: p.graphic.files, props, params: p.graphic.params ?? base.params,
-    width: p.graphic.width ?? base.width, height: p.graphic.height ?? base.height, fps: p.graphic.fps ?? base.fps, durationMs,
-  }, (v) => (clip ? startMs + sourceToClipTime(clip, v) : startMs + v));
-  const problem = graphicProblem(source);
+  /** 按草稿此刻的样子合成要渲染的内容。渲染要一会儿，其间用户可能又改了参数，写入前要再算一次 */
+  const compose = (): { source: GraphicSource; startMs: number; clip: VideoClip | undefined; wanted: Values; kept: string[] } => {
+    const now = editor.draft, here = clip && findClip(now, clip.id)?.clip as VideoClip | undefined, saved = here && graphicOf(now, here);
+    if (clip && (!here || !saved)) throw new GraphicError('failed', '这段动效在渲染途中被用户删掉或换掉了，没有写入', '用 get_editor_state 看看现在的时间线');
+    const wanted: Values = { props: p.graphic.props ?? base.props, durationMs: asked }, { values, kept } = here && saved ? keepUserEdits(here.id, wantedGraphic(here)!, saved, wanted, p.explicit ?? []) : { values: wanted, kept: [] };
+    // 预览没写放在哪时，按刚看过现场的那一段来合成
+    const startMs = here ? here.startMs : p.atMs ?? (visited?.draftId === now.id ? visited.fromMs : headTime());
+    return { startMs, clip: here, wanted, kept, source: anchored(now, sequenceId, {
+      engine: 'remotion', files: p.graphic.files, ...values, params: p.graphic.params ?? base.params, width: p.graphic.width ?? base.width, height: p.graphic.height ?? base.height, fps: p.graphic.fps ?? base.fps,
+    }, (v) => (here ? startMs + sourceToClipTime(here, v) : startMs + v)) };
+  };
+  let made = compose();
+  const problem = graphicProblem(made.source);
   if (problem) return refuse(problem, '改好 graphic.json 或参数里的 props 与 params');
   try {
     if (p.previewMs) {
-      const times = p.previewMs.map((t) => Math.min(durationMs - 1, Math.max(0, Math.round(t))));
-      const r = (await runJob('渲染动效', async (job) => { job.update('绘制检查用的画面'); return renderStills(source, times, job.signal); }, { signal, silent: true }))!;
+      const { source, startMs } = made, { durationMs } = source, times = p.previewMs.map((t) => Math.min(durationMs - 1, Math.max(0, Math.round(t))));
+      const r = (await runJob('渲染动效', async (job) => { job.update('绘制检查用的画面'); return renderStills(source, times, { signal: job.signal }); }, { signal, silent: true }))!;
       const images = await overlay(r.images, times.map((t) => Math.round(clip ? startMs + sourceToClipTime(clip, t) : startMs + t)), draft, sequenceId, { clip, startMs, durationMs, width: source.width, height: source.height });
       return reply({ ok: true, preview: `动效第 ${times.join('、')} 毫秒的画面，按放在时间线 ${startMs} 毫秒处合成${clip || p.atMs !== undefined ? '' : '（没有给 atMs，正式渲染时要写明）'}。时间线没有改动`, ...(r.logs?.length ? { logs: r.logs } : {}), seconds: seconds(r.stats?.totalMs) }, images);
     }
-    const began = performance.now(), { file, graphic } = (await runJob('渲染动效', (job) => renderGraphic(source, { signal: job.signal, onProgress: ({ detail, ratio }) => job.update(detail, ratio) }), { signal, silent: true }))!;
-    const spent = performance.now() - began, frames = Math.round(durationMs * source.fps / 1000);
-    const placed = await addGraphic({ file, graphic, name: p.name, ...(clip ? { clipId: clip.id } : { atMs: startMs }), ...(p.trackId && !clip ? { trackId: p.trackId } : {}) }, { run });
+    const began = performance.now();
+    let placed: PlacedGraphic | undefined, graphic!: Graphic, spent = 0;
+    for (let round = 0; !placed; round++) {
+      const { source, startMs } = made, r = (await runJob('渲染动效', (job) => renderGraphic(source, { signal: job.signal, onProgress: ({ detail, ratio }) => job.update(detail, ratio) }), { signal, silent: true }))!;
+      spent = performance.now() - began;
+      const check = () => {
+        made = compose();
+        if (!equal(made.source.props, source.props) || made.source.durationMs !== source.durationMs) throw new Overtaken();
+        // 片段挪动过时，画面不变，只是时刻对应的话变了
+        graphic.params = made.source.params;
+      };
+      ({ graphic } = r);
+      try {
+        placed = await addGraphic({ file: r.file, graphic, name: p.name, ...(clip ? { clipId: clip.id, confirm: check } : { atMs: startMs }), ...(p.trackId && !clip ? { trackId: p.trackId } : {}) }, { run });
+      } catch (e) {
+        if (!(e instanceof Overtaken)) throw e;
+        if (round >= 2) return refuse(`用户正在面板里改这段动效，没有替换：${made.kept.join('；') || '参数还在变'}`, '等用户改完再试；画面以用户的改动为准');
+      }
+    }
+    const { source, wanted, kept } = made, frames = Math.round(source.durationMs * source.fps / 1000);
     learn(placed.clipId, wanted);
     const now = editor.draft, times = [0.12, 0.5, 0.88].map((k) => Math.round(placed.startMs + placed.durationMs * k)), timed = graphic.params.filter((x) => x.anchor);
     const images = await captureFrames(now, times, { sequenceId, height: 480 }).then((b) => Promise.all(b.map(jpeg)), () => [] as Images);
@@ -116,6 +146,8 @@ export async function renderForAgent(args: Record<string, unknown>, run: RunCall
     return refuse(e.message, e.hint, e.at);
   }
 }
+/** 渲染途中用户又改了参数，画好的这一版已经过时 */
+class Overtaken extends Error {}
 const seconds = (ms: number | undefined) => (ms === undefined ? undefined : Math.round(ms / 100) / 10);
 
 /** 取回源码，由本机一侧写进工作区 */

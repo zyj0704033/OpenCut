@@ -25,7 +25,7 @@ export function swash(w: number, h: number, progress = 1, seed = 1, slant = 0.35
 
 /**
  * 可读底衬：把放文字的那一侧压暗，向画面里化开，看不出边界。内容靠哪边 from 就写哪边；
- * band 为横贯画面的一条；around 只用于小块内容，大面积会像一团污渍。画面本身够暗够干净时不要加。
+ * band 为横贯画面的一条，居中的大标题用它；around 只用于小块内容，大面积会像一团污渍。画面本身够暗够干净时不要加。
  */
 export function Shade({ rect, from = 'around', strength = 0.5, color = '0,0,0', spread = 0.6 }: { rect: Rect; from?: 'left' | 'right' | 'top' | 'bottom' | 'band' | 'around'; strength?: number; color?: string; spread?: number }) {
   const { width: W, height: H } = useVideoConfig(), far = Math.min(rect.w, rect.h) * spread;
@@ -34,7 +34,11 @@ export function Shade({ rect, from = 'around', strength = 0.5, color = '0,0,0', 
   let background: string;
   if (from === 'around') background = `radial-gradient(ellipse ${rect.w / 2 + far}px ${rect.h / 2 + far}px at ${rect.x + rect.w / 2}px ${rect.y + rect.h / 2}px, ${fade(0, 1).replace(/([\d.]+)px/g, (_, v: string) => `${(Number(v) * 100).toFixed(1)}%`)})`;
   else if (from === 'band') background = `linear-gradient(to bottom, ${fade(rect.y - far, rect.y + rect.h * 0.2, true)}, ${fade(rect.y + rect.h * 0.8, rect.y + rect.h + far)})`;
-  else { const [to, start, end] = { left: ['right', rect.x + rect.w * 0.35, rect.x + rect.w + far], right: ['left', W - rect.x - rect.w * 0.65, W - rect.x + far], top: ['bottom', rect.y + rect.h * 0.35, rect.y + rect.h + far], bottom: ['top', H - rect.y - rect.h * 0.65, H - rect.y + far] }[from] as [string, number, number]; background = `linear-gradient(to ${to}, ${fade(start, end)})`; }
+  else {
+    // 过渡带窄了会像蒙着一块深色玻璃，看得出边界
+    const soft = (from === 'left' || from === 'right' ? W : H) * 0.45, [to, start, end] = { left: ['right', rect.x + rect.w * 0.35, rect.x + rect.w + far], right: ['left', W - rect.x - rect.w * 0.65, W - rect.x + far], top: ['bottom', rect.y + rect.h * 0.35, rect.y + rect.h + far], bottom: ['top', H - rect.y - rect.h * 0.65, H - rect.y + far] }[from] as [string, number, number];
+    background = `linear-gradient(to ${to}, ${fade(start, Math.max(end, start + soft))})`;
+  }
   return <AbsoluteFill style={{ background }} />;
 }
 /** 贴着字边的暗影，让浅色字在亮处也站得住；看上去是干净的字，不是描边或发光 */

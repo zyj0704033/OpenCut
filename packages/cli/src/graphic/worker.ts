@@ -6,9 +6,10 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { cp, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { SourceMap, createRequire } from 'node:module';
 import { availableParallelism } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type { Graphic } from '@opencut/core';
+import { Fence } from './fence.ts';
 import type { GraphicStats } from './protocol.ts';
 import { CONTENT_DIR, copyKit, findChrome, fingerprint, kitVersion } from './workspace.ts';
 
@@ -20,8 +21,6 @@ export type FromWorker =
   | ({ type: 'failed' } & RenderFailure);
 
 /** 只用到的几个接口。Remotion 由用户安装，这里不依赖它的类型 */
-type Compiler = { hooks: Record<'contextModuleFactory' | 'normalModuleFactory', { tap(name: string, fn: (factory: { hooks: { afterResolve: { tap(name: string, fn: (data: Resolved) => void): void } } }) => void): void }> };
-type Resolved = { resource?: unknown; request?: unknown; createData?: { resource?: string } } | false | undefined;
 interface Bundler { bundle(options: Record<string, unknown>): Promise<string> }
 type Cancel = (stop: () => void) => void;
 interface Renderer {
@@ -66,18 +65,16 @@ const progress = (stage: Extract<FromWorker, { type: 'progress' }>['stage'], val
 };
 const mtime = (path: string): number => { try { return statSync(path).mtimeMs; } catch { return 0; } };
 
-/** 源码只能引用自己的文件、kit 与工作区里装好的包，不能把电脑上别的文件打包进画面 */
-class Fence {
-  private readonly roots: string[];
-  constructor(roots: string[]) { this.roots = roots; }
-  apply(compiler: Compiler): void {
-    const check = (path: unknown) => {
-      if (typeof path !== 'string' || !isAbsolute(path)) { if (typeof path === 'string' && path.startsWith('data:')) return; throw new Error(`OPENCUT_FENCE ${String(path)}`); }
-      const file = path.split('?')[0]!;
-      if (!this.roots.some((r) => { const p = relative(r, file); return p !== '..' && !p.startsWith(`..${sep}`) && !isAbsolute(p); })) throw new Error(`OPENCUT_FENCE ${file}`);
-    };
-    compiler.hooks.normalModuleFactory.tap('opencut', (f) => f.hooks.afterResolve.tap('opencut', (d) => { if (d) check(d.createData?.resource ?? d.resource); }));
-    compiler.hooks.contextModuleFactory.tap('opencut', (f) => f.hooks.afterResolve.tap('opencut', (d) => { if (d) for (const r of Array.isArray(d.resource) ? d.resource : [d.resource]) check(r); }));
+const OWNER = '.owner';
+const running = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; } };
+/** 占用固定的打包目录。打包途中被强行结束时会留下它，占用者已经不在就清掉重来 */
+async function claim(build: string): Promise<boolean> {
+  for (let again = false; ; again = true) {
+    if (await mkdir(build).then(() => true, () => false)) { await writeFile(join(build, OWNER), String(process.pid)); return true; }
+    const owner = Number(await readFile(join(build, OWNER), 'utf8').catch(() => '')) || 0;
+    // 刚建好、还没写上占用者的，当作正在使用
+    if (again || (owner ? running(owner) : Date.now() - mtime(build) < 10_000)) return false;
+    await rm(build, { recursive: true, force: true });
   }
 }
 
@@ -91,7 +88,7 @@ async function bundleOf(job: RenderJob, bundler: Bundler, version: string): Prom
   // 位置固定时 webpack 能沿用缓存，快好几倍；另一个服务正占着时换个位置
   const id = `${process.pid}-${randomBytes(4).toString('hex')}`, out = join(bundles, `.${id}`);
   let build = join(cache, 'build');
-  const fixed = await mkdir(build).then(() => true, () => false);
+  const fixed = await claim(build);
   if (!fixed) build = join(cache, `build-${id}`);
   try {
     for (const [name, content] of Object.entries(files)) { const path = join(build, 'graphic', name); await mkdir(dirname(path), { recursive: true }); await writeFile(path, content); }
@@ -115,7 +112,9 @@ async function bundleOf(job: RenderJob, bundler: Bundler, version: string): Prom
 async function sweep(bundles: string, keep: number): Promise<void> {
   const cache = dirname(bundles), list = async (dir: string) => Promise.all((await readdir(dir)).map(async (n) => ({ path: join(dir, n), name: n, at: (await stat(join(dir, n)).catch(() => null))?.mtimeMs ?? 0 })));
   const [done, rest] = await Promise.all([list(bundles), list(cache)]), old = Date.now() - STALE_MS;
-  const extra = [...done.filter((d) => !d.name.startsWith('.')).sort((a, b) => b.at - a.at).slice(keep), ...done.filter((d) => d.name.startsWith('.') && d.at < old), ...rest.filter((d) => /^(build$|build-|out-)/.test(d.name) && d.at < old)];
+  // 半成品的名字里带着渲染进程的编号
+  const dead = (name: string) => { const pid = Number(/^(?:\.|build-)(\d+)-/.exec(name)?.[1] ?? 0); return pid > 0 && !running(pid); };
+  const extra = [...done.filter((d) => !d.name.startsWith('.')).sort((a, b) => b.at - a.at).slice(keep), ...done.filter((d) => d.name.startsWith('.') && (d.at < old || dead(d.name))), ...rest.filter((d) => /^(build$|build-|out-)/.test(d.name) && (d.at < old || dead(d.name)))];
   await Promise.all(extra.map((d) => rm(d.path, { recursive: true, force: true })));
 }
 
@@ -244,6 +243,7 @@ export function explain(error: unknown, files: Record<string, string>, bundleDir
   const text = plain(error), stack = error instanceof Error ? `${error.stack ?? ''}\n${JSON.stringify((error as { stackFrame?: unknown }).stackFrame ?? '')}` : '';
   if (text.includes('OPENCUT_NO_DEFAULT')) return { message: 'index.tsx 没有默认导出组件', hint: '写成 export default function 名称(props) { … }', at: 'index.tsx:1' };
   const fence = /OPENCUT_FENCE (.+)/.exec(text);
+  if (fence?.[1]!.startsWith('!')) return { message: '源码里用了不允许的引用写法', hint: '引用里不能带 !，也不能指定 loader，直接写文件路径或包名' };
   if (fence) return { message: '源码引用了动效文件夹以外的文件', hint: `只能引用自己文件夹里的文件、@opencut/kit 和工作区里装好的包：${fence[1]!.split(/[\\/]/).at(-1)!.slice(0, 80)}` };
   const missing = /Can't resolve '([^']+)'/.exec(text);
   if (missing) { const name = missing[1]!, at = locate(files, name); return { message: `找不到 ${name}`, hint: name.startsWith('.') ? '检查文件名和相对路径' : '工作区里没有装这个包。优先用 @opencut/kit 和 Remotion 自带的能力；确实需要时先征得用户同意再安装', ...(at ? { at } : {}) }; }

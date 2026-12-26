@@ -9,6 +9,9 @@ type VideoClip = Extract<Clip, { type: 'video' }>;
 /** 片段由代码渲染而来时，返回它的源码与参数 */
 export const graphicOf = (draft: Pick<Draft, 'assets'>, clip: Clip): Graphic | null => (clip.type === 'video' ? draft.assets[clip.assetId]?.graphic ?? null : null);
 
+/** 内容多半已经出齐、还没开始退场的一刻，用作代表画面 */
+export const graphicRestMs = (durationMs: number): number => Math.round(durationMs * 0.65);
+
 /** 参数缺值或类型不对时界面使用的值 */
 export function graphicDefault(p: GraphicParam): GraphicValue {
   switch (p.type) {
